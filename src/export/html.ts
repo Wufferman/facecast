@@ -45,6 +45,7 @@ export async function exportHtmlViewer(opts: ViewerPayload['options']): Promise<
   const doc = structuredClone(useDoc.getState().doc);
   const glb = await exportGlb(0, { bake: false });
   const usedAssets = new Set(doc.surfaces.flatMap((s) => s.layers.map((l) => l.assetId).filter(Boolean) as string[]));
+  if (doc.scene.hdri) usedAssets.add(doc.scene.hdri);
   const assets: Record<string, string> = {};
   for (const id of usedAssets) {
     const blob = getAssetBlob(id);

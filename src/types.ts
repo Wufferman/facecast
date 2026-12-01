@@ -138,6 +138,8 @@ export interface SceneSettings {
   color: string;
   color2: string;
   envIntensity: number;
+  /** Asset id of a custom equirectangular HDR/EXR environment, or null for the built-in studio. */
+  hdri: string | null;
   exposure: number;
   shadow: boolean;
   /** Which model axis points up. CAD files are often Z-up. */

@@ -76,9 +76,27 @@ export async function openFile(file: File) {
     toast(`Loaded ${name}. Click a face to select it.`, 'success');
     return;
   }
+  if (/\.(hdr|exr)$/i.test(name)) return setHdri(file);
   const kind = mediaKindFromName(name);
   if (kind) return addMediaLayer(file, kind);
   toast(`Unsupported file: ${name}`, 'error');
+}
+
+export function setHdri(file: File | null) {
+  const store = useDoc.getState();
+  if (!file) {
+    store.mutate((d) => {
+      d.scene.hdri = null;
+    });
+    return;
+  }
+  const meta = createAsset(file, file.name);
+  store.mutate((d) => {
+    d.assets = d.assets.filter((a) => a.id !== d.scene.hdri);
+    d.assets.push(meta);
+    d.scene.hdri = meta.id;
+  });
+  toast(`Environment: ${file.name}`, 'success');
 }
 
 export function addMediaLayer(file: File, kind: LayerKind) {

@@ -16,8 +16,17 @@ export class Stage {
   envTexture: THREE.Texture | null = null;
   private bgTexture: THREE.CanvasTexture | null = null;
   private bgKey = '';
+  private studioTexture: THREE.Texture | null = null;
+  private hdriKey: string | null = null;
+  private hdriTexture: THREE.Texture | null = null;
+  /** Resolves when a pending custom environment has loaded. */
+  ready: Promise<void> = Promise.resolve();
 
-  constructor(private renderer: THREE.WebGLRenderer, private scene: THREE.Scene) {
+  constructor(
+    private renderer: THREE.WebGLRenderer,
+    private scene: THREE.Scene,
+    private resolveAsset: (id: string) => { url: string; name?: string } | undefined = () => undefined,
+  ) {
     this.group.name = 'facecast-stage';
     this.key = new THREE.DirectionalLight(0xffffff, 1.0);
     this.key.position.set(1.5, 6, 2.5);
@@ -48,13 +57,54 @@ export class Stage {
   buildEnvironment() {
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const studio = createStudioScene();
-    this.envTexture = pmrem.fromScene(studio, 0.02).texture;
+    this.studioTexture = pmrem.fromScene(studio, 0.02).texture;
     disposeScene(studio);
     pmrem.dispose();
+    this.envTexture = this.studioTexture;
     this.scene.environment = this.envTexture;
   }
 
+  /** Switches between the built-in studio and a custom equirectangular HDR/EXR. */
+  setHdri(assetId: string | null) {
+    if (assetId === this.hdriKey) return;
+    this.hdriKey = assetId;
+    const asset = assetId ? this.resolveAsset(assetId) : undefined;
+    if (!asset) {
+      this.hdriTexture?.dispose();
+      this.hdriTexture = null;
+      this.envTexture = this.studioTexture;
+      this.scene.environment = this.envTexture;
+      this.ready = Promise.resolve();
+      return;
+    }
+    const isExr = /\.exr$/i.test(asset.name ?? '') || asset.url.startsWith('data:image/x-exr');
+    this.ready = (async () => {
+      const loader = isExr
+        ? new (await import('three/examples/jsm/loaders/EXRLoader.js')).EXRLoader()
+        : new (await import('three/examples/jsm/loaders/HDRLoader.js')).HDRLoader();
+      const tex = await loader.loadAsync(asset.url);
+      if (this.hdriKey !== assetId) {
+        tex.dispose();
+        return;
+      }
+      tex.mapping = THREE.EquirectangularReflectionMapping;
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const env = pmrem.fromEquirectangular(tex).texture;
+      pmrem.dispose();
+      tex.dispose();
+      this.hdriTexture?.dispose();
+      this.hdriTexture = env;
+      this.envTexture = env;
+      this.scene.environment = env;
+    })().catch((e) => {
+      console.warn('Could not load HDRI', e);
+      this.envTexture = this.studioTexture;
+      this.scene.environment = this.envTexture;
+    });
+  }
+
   apply(s: SceneSettings) {
+    this.setHdri(s.hdri ?? null);
     this.scene.environmentIntensity = s.envIntensity;
     this.key.intensity = 1.0 * s.envIntensity;
     this.ground.visible = s.shadow;
@@ -88,7 +138,8 @@ export class Stage {
 
   dispose() {
     this.scene.remove(this.group);
-    this.envTexture?.dispose();
+    this.studioTexture?.dispose();
+    this.hdriTexture?.dispose();
     this.bgTexture?.dispose();
     this.ground.geometry.dispose();
     this.ground.material.dispose();

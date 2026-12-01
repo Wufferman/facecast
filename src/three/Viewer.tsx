@@ -6,6 +6,7 @@ import { engine } from './engine';
 import { Stage } from './stage';
 import { PostFX } from './postfx';
 import { useDoc } from '../state/store';
+import { getAssetUrl } from '../state/assets';
 import { useUI } from '../state/ui';
 import { usePlayhead } from '../state/playhead';
 import { combineSelection, floodFill } from '../core/meshGraph';
@@ -21,7 +22,10 @@ function SceneSetup() {
   const dpr = useThree((s) => s.viewport.dpr);
 
   useEffect(() => {
-    const stage = new Stage(gl, scene);
+    const stage = new Stage(gl, scene, (id) => {
+      const url = getAssetUrl(id);
+      return url ? { url, name: useDoc.getState().doc.assets.find((a) => a.id === id)?.name } : undefined;
+    });
     const postfx = new PostFX(gl, scene, camera);
     engine.gl = gl;
     engine.scene = scene;

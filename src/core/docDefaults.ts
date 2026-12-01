@@ -6,6 +6,7 @@ export const DEFAULT_SCENE: SceneSettings = {
   color: '#3a4150',
   color2: '#0d0f14',
   envIntensity: 1,
+  hdri: null,
   exposure: 1,
   shadow: true,
   upAxis: 'y',

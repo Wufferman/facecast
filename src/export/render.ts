@@ -53,6 +53,7 @@ export async function renderFrames(job: FrameJob, onFrame: (canvas: HTMLCanvasEl
     camera.updateProjectionMatrix();
     engine.postfx.setSize(job.width, job.height);
     if (job.transparent) engine.stage.apply({ ...doc.scene, background: 'transparent' });
+    await engine.stage.ready;
     for (let i = 0; i < job.frames; i++) {
       if (job.signal?.aborted) throw new AbortedError();
       const t = job.start + i / job.fps;

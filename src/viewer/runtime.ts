@@ -30,7 +30,7 @@ export async function mount(canvas: HTMLCanvasElement) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 200);
-  const stage = new Stage(renderer, scene);
+  const stage = new Stage(renderer, scene, (id) => (assets[id] ? { url: assets[id], name: doc.assets.find((a) => a.id === id)?.name } : undefined));
   stage.apply(doc.scene);
   const postfx = new PostFX(renderer, scene, camera);
   postfx.apply(doc.scene);

@@ -43,7 +43,7 @@ Everything runs locally in the browser. Nothing is uploaded.
 **Import and view**
 - Drag and drop **GLB / GLTF, OBJ, STL and STEP** (STEP through OpenCascade compiled to WebAssembly, loaded only when needed).
 - Orbit, pan and zoom; automatic framing; Y-up / Z-up toggle for CAD files.
-- Studio lighting with an image-based environment, a soft ground shadow, and solid, gradient or transparent backgrounds.
+- Studio lighting with a built-in procedural softbox environment, or **your own HDRI** (`.hdr` / `.exr`); a soft ground shadow; solid, gradient or transparent backgrounds.
 - Three **procedural sample devices**, generated in code: a handheld, a smartwatch and a smart speaker, each with ready-made Surfaces.
 
 **Selecting faces**
@@ -115,6 +115,7 @@ Other scripts:
 | `.stl` | Binary or ASCII. Unindexed triangles are welded for region selection. |
 | `.step`, `.stp` | Tessellated with occt-import-js (≈7.6 MB WASM, downloaded on first use). |
 | `.png`, `.jpg`, `.webp`, `.svg`, `.gif`, `.mp4`, `.webm`, `.json` (Lottie) | Dropped onto the selected Surface as a new layer. |
+| `.hdr`, `.exr` | Equirectangular environment map for lighting and reflections. |
 | `.facecast` | facecast project (zip). |
 
 ## Export

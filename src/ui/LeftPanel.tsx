@@ -1,9 +1,9 @@
 import { useDoc } from '../state/store';
 import { selectionCount, useUI } from '../state/ui';
 import { Field, IconButton, NumberInput, Section, Segmented, Select, Toggle, ColorInput } from './controls';
-import { createSurfaceFromSelection } from '../actions';
+import { createSurfaceFromSelection, setHdri } from '../actions';
 import { engine } from '../three/engine';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { BackgroundMode } from '../types';
 
 function useModelVersion() {
@@ -137,6 +137,8 @@ function SceneSection() {
   const scene = useDoc((s) => s.doc.scene);
   const mutate = useDoc((s) => s.mutate);
   const m = (fn: (s: typeof scene) => void) => mutate((d) => fn(d.scene));
+  const hdriRef = useRef<HTMLInputElement>(null);
+  const hdriName = useDoc((s) => s.doc.assets.find((a) => a.id === s.doc.scene.hdri)?.name ?? null);
   return (
     <Section title="Scene & lighting" defaultOpen={false}>
       <Field label="Background">
@@ -161,6 +163,30 @@ function SceneSection() {
         </Field>
       )}
       <Field label="Environment">
+        <div className="row">
+          <span className="grow ellipsis muted" title={hdriName ?? 'Built-in studio'}>{hdriName ?? 'Built-in studio'}</span>
+          <button className="mini-btn" onClick={() => hdriRef.current?.click()} title="Load an equirectangular .hdr or .exr">
+            HDRI…
+          </button>
+          {scene.hdri && (
+            <button className="mini-btn" onClick={() => setHdri(null)} title="Back to the built-in studio">
+              Reset
+            </button>
+          )}
+          <input
+            ref={hdriRef}
+            type="file"
+            accept=".hdr,.exr"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) setHdri(f);
+              e.target.value = '';
+            }}
+          />
+        </div>
+      </Field>
+      <Field label="Env. intensity">
         <NumberInput value={scene.envIntensity} min={0} max={3} step={0.05} onChange={(v) => m((s) => void (s.envIntensity = v))} />
       </Field>
       <Field label="Exposure">

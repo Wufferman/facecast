@@ -8,7 +8,7 @@ import { loadSample, openFiles, saveProject, newProject } from '../actions';
 import { SAMPLES } from '../three/samples';
 import { TextInput } from './controls';
 
-export const ACCEPT = '.glb,.gltf,.obj,.stl,.step,.stp,.facecast,.png,.jpg,.jpeg,.webp,.svg,.gif,.mp4,.webm,.mov,.json';
+export const ACCEPT = '.glb,.gltf,.obj,.stl,.step,.stp,.facecast,.hdr,.exr,.png,.jpg,.jpeg,.webp,.svg,.gif,.mp4,.webm,.mov,.json';
 
 export function TopBar() {
   const name = useDoc((s) => s.doc.name);
