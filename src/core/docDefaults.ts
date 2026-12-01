@@ -9,7 +9,7 @@ export const DEFAULT_SCENE: SceneSettings = {
   exposure: 1,
   shadow: true,
   upAxis: 'y',
-  bloom: { enabled: true, strength: 0.9, radius: 0.55, threshold: 1.0 },
+  bloom: { enabled: true, strength: 0.9, radius: 0.55, threshold: 1.25 },
 };
 
 export const DEFAULT_TIMELINE: TimelineSettings = { duration: 6, fps: 30, loop: true };
