@@ -57,8 +57,8 @@ Choices made while building facecast, and why. Newest last.
   deterministic and renders identically in the editor, the exporter and the HTML viewer
   (drei's `ContactShadows` was avoided because it renders on its own schedule).
 - **"Selective" bloom via an HDR threshold.** The scene renders into a half-float buffer
-  without tone mapping, bloom only picks up luminance above ~1.2 (emissive surfaces are
-  pushed above 1), then ACES tone mapping runs last. This avoids per-object bloom layers.
+  without tone mapping, bloom only picks up luminance above ~1.1 (emissive surfaces are
+  pushed above that; lit white plastic stays just below), then ACES tone mapping runs last. This avoids per-object bloom layers.
 - **Screen looks (LCD subpixels / OLED dots / pixel grid)** are injected into
   `MeshPhysicalMaterial` with `onBeforeCompile`. The mask fades to flat when cells get
   smaller than ~2 screen pixels to avoid moiré.
@@ -89,3 +89,21 @@ Choices made while building facecast, and why. Newest last.
 - Sample devices (handheld, smartwatch, smart speaker) are generated in code from
   three.js primitives; no third-party or branded assets. The first launch loads the
   handheld with three ready-made Surfaces so the demo shows results immediately.
+
+## Performance
+- **three-mesh-bvh** accelerates raycasting for meshes over 2,000 triangles, so hover and
+  click picking stay fast on large CAD exports.
+- **Vertex welding uses an open-addressing hash table over typed arrays** (quantised
+  relative to the bounding-box minimum) and the adjacency is built from typed pair arrays
+  into CSR form. A 180k-triangle soup builds in well under a second.
+- **Static surfaces are not redrawn** when neither the document nor the time changed.
+  Layers backed by media keep redrawing because video frames arrive asynchronously.
+- Surface textures are capped at 2048 px on the long side; video is drawn into that
+  canvas, which caps the effective video texture resolution too.
+
+## Environment / repository
+- **Custom HDRIs** (`.hdr` via HDRLoader, `.exr` via EXRLoader) replace the built-in
+  studio for lighting and reflections only; the background stays under the user's control.
+- **STEP import** works through occt-import-js. The 7.6 MB WASM is only fetched when a
+  STEP file is opened. Tessellation runs on the main thread, so large assemblies freeze
+  the UI briefly; moving it to a worker is on the roadmap.

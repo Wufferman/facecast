@@ -1,22 +1,42 @@
 # Progress
 
 ## Done
-- M0 scaffold: Vite/React/TS, R3F, Zustand, ESLint, Vitest, Playwright, CI + Pages workflows.
-- M1 import & view: GLB/GLTF/OBJ/STL drag & drop, STEP via occt-import-js (lazy WASM),
-  orbit/auto-frame, studio environment, soft ground shadow, gradient/solid/transparent
-  background, 3 procedural samples (handheld, watch, speaker) with demo Surfaces.
-- M2 selection: welded adjacency graph, flood fill (seed / neighbour modes), Shift/Alt,
-  Surfaces from selections, planar/box/cylindrical UVs with rotation/scale/offset/flip,
-  overlay meshes offset along normals.
-- M3 content: layer stack with blend modes/opacity; image, video (trim/loop/speed), GIF,
-  Lottie; 12 generators incl. UI mock and GLSL; emissive, glass, LCD/OLED/pixel looks;
-  HDR-threshold bloom.
-- M4 timeline: play/pause/scrub/loop, duration/fps, keyframes for visibility/opacity/
-  emissive/params with easing, camera shots + keys, turntable, glTF clip playback.
-- M5 export: MP4/WebM/PNG-zip offline rendering with presets, progress and cancel; PNG
-  stills; GIF; GLB with baked surfaces; self-contained HTML viewer; .facecast projects;
-  IndexedDB autosave.
-- M6 (partial): undo/redo, shortcuts, onboarding dialog, presets library.
+- **M0 scaffold:** Vite/React/TS, R3F, Zustand, ESLint, Vitest, Playwright, CI and Pages workflows.
+- **M1 import and view:** GLB/GLTF/OBJ/STL drag and drop, STEP through occt-import-js
+  (lazy-loaded WASM), orbit and auto-frame, procedural softbox studio environment or
+  custom HDRI, soft ground shadow, gradient/solid/transparent background, 3 procedural
+  samples (handheld, watch, speaker) with demo Surfaces.
+- **M2 selection:** welded adjacency graph, flood fill (clicked-face and neighbour modes),
+  Shift adds, Alt/Ctrl removes, multi-mesh Surfaces, planar/box/cylindrical UVs with
+  rotation, scale, offset and flip, overlay meshes offset along the normals,
+  BVH-accelerated picking.
+- **M3 content:** layer stack with blend modes and opacity; image, video
+  (trim/loop/speed/start), GIF, Lottie; 12 generators including the UI mock and GLSL;
+  emissive, glass, LCD/OLED/pixel looks; HDR-threshold bloom; 7 presets.
+- **M4 timeline:** play/pause/scrub/loop, duration/fps, keyframes for visibility,
+  opacity, emissive and generator params with easing; camera shots and keys; turntable;
+  glTF clip playback.
+- **M5 export:** MP4, WebM and PNG-zip offline rendering with presets, progress and
+  cancel; PNG stills; GIF; GLB with baked surfaces; self-contained HTML viewer;
+  `.facecast` projects; IndexedDB autosave.
+- **M6 polish:** undo/redo, keyboard shortcuts, first-run guide, floating selection bar,
+  presets, performance work.
+- **Tests:** 49 unit tests (flood fill, UV projection, timeline/camera interpolation,
+  project serialization, generators, media timing, keyframe editing) and 4 Playwright
+  smoke tests (load, select → Surface → blink → render frames, HTML viewer export,
+  project round trip).
+- **README** with hero GIF and still rendered by the app, plus an editor screenshot.
 
-## Next
-- README with app-rendered hero, deploy, polish pass.
+## Verified manually (headless Chromium, software WebGL)
+- MP4 (H.264) export decodes at the right size and duration; GIF has 45 frames; GLB and
+  HTML viewer open; Lottie, GIF and MP4 layers render; STEP rounded cube imports;
+  glTF clip plays with a Surface following the animated node; 389k-triangle STL picks.
+
+## Blocked
+- Pushing to GitHub and repository settings (Pages source, topics) need the Claude
+  GitHub App on `Wufferman/facecast`. Everything is committed locally on
+  `claude/dreamy-johnson-tf56y8`.
+
+## Next (roadmap ideas)
+- Per-layer transforms and masks, audio-reactive generators, STEP in a worker,
+  spline camera paths, font upload.
