@@ -48,7 +48,7 @@ export function demoSurfaces(engine: Engine, id: 'handheld' | 'watch' | 'speaker
       surface('Main display', partsByName(engine, 'Display'), 'phone-screen'),
       surface('Power LED', partsByName(engine, 'LED', 0, 80, 'smooth'), 'status-led'),
       surface('Home button', partsByName(engine, 'Button', 96, 5), 'charging', {
-        material: { ...DEFAULT_MATERIAL, ...PRESETS[2].material, emissive: 1.2 },
+        material: { ...DEFAULT_MATERIAL, ...PRESETS[2].material, emissive: 2.4 },
       }),
     ];
   }

@@ -32,7 +32,7 @@ export const PRESETS: Preset[] = [
     id: 'phone-screen',
     label: 'Phone screen',
     description: 'Glossy display running a fitness-app style UI mock.',
-    material: { glass: true, emissive: 1.8, baseColor: '#030405', baseOpacity: 1, look: 'none' },
+    material: { glass: true, emissive: 1.6, baseColor: '#030405', baseOpacity: 1, look: 'none' },
     layers: () => [makeLayer('uimock', {}, { name: 'App UI' })],
   },
   {

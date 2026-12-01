@@ -204,10 +204,13 @@ export const uimock: GeneratorDef = {
         }
         case 'button': {
           const bh = rh * 0.62;
-          ctx.fillStyle = accent;
+          ctx.fillStyle = rgba(accent, 0.16);
           roundRect(ctx, pad, cy - bh / 2, innerW, bh, bh / 2);
           ctx.fill();
-          ctx.fillStyle = theme.background;
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = Math.max(1.5, bh * 0.06);
+          ctx.stroke();
+          ctx.fillStyle = accent;
           ctx.textAlign = 'center';
           ctx.font = `700 ${fs(0.4)}px system-ui, sans-serif`;
           ctx.fillText(fill(row.text), w / 2, cy);

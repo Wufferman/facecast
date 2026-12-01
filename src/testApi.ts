@@ -9,6 +9,7 @@ import { projectBytes, loadProjectBytes } from './actions';
 export function installTestApi() {
   (window as unknown as { __facecast: unknown }).__facecast = {
     engine,
+    store: useDoc,
     doc: () => useDoc.getState().doc,
     ui: () => useUI.getState(),
     playhead: usePlayhead,

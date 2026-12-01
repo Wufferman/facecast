@@ -1,0 +1,208 @@
+<h1 align="center">facecast</h1>
+
+<p align="center"><b>Put live visuals on the surfaces of any 3D model, right in your browser.</b><br>
+Pick a display, a button or an LED, give it images, video or procedural animation, then export a movie, a GIF or an interactive web viewer.</p>
+
+<p align="center">
+  <a href="https://wufferman.github.io/facecast/"><b>▶ Open the live demo</b></a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#export">Export</a> ·
+  <a href="#architecture">Architecture</a>
+</p>
+
+<p align="center">
+  <img src="docs/hero.gif" alt="A handheld device rendered by facecast: an animated app UI on the display, a breathing home button and a blinking status LED" width="720">
+</p>
+
+<p align="center"><sub>Rendered by facecast itself, from the built-in sample (the GIF exporter, 640×360).</sub></p>
+
+---
+
+## Why
+
+Product shots and marketing renders often need a device that looks *on*: a screen
+showing the app in use, a status LED blinking, a button pulsing while it charges, a
+ticker scrolling across a display. Doing this in a full 3D package means UV-unwrapping
+CAD exports, building emissive materials and rendering by hand.
+
+facecast does the boring parts for you:
+
+1. **Drop in a model** (GLB, GLTF, OBJ, STL or STEP).
+2. **Click a face.** The selection grows across connected triangles that face the same way.
+3. **Make it a Surface.** facecast generates UVs and builds an overlay mesh. The original model is never modified.
+4. **Stack content on it:** presets, generators, images, video, GIFs, Lottie or your own GLSL shader.
+5. **Animate and export:** keyframes, camera moves, then MP4, WebM, PNG, GIF, GLB or a single-file HTML viewer.
+
+Everything runs locally in the browser. Nothing is uploaded.
+
+<p align="center"><img src="docs/editor.png" alt="The facecast editor: face selection tools on the left, the 3D viewport in the middle, surface and layer inspector on the right, timeline at the bottom" width="900"></p>
+
+## Features
+
+**Import and view**
+- Drag and drop **GLB / GLTF, OBJ, STL and STEP** (STEP through OpenCascade compiled to WebAssembly, loaded only when needed).
+- Orbit, pan and zoom; automatic framing; Y-up / Z-up toggle for CAD files.
+- Studio lighting with an image-based environment, a soft ground shadow, and solid, gradient or transparent backgrounds.
+- Three **procedural sample devices**, generated in code: a handheld, a smartwatch and a smart speaker, each with ready-made Surfaces.
+
+**Selecting faces**
+- Click to select a **surface region**: connected triangles whose normals stay within an adjustable angle tolerance.
+- Compare against the clicked face (flat panels) or the neighbouring face (follows gentle curvature, stops at creases).
+- <kbd>Shift</kbd>-click adds and <kbd>Alt</kbd>/<kbd>Ctrl</kbd>-click removes. Works across several meshes.
+- UV generation per Surface: **planar** (best-fit plane, upright by default), **box** and **cylindrical** (axis auto-detected), with rotation, scale, offset and flip.
+
+**Content.** Each Surface holds a stack of layers with blend modes and opacity.
+- Media: **PNG / JPG / SVG**, **MP4 / WebM video** (loop, trim, speed, start offset), **animated GIF**, **Lottie JSON**.
+- Generators, each with live parameters:
+  - Blink / pulse / double-blink, breathing light, solid colour, gradient
+  - Text: static, scrolling ticker, credits roll, typewriter
+  - Progress bar / ring / battery segments, loading spinner
+  - Waveform (oscilloscope or audio), bar graph, line chart (random, sine or your own values)
+  - **Screen UI mock**: titles, animated values, bars, charts and buttons from a JSON template
+  - **Custom GLSL fragment shader** with `iTime` and `iResolution` (Shadertoy style)
+- Material per Surface: emissive strength, reflective glass cover, roughness, and **LCD subpixel / OLED dot / pixel-grid looks**.
+- **Selective bloom**: only emissive surfaces glow, the rest of the scene stays crisp.
+- **Presets**: Phone screen, Status LED blink, Charging pulse, Notification, Scrolling ticker, Equalizer, Shader art.
+
+**Timeline**
+- Play, pause, scrub, loop, duration and frame rate.
+- Keyframes (◆) on layer visibility, opacity, surface emissive strength and any numeric, colour or on/off generator parameter, with linear, ease-in, ease-out, ease-in-out and step easing.
+- **Camera shots**: save views as camera keys. facecast interpolates between them by orbiting around the target.
+- Turntable spin and playback of glTF animation clips.
+
+**Workflow**
+- Undo and redo, keyboard shortcuts, first-run guide.
+- Autosave to IndexedDB, plus portable **`.facecast` project files**.
+
+## Quick start
+
+Use the hosted app: **https://wufferman.github.io/facecast/**
+
+Or run it locally (Node 20+):
+
+```bash
+git clone https://github.com/Wufferman/facecast.git
+cd facecast
+npm install
+npm run dev
+```
+
+Then:
+
+1. Pick **Samples → Handheld device**, or drop your own model on the window.
+2. Click the display. Press **Create Surface** (or <kbd>Enter</kbd>).
+3. In the inspector, choose **Apply preset → Phone screen**, or **Add layer → Screen UI mock**.
+4. Click the LED, create another Surface and apply **Status LED blink**.
+5. Orbit to a start view and press **Add camera key**. Move the playhead, orbit to a second view and add another key.
+6. Press **Export → Movie → 1080p → Render MP4**.
+
+Other scripts:
+
+| Script | What it does |
+| --- | --- |
+| `npm run build` | Viewer runtime + type check + production build into `dist/` |
+| `npm test` | Unit tests (Vitest): flood fill, UV projection, timeline, project files |
+| `npm run e2e` | Playwright smoke tests against the production build |
+| `npm run lint` / `npm run typecheck` | ESLint / TypeScript |
+
+## Supported formats
+
+| Import | Notes |
+| --- | --- |
+| `.glb`, `.gltf` | Self-contained glTF. Animation clips can be played on the timeline. `.gltf` files that reference external `.bin` or texture files are not supported; convert to `.glb`. |
+| `.obj` | Geometry only. Materials (`.mtl`) are ignored and replaced with a neutral grey. |
+| `.stl` | Binary or ASCII. Unindexed triangles are welded for region selection. |
+| `.step`, `.stp` | Tessellated with occt-import-js (≈7.6 MB WASM, downloaded on first use). |
+| `.png`, `.jpg`, `.webp`, `.svg`, `.gif`, `.mp4`, `.webm`, `.json` (Lottie) | Dropped onto the selected Surface as a new layer. |
+| `.facecast` | facecast project (zip). |
+
+## Export
+
+| Output | How |
+| --- | --- |
+| **MP4 (H.264)** | Rendered offline frame by frame, encoded with WebCodecs and muxed with mp4-muxer. 720p, 1080p, 4K, square, vertical 9:16, portrait 4:5 or custom size. |
+| **WebM (VP9/VP8)** | Same pipeline with webm-muxer. Supports a transparent background where the browser can encode alpha. |
+| **PNG sequence** | Zip of numbered PNGs, with optional transparency. Works in every browser. |
+| **Still PNG** | Any frame, up to 8K, with optional transparency. |
+| **Animated GIF** | Short loops (e.g. an LED blink), using one shared palette so colours don't flicker. |
+| **GLB** | The model with every Surface baked in as a textured, emissive mesh, using the frame at the playhead. |
+| **HTML viewer** | One self-contained `.html` file: runtime, model, live animated Surfaces, camera moves and media inline. Open it directly or embed it with an `<iframe>`. |
+| **Project** | `.facecast` zip with the model, Surfaces, layers, keyframes, shots and all media. |
+
+**Rendering is deterministic.** Movie export never records the screen in real time.
+For each frame facecast sets the timeline time, waits until every video layer has seeked
+to exactly that frame, renders at the output resolution and passes the frame to the
+encoder. A slow machine takes longer but never drops frames.
+
+### Limitations
+
+- **A GLB can't hold animation on its Surfaces.** glTF has no standard way to store
+  canvas, video or procedural textures, so a GLB holds one frame. Use the HTML viewer for
+  live surfaces or a movie for video.
+- MP4 and WebM encoding need **WebCodecs**: Chrome, Edge and other Chromium browsers, or
+  recent Safari and Firefox. If a format is unavailable, the dialog says so; PNG sequences
+  work everywhere.
+- Transparent video is WebM only (H.264 has no alpha channel) and depends on the browser's
+  VP9 alpha support.
+- Overlays follow mesh transforms and the turntable, but **not skinning or morph targets**.
+  Animated characters show the overlay in the bind pose.
+- Very large meshes (millions of triangles) work but building the selection graph for a
+  mesh the first time can take a moment.
+- Video layers play in the preview through the browser's video element. In exports they
+  are seeked frame by frame, which is exact but slower for long clips.
+
+## Architecture
+
+```
+src/
+  core/        Pure TypeScript, unit-tested: adjacency + flood fill, UV projection,
+               timeline/easing/camera interpolation, project (zip) serialization
+  content/     Layer compositor (Canvas 2D), media sources (image, video, GIF, Lottie),
+               procedural generators, shared GLSL runner
+  three/       Engine (model, overlays, selection, time), stage (environment, lights,
+               shadow, background), post-processing (HDR bloom + tone mapping),
+               surface material, loaders, sample models, React viewer
+  export/      Offline frame renderer, MP4/WebM encoder, PNG/GIF, GLB, HTML viewer
+  viewer/      Standalone runtime inlined into exported HTML files
+  state/       Zustand stores: undoable document, UI, playhead, asset blobs, autosave
+  ui/          Panels, inspector, timeline, export dialog
+```
+
+- **The document is plain JSON** (`src/types.ts`): Surfaces reference triangles by
+  `meshKey` (mesh index in traversal order) and triangle index, layers hold parameters and
+  keyframe tracks. Binary assets are stored next to it by id, which keeps undo cheap and
+  project files simple.
+- **One engine, three consumers.** An imperative `Engine` owns the three.js scene. The
+  React viewer drives it every animation frame, the exporter drives it frame by frame at
+  fixed times, and the HTML viewer runtime reuses the same compositor, materials, stage
+  and post-processing. All three produce the same picture.
+- **Surfaces are overlays.** Selected triangles are copied into a new mesh, offset
+  slightly along the normals and parented to the source mesh. Generated UVs drive a
+  canvas texture that serves as both colour and emissive map.
+- **Selective bloom without layers.** The scene renders to a half-float buffer, bloom only
+  picks up pixels brighter than the threshold (emissive surfaces go above 1.0), and ACES
+  tone mapping runs last.
+
+More background is in [DECISIONS.md](DECISIONS.md), and the build log in
+[PLAN.md](PLAN.md) and [PROGRESS.md](PROGRESS.md).
+
+## Roadmap
+
+- Per-layer transform (position, scale, rotation inside the Surface) and masks
+- Audio-reactive generators driven by an audio file
+- More screen looks (CRT scanlines, e-ink) and per-Surface glass tint
+- Camera paths with more than two shots per segment (spline) and depth of field
+- Text and font upload for the text and UI-mock generators
+- glTF `KHR_animation_pointer` export for simple emissive blinks inside GLB
+- Worker-based encoding and multi-tab rendering for long 4K exports
+- `.gltf` with external resources (multi-file drop)
+
+## Contributing
+
+Issues and pull requests are welcome. Please run `npm run lint && npm run typecheck && npm test`
+before opening a PR. The core logic in `src/core` is designed to be tested without a browser.
+
+## License
+
+[MIT](LICENSE). The sample models are generated in code and are covered by the same license.

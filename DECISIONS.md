@@ -49,8 +49,10 @@ Choices made while building facecast, and why. Newest last.
   follow skinning or morph targets.
 
 ## Rendering
-- **Studio lighting without downloads:** three.js `RoomEnvironment` through PMREM gives a
-  soft studio reflection environment with no external HDRI file. A directional key light
+- **Studio lighting without downloads:** a procedural softbox studio (graduated
+  cyclorama + key/fill/rim softboxes) rendered once through PMREM serves as the HDR
+  environment, with no external HDRI file. three.js `RoomEnvironment` was tried first, but
+  its very bright ceiling panels caused blown-out highlights on glossy screens. A directional key light
   with VSM soft shadows onto a shadow-catcher plane provides the ground shadow. This is
   deterministic and renders identically in the editor, the exporter and the HTML viewer
   (drei's `ContactShadows` was avoided because it renders on its own schedule).

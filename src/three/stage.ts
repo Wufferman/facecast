@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { createStudioScene, disposeScene } from './studioEnv';
 import type { SceneSettings } from '../types';
 
 /**
- * Studio stage: procedural room environment (image-based lighting), a soft key
+ * Studio stage: procedural softbox environment (image-based lighting), a soft key
  * light that casts the ground shadow, a shadow-catcher ground plane and the
  * background. Everything is deterministic so offline renders match the preview.
  * The model is normalised to radius 1 and sits on y = 0.
@@ -47,13 +47,9 @@ export class Stage {
 
   buildEnvironment() {
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const room = new RoomEnvironment();
-    this.envTexture = pmrem.fromScene(room, 0.035).texture;
-    room.traverse((o) => {
-      const m = o as THREE.Mesh;
-      m.geometry?.dispose();
-      (m.material as THREE.Material | undefined)?.dispose?.();
-    });
+    const studio = createStudioScene();
+    this.envTexture = pmrem.fromScene(studio, 0.02).texture;
+    disposeScene(studio);
     pmrem.dispose();
     this.scene.environment = this.envTexture;
   }

@@ -87,7 +87,7 @@ export function updateSurfaceMaterial(mat: THREE.MeshPhysicalMaterial, m: Surfac
   mat.roughness = m.glass ? Math.min(m.roughness, 0.25) : m.roughness;
   mat.metalness = 0;
   mat.clearcoat = m.glass ? 1 : 0;
-  mat.clearcoatRoughness = 0.04;
+  mat.clearcoatRoughness = 0.06;
   mat.envMapIntensity = m.glass ? 1 : 0.6;
   const look = mat.userData.look as LookUniforms;
   look.uLook.value = LOOK_ID[m.look] ?? 0;

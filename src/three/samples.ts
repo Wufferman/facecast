@@ -70,7 +70,7 @@ function handheld(): THREE.Group {
   button.rotation.x = Math.PI / 2;
   button.position.set(0, -0.56, D / 2 + 0.008);
   g.add(button);
-  const led = mesh('LED', new THREE.SphereGeometry(0.014, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), mat('#1a2a1e', 0.2));
+  const led = mesh('LED', new THREE.SphereGeometry(0.022, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), mat('#1a2a1e', 0.2));
   led.rotation.x = Math.PI / 2;
   led.position.set(0.26, 0.63, D / 2 + 0.001);
   g.add(led);
