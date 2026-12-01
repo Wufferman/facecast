@@ -3,7 +3,7 @@ import { emptyDoc, DEFAULT_MATERIAL } from './core/docDefaults';
 import { DEFAULT_UV } from './core/uv';
 import { floodFill } from './core/meshGraph';
 import { uid } from './core/ids';
-import { PRESETS } from './presets';
+import { PRESETS, makeLayer } from './presets';
 import type { Engine } from './three/engine';
 
 export function sampleDoc(id: 'handheld' | 'watch' | 'speaker'): Doc {
@@ -53,22 +53,22 @@ export function demoSurfaces(engine: Engine, id: 'handheld' | 'watch' | 'speaker
     ];
   }
   if (id === 'watch') {
-    const s = surface('Watch face', partsByName(engine, 'Face'), 'phone-screen');
-    s.layers[0].params.template = JSON.stringify({
-      theme: { background: '#000000', foreground: '#ffffff', accent: '#ff375f', muted: '#9a9aa5' },
-      rows: [
-        { type: 'spacer', weight: 0.6 },
-        { type: 'title', text: '{time}' },
-        { type: 'value', label: 'Heart rate', value: { from: 64, to: 92, mode: 'noise' }, unit: 'bpm' },
-        { type: 'spacer', weight: 0.6 },
+    const face = surface('Watch face', partsByName(engine, 'Face'), 'phone-screen', {
+      material: { ...DEFAULT_MATERIAL, glass: true, emissive: 2, baseColor: '#000000' },
+      layers: [
+        makeLayer('progress', { style: 'ring', color: '#ff375f', track: '#ff375f33', background: '#000000', label: false }, { name: 'Activity ring' }),
+        makeLayer('text', { text: '10:09', mode: 'static', size: 19, color: '#ffffff', weight: '600' }, { name: 'Time' }),
       ],
     });
-    return [s];
+    return [face];
   }
   return [
     surface('Light ring', partsByName(engine, 'Light ring', 0, 30, 'smooth'), 'charging', {
-      material: { ...DEFAULT_MATERIAL, emissive: 3, glass: false, baseColor: '#060814' },
-      layers: PRESETS.find((p) => p.id === 'ticker')!.layers().map((l) => ({ ...l, params: { ...l.params, text: '•  •  •  ', color: '#4cc9f0' } })),
+      material: { ...DEFAULT_MATERIAL, emissive: 3.5, glass: false, baseColor: '#05070d', roughness: 0.4 },
+      layers: [
+        makeLayer('gradient', { color1: '#0b2a4a', color2: '#071022', spin: 0 }, { name: 'Glow' }),
+        makeLayer('text', { text: '\u2588\u2588\u2588\u2588\u2588\u2588                    ', mode: 'scroll', size: 140, speed: 0.25, color: '#35d6ff', font: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' }, { name: 'Chaser', blend: 'add' }),
+      ],
     }),
     surface('Top display', partsByName(engine, 'Top display'), 'equalizer'),
   ];

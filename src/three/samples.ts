@@ -102,7 +102,7 @@ function watch(): THREE.Group {
   crown.position.set(R + 0.03, 0.06, 0);
   g.add(crown);
   const strapGeo = slab(0.5, 0.9, 0.06, 0.06, 0.015, 8);
-  const strapMat = mat('#2d3142', 0.8);
+  const strapMat = mat('#1f2230', 0.85);
   const top = mesh('Strap top', strapGeo, strapMat);
   top.position.set(0, 0.75, -0.04);
   const bottom = mesh('Strap bottom', strapGeo.clone(), strapMat);
@@ -114,7 +114,7 @@ function watch(): THREE.Group {
 function speaker(): THREE.Group {
   const g = new THREE.Group();
   g.name = 'Speaker';
-  const R = 0.5, H = 1.1;
+  const R = 0.5, H = 0.85;
   const shell = mesh('Fabric', new THREE.CylinderGeometry(R, R, H, 96, 1, true), mat('#3b3f47', 0.95));
   shell.position.y = H / 2;
   g.add(shell);

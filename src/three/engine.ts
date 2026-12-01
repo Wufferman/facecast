@@ -226,7 +226,7 @@ export class Engine {
   defaultPose(fov = 35): CameraPose {
     const target: [number, number, number] = [0, this.height / 2, 0];
     const dist = 1.12 / Math.sin(((fov / 2) * Math.PI) / 180);
-    const dir = new THREE.Vector3(0.38, 0.22, 1).normalize().multiplyScalar(dist);
+    const dir = new THREE.Vector3(0.4, 0.42, 1).normalize().multiplyScalar(dist);
     return { position: [dir.x, target[1] + dir.y, dir.z], target, fov };
   }
 

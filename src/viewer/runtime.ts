@@ -76,7 +76,7 @@ export async function mount(canvas: HTMLCanvasElement) {
   const box = new THREE.Box3().setFromObject(root);
   const h = box.max.y - box.min.y;
   const dist = 1.12 / Math.sin((17.5 * Math.PI) / 180);
-  const dir = new THREE.Vector3(0.38, 0.22, 1).normalize().multiplyScalar(dist);
+  const dir = new THREE.Vector3(0.4, 0.42, 1).normalize().multiplyScalar(dist);
   const firstShot = evaluateCamera(doc.cameraKeys, doc.shots, 0);
   if (firstShot) {
     camera.position.set(...firstShot.position);
