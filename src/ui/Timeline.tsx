@@ -4,7 +4,8 @@ import { usePlayhead } from '../state/playhead';
 import { useUI } from '../state/ui';
 import { IconButton, Select } from './controls';
 import { addCameraKey, gotoShot } from '../actions';
-import type { Doc, Keyframe } from '../types';
+import type { Doc, EaseName, Keyframe } from '../types';
+import { EASES } from '../core/easing';
 import { Icon } from './icons';
 
 interface KeyRef {
@@ -87,6 +88,8 @@ export function Timeline() {
   const playing = usePlayhead((s) => s.playing);
   const cameraFollow = useUI((s) => s.cameraFollow);
   const selectedLayerId = useUI((s) => s.selectedLayerId);
+  const selectedCameraKey = useUI((s) => s.selectedCameraKey);
+  const camKey = doc.cameraKeys.find((k) => k.id === selectedCameraKey);
   const lanesRef = useRef<HTMLDivElement>(null);
   const mutate = useDoc((s) => s.mutate);
 
@@ -125,7 +128,7 @@ export function Timeline() {
         usePlayhead.setState({ playing: false, time: ref.t });
         if (ref.layerId) useUI.getState().selectSurface(ref.surfaceId!, ref.layerId);
         else if (ref.surfaceId) useUI.getState().selectSurface(ref.surfaceId, null);
-        if (ref.kind === 'camera') useUI.getState().set({ cameraFollow: true });
+        if (ref.kind === 'camera') useUI.getState().set({ cameraFollow: true, selectedCameraKey: ref.id });
       } else ev.preventDefault();
     };
     window.addEventListener('pointermove', move);
@@ -135,7 +138,7 @@ export function Timeline() {
   const key = (ref: KeyRef, cls = '') => (
     <button
       key={ref.id}
-      className={`tl-key ${cls}`}
+      className={`tl-key ${cls} ${ref.id === selectedCameraKey ? 'picked' : ''}`}
       style={{ left: `${(ref.t / duration) * 100}%` }}
       title={`${ref.track ?? 'camera'} @ ${ref.t.toFixed(2)}s — drag to move, right-click to delete`}
       onPointerDown={(e) => dragKey(e, ref)}
@@ -199,6 +202,42 @@ export function Timeline() {
           <Select value={String(fps)} onChange={(v) => mutate((d) => void (d.timeline.fps = Number(v)))} options={['24', '25', '30', '50', '60'].map((v) => ({ value: v, label: v }))} />
         </label>
         <div className="grow" />
+        {camKey && (
+          <div className="tl-camkey" data-testid="camera-key-editor">
+            <span className="muted">Camera key {camKey.t.toFixed(2)}s</span>
+            <select
+              value={camKey.shotId}
+              title="Shot"
+              onChange={(e) => mutate((d) => void (d.cameraKeys.find((k) => k.id === camKey.id)!.shotId = e.target.value))}
+            >
+              {doc.shots.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={camKey.ease}
+              title="Easing towards the next camera key"
+              onChange={(e) => mutate((d) => void (d.cameraKeys.find((k) => k.id === camKey.id)!.ease = e.target.value as EaseName))}
+            >
+              {EASES.map((e) => (
+                <option key={e} value={e}>
+                  {e}
+                </option>
+              ))}
+            </select>
+            <IconButton
+              icon="trash"
+              title="Delete camera key"
+              onClick={() => {
+                mutate((d) => void (d.cameraKeys = d.cameraKeys.filter((k) => k.id !== camKey.id)));
+                useUI.getState().set({ selectedCameraKey: null });
+              }}
+            />
+            <IconButton icon="x" title="Close" onClick={() => useUI.getState().set({ selectedCameraKey: null })} />
+          </div>
+        )}
         <button className="btn" onClick={addCameraKey} title="Save the current view as a camera shot at the playhead" data-testid="add-camera-key">
           <Icon name="camera" /> Add camera key
         </button>
