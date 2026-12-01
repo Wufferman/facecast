@@ -9,7 +9,7 @@ export interface PartGeometry {
 
 /** World-space size of the offset that lifts overlays off the original surface. */
 export function overlayOffset(modelRadius: number): number {
-  return Math.max(1e-6, modelRadius * 4e-4);
+  return Math.max(1e-6, modelRadius * 2e-4);
 }
 
 function readTriangle(
@@ -101,6 +101,6 @@ export function buildSurfaceGeometry(
 
 /** Plain highlight geometry (no UVs) for the live selection. */
 export function buildHighlightGeometry(mesh: THREE.Mesh, triangles: number[], modelRadius: number): THREE.BufferGeometry {
-  const { parts } = buildSurfaceGeometry([{ meshKey: 0, triangles }], [mesh], mesh, { projection: 'box', rotation: 0, scale: 1, offset: [0, 0], flipU: false, flipV: false, axis: 'auto' }, modelRadius * 1.5);
+  const { parts } = buildSurfaceGeometry([{ meshKey: 0, triangles }], [mesh], mesh, { projection: 'box', rotation: 0, scale: 1, offset: [0, 0], flipU: false, flipV: false, axis: 'auto' }, modelRadius * 1.25);
   return parts[0]?.geometry ?? new THREE.BufferGeometry();
 }

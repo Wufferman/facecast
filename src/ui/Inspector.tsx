@@ -10,7 +10,7 @@ import { KeyButton } from './KeyButton';
 import { evaluateTrack } from '../core/timeline';
 import { EASES } from '../core/easing';
 import { PRESETS } from '../presets';
-import { addMediaLayer, applyPreset, mediaKindFromName, replaceSurfaceFaces } from '../actions';
+import { addMediaLayer, applyPreset, duplicateSurface, mediaKindFromName, replaceSurfaceFaces } from '../actions';
 import type { ParamDef } from '../content/types';
 import { engine } from '../three/engine';
 import { Icon } from './icons';
@@ -43,6 +43,7 @@ function SurfaceInspector({ surface }: { surface: Surface }) {
         actions={
           <>
             <IconButton icon="focus" title="Show faces" onClick={() => useUI.getState().setSelection(structuredClone(surface.parts))} />
+            <IconButton icon="copy" title="Duplicate surface" onClick={() => duplicateSurface(surface.id)} />
             <IconButton
               icon="trash"
               title="Delete surface"
@@ -244,7 +245,19 @@ function LayersSection({ surface }: { surface: Surface }) {
           }}
         />
       </div>
-      {layers.length === 0 && <p className="hint">Empty surface. Add a layer or apply a preset above.</p>}
+      {layers.length === 0 && (
+        <>
+          <p className="hint">Empty Surface. Start from a preset or add a layer.</p>
+          <div className="preset-cards">
+            {PRESETS.map((p) => (
+              <button key={p.id} className="preset-card" title={p.description} onClick={() => applyPreset(surface.id, p.id)} data-testid={`preset-${p.id}`}>
+                <b>{p.label}</b>
+                <span>{p.description}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
       <ul className="list layers" data-testid="layer-list">
         {layers.map((l) => (
           <li key={l.id} className={l.id === selectedLayerId ? 'selected' : ''} onClick={() => selectSurface(surface.id, l.id)}>

@@ -44,7 +44,7 @@ Choices made while building facecast, and why. Newest last.
   whose aspect equals the projected region's, so generators are never stretched. Per-layer
   fit/fill/stretch handles images and video.
 - **Overlay meshes** are built from the selected triangles, offset along vertex normals by
-  4e-4 of the model radius, plus polygon offset in the material. They are children of the
+  2e-4 of the model radius (camera near plane 0.05 keeps depth precision well below that), plus polygon offset in the material. They are children of the
   source mesh so they follow transforms and turntable rotation. Limitation: they do not
   follow skinning or morph targets.
 

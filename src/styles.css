@@ -863,3 +863,28 @@ svg {
   border-color: #ffffff33;
   color: white;
 }
+
+.preset-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.preset-card {
+  text-align: left;
+  background: #0f1218;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  padding: 8px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.preset-card:hover {
+  border-color: var(--accent);
+}
+.preset-card span {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.3;
+}

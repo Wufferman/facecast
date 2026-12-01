@@ -79,8 +79,8 @@ export class Engine {
     opacity: 0.45,
     depthWrite: false,
     polygonOffset: true,
-    polygonOffsetFactor: -4,
-    polygonOffsetUnits: -4,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
   private modelId = '';
   private upAxis: 'y' | 'z' = 'y';

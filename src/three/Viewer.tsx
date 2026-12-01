@@ -132,7 +132,7 @@ export function Viewer() {
         shadows="variance"
         dpr={[1, 2]}
         gl={{ preserveDrawingBuffer: true, antialias: false, alpha: true, powerPreference: 'high-performance' }}
-        camera={{ fov: 35, near: 0.01, far: 200, position: [1.2, 1.2, 3.6] }}
+        camera={{ fov: 35, near: 0.05, far: 100, position: [1.2, 1.2, 3.6] }}
         onPointerMissed={(e) => {
           const ui = useUI.getState();
           if (ui.selectMode && !e.shiftKey && ui.selection.length) ui.setSelection([]);

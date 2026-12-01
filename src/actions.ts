@@ -136,6 +136,21 @@ export function replaceSurfaceFaces(surfaceId: string) {
   useUI.getState().set({ selection: [] });
 }
 
+export function duplicateSurface(surfaceId: string) {
+  const store = useDoc.getState();
+  const src = store.doc.surfaces.find((s) => s.id === surfaceId);
+  if (!src) return;
+  const id = uid('s');
+  store.mutate((d) => {
+    const copy = structuredClone(src);
+    copy.id = id;
+    copy.name = `${src.name} copy`;
+    copy.layers = copy.layers.map((l) => ({ ...l, id: uid('l') }));
+    d.surfaces.splice(d.surfaces.findIndex((s) => s.id === surfaceId) + 1, 0, copy);
+  });
+  useUI.getState().selectSurface(id, null);
+}
+
 export function applyPreset(surfaceId: string, presetId: string, replace = true) {
   const preset = PRESETS.find((p) => p.id === presetId);
   if (!preset) return;
