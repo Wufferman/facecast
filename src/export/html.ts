@@ -1,0 +1,88 @@
+import { exportGlb } from './glb';
+import { useDoc } from '../state/store';
+import { getAssetBlob } from '../state/assets';
+import { engine } from '../three/engine';
+import type { Doc } from '../types';
+
+export interface ViewerPayload {
+  doc: Doc;
+  /** Width/height of each Surface's UV region, used to size its canvas. */
+  aspects: Record<string, number>;
+  /** Asset id → data URL. */
+  assets: Record<string, string>;
+  options: { autoplay: boolean; controls: boolean; branding: boolean };
+}
+
+function blobToDataUrl(b: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result as string);
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(b);
+  });
+}
+
+function toBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+let runtimeCache: string | null = null;
+async function loadRuntime(): Promise<string> {
+  if (runtimeCache) return runtimeCache;
+  const res = await fetch(`${import.meta.env.BASE_URL}facecast-viewer.js`);
+  if (!res.ok) throw new Error('Viewer runtime not found (run "npm run build:viewer")');
+  runtimeCache = await res.text();
+  return runtimeCache;
+}
+
+/** Builds a single self-contained HTML file: runtime + GLB + surfaces + assets inline. */
+export async function exportHtmlViewer(opts: ViewerPayload['options']): Promise<Blob> {
+  const doc = structuredClone(useDoc.getState().doc);
+  const glb = await exportGlb(0, { bake: false });
+  const usedAssets = new Set(doc.surfaces.flatMap((s) => s.layers.map((l) => l.assetId).filter(Boolean) as string[]));
+  const assets: Record<string, string> = {};
+  for (const id of usedAssets) {
+    const blob = getAssetBlob(id);
+    if (blob) assets[id] = await blobToDataUrl(blob);
+  }
+  // The viewer does not need triangle lists — the GLB already contains the overlay meshes.
+  for (const s of doc.surfaces) s.parts = s.parts.map((p) => ({ meshKey: p.meshKey, triangles: [] }));
+  doc.assets = doc.assets.filter((a) => usedAssets.has(a.id));
+  if (doc.model?.kind === 'file') doc.model = { ...doc.model, assetId: '' };
+  const aspects: Record<string, number> = {};
+  for (const s of doc.surfaces) aspects[s.id] = engine.surfaceVisual(s.id)?.aspect ?? 1;
+  const payload: ViewerPayload = { doc, aspects, assets, options: opts };
+  const runtime = (await loadRuntime()).replace(/<\/script/gi, '<\\/script');
+  const json = JSON.stringify(payload).replace(/</g, '\\u003c');
+  const bg = doc.scene.background === 'transparent' ? 'transparent' : doc.scene.color2;
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(doc.name)} — facecast</title>
+<style>
+html,body{margin:0;height:100%;background:${bg};overflow:hidden;font:13px system-ui,sans-serif;color:#e6e9f0}
+#facecast{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.fc-bar{position:absolute;left:12px;bottom:12px;display:flex;gap:8px;align-items:center}
+.fc-bar button{background:#0009;color:#fff;border:1px solid #fff3;border-radius:16px;padding:6px 12px;cursor:pointer;backdrop-filter:blur(6px)}
+.fc-brand{position:absolute;right:12px;bottom:12px;color:#fff8;text-decoration:none;font-size:11px}
+.fc-loading{position:absolute;inset:0;display:grid;place-items:center;color:#fff8}
+</style>
+</head>
+<body>
+<canvas id="facecast"></canvas>
+<div class="fc-loading" id="facecast-loading">Loading…</div>
+<script type="application/json" id="facecast-data">${json}</script>
+<script type="text/plain" id="facecast-model">${toBase64(glb)}</script>
+<script>${runtime}</script>
+<script>FacecastViewer.mount(document.getElementById('facecast'));</script>
+</body>
+</html>`;
+  return new Blob([html], { type: 'text/html' });
+}

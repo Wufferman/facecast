@@ -1,0 +1,88 @@
+import { expect, test, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+
+async function openApp(page: Page) {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('./?fresh');
+  await expect(page.getByTestId('viewport').locator('canvas')).toBeVisible();
+  // The sample loads with demo surfaces.
+  await expect(page.getByTestId('surface-list').locator('li')).toHaveCount(3);
+  await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0 && !!(window as any).__facecast.engine.controls);
+  // Let the camera settle after auto-framing.
+  await page.waitForTimeout(1000);
+  return errors;
+}
+
+test('loads the sample device with demo surfaces', async ({ page }) => {
+  const errors = await openApp(page);
+  await expect(page.getByTestId('timeline')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('select a face, create a Surface, assign a blink and render frames', async ({ page }) => {
+  const errors = await openApp(page);
+  // Click the middle of the display in the default framing.
+  const canvas = page.getByTestId('viewport').locator('canvas');
+  const box = (await canvas.boundingBox())!;
+  await expect(async () => {
+    await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.35);
+    await expect(page.getByTestId('selection-count')).toContainText('triangles selected', { timeout: 2000 });
+  }).toPass({ timeout: 30_000 });
+
+  await page.getByTestId('create-surface').click();
+  await expect(page.getByTestId('surface-list').locator('li')).toHaveCount(4);
+  await page.getByTestId('surface-name').fill('Test screen');
+  await page.getByTestId('surface-name').press('Enter');
+  await page.getByTestId('add-layer').selectOption('blink');
+  await expect(page.getByTestId('layer-list').locator('li')).toHaveCount(1);
+
+  const doc = await page.evaluate(() => (window as any).__facecast.doc());
+  const surface = doc.surfaces.find((s: any) => s.name === 'Test screen');
+  expect(surface.layers[0].kind).toBe('blink');
+  expect(surface.parts[0].triangles.length).toBeGreaterThan(0);
+
+  // Render a few frames through the real exporter.
+  await page.getByTestId('export-open').click();
+  await page.getByTestId('res-720p').click();
+  await page.getByTestId('movie-duration').fill('0.1');
+  await page.getByTestId('movie-duration').press('Enter');
+  const render = page.getByTestId('render-movie');
+  await expect(render).toBeEnabled();
+  const download = page.waitForEvent('download');
+  await render.click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/\.(mp4|webm)$/);
+  const bytes = readFileSync((await file.path())!);
+  expect(bytes.byteLength).toBeGreaterThan(1000);
+  expect(errors).toEqual([]);
+});
+
+test('exports a self-contained HTML viewer that runs', async ({ page, context }) => {
+  await openApp(page);
+  await page.getByTestId('export-open').click();
+  await page.getByTestId('tab-3d').click();
+  const download = page.waitForEvent('download');
+  await page.getByTestId('export-html').click();
+  const file = await download;
+  const html = readFileSync((await file.path())!, 'utf8');
+  expect(html).toContain('FacecastViewer.mount');
+  const viewer = await context.newPage();
+  const errors: string[] = [];
+  viewer.on('pageerror', (e) => errors.push(e.message));
+  await viewer.setContent(html);
+  await expect(viewer.locator('.fc-bar button')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('saves and reloads a project', async ({ page }) => {
+  await openApp(page);
+  const before = await page.evaluate(() => (window as any).__facecast.doc());
+  const roundTrip = await page.evaluate(async () => {
+    const api = (window as any).__facecast;
+    const data = await api.saveBytes();
+    await api.loadBytes(data);
+    return api.doc();
+  });
+  expect(roundTrip.surfaces.map((s: any) => s.name)).toEqual(before.surfaces.map((s: any) => s.name));
+});

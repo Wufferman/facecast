@@ -1,4 +1,89 @@
 # Decisions
 
-Choices made while building facecast, and why.
+Choices made while building facecast, and why. Newest last.
 
+## Stack
+- **TypeScript + Vite + React + three.js via @react-three/fiber / drei + Zustand**, as specified.
+  TypeScript is pinned to 6.0.x because typescript-eslint does not support 7.x yet.
+- **Plain CSS with variables instead of Tailwind.** One small stylesheet keeps the
+  dependency list short and the look consistent; the UI is mostly dense form controls.
+- **zundo** (temporal middleware for Zustand) for undo/redo. Edits within 500 ms are
+  coalesced into one undo step so slider drags and typing don't flood the history.
+
+## Architecture
+- **Imperative engine, thin React layer.** The 3D scene (model, overlays, compositors,
+  stage, post-processing) lives in a plain `Engine` class. React components only mount
+  it and forward events. The same code drives the live preview, the offline exporter and
+  the standalone HTML viewer runtime, which is what makes exports match the preview.
+- **Document vs. assets.** The undoable document is plain JSON. Binary assets (model
+  files, images, video) are kept in a separate blob store and referenced by id, so undo
+  history stays cheap and project files can store media uncompressed.
+- **Meshes are identified by traversal index (`meshKey`).** Loading the same file always
+  gives the same order, so Surfaces survive save/load without needing stable names.
+- **Model normalisation.** Models are scaled to a bounding radius of 1 and placed on the
+  floor (y = 0) by parent groups; the original meshes are never modified. Lighting,
+  shadows, camera framing and overlay offsets can then use fixed values. A Z-up toggle
+  handles CAD/STL files.
+
+## Selection and UVs
+- **Vertex welding by quantised position** before building triangle adjacency, so
+  non-indexed STL/OBJ files still form connected regions.
+- **Two flood-fill modes:** compare with the clicked triangle (flat panels; predictable)
+  or with the neighbour (follows gentle curvature, stops at creases). Default is the
+  former with a 12° tolerance.
+- **Planar UVs use the area-weighted average normal** as the plane normal, and project
+  world-up onto the plane as the image's up direction (or "away from camera" for face-up
+  panels). Upright screens therefore show upright content without manual rotation.
+  Principal-axis alignment was rejected because a portrait phone screen would come out
+  landscape.
+- **Cylindrical axis detection** uses the smallest eigenvector of the normals' covariance
+  (the axis is perpendicular to every normal), and a least-squares circle fit for the
+  centre, so partial cylinders unroll correctly. Angles are measured relative to the mean
+  facing direction so a partial region never straddles the ±180° seam.
+- **Content canvas matches the surface aspect ratio.** Each Surface draws into a canvas
+  whose aspect equals the projected region's, so generators are never stretched. Per-layer
+  fit/fill/stretch handles images and video.
+- **Overlay meshes** are built from the selected triangles, offset along vertex normals by
+  4e-4 of the model radius, plus polygon offset in the material. They are children of the
+  source mesh so they follow transforms and turntable rotation. Limitation: they do not
+  follow skinning or morph targets.
+
+## Rendering
+- **Studio lighting without downloads:** three.js `RoomEnvironment` through PMREM gives a
+  soft studio reflection environment with no external HDRI file. A directional key light
+  with VSM soft shadows onto a shadow-catcher plane provides the ground shadow. This is
+  deterministic and renders identically in the editor, the exporter and the HTML viewer
+  (drei's `ContactShadows` was avoided because it renders on its own schedule).
+- **"Selective" bloom via an HDR threshold.** The scene renders into a half-float buffer
+  without tone mapping, bloom only picks up luminance above ~1.2 (emissive surfaces are
+  pushed above 1), then ACES tone mapping runs last. This avoids per-object bloom layers.
+- **Screen looks (LCD subpixels / OLED dots / pixel grid)** are injected into
+  `MeshPhysicalMaterial` with `onBeforeCompile`. The mask fades to flat when cells get
+  smaller than ~2 screen pixels to avoid moiré.
+- **One shared WebGL context for all GLSL shader layers**, so many shader layers don't hit
+  the browser's context limit.
+
+## Export
+- **Offline rendering takes over the live renderer.** During export the live loop is
+  paused, the renderer is resized to the output resolution, and each frame is produced by
+  setting the time, awaiting exact video seeks, rendering, and handing the canvas to an
+  encoder. Nothing depends on wall-clock time.
+- **MP4 via WebCodecs + mp4-muxer**, choosing the H.264 level from the frame size and
+  falling back through High/Main/Baseline profiles. **WebM via webm-muxer** (VP9 → VP8),
+  with alpha when the browser supports it. **PNG sequence** zipped with fflate.
+- **GIF via gifenc** with one shared palette sampled from up to 8 frames, which avoids
+  colour flicker between frames.
+- **GLB bakes the current frame**; a plain GLB cannot hold canvas or video textures.
+  Overlays are tagged through glTF `extras.surfaceId` (node names get sanitised by loaders).
+- **HTML viewer = runtime + data in one file.** A separate Vite library build
+  (`vite.viewer.config.ts`) bundles a small runtime that reuses the editor's compositor,
+  generators, materials, stage and post-processing. Exports inline that runtime, the GLB
+  (base64), the document JSON and all used media as data URLs. Uses `lottie_light_canvas`
+  to keep it smaller and avoid `eval`.
+- **Project files** are zips (`project.json` + `assets/<id>`), media stored without
+  recompression. Autosave writes the document and assets to IndexedDB.
+
+## Samples
+- Sample devices (handheld, smartwatch, smart speaker) are generated in code from
+  three.js primitives; no third-party or branded assets. The first launch loads the
+  handheld with three ready-made Surfaces so the demo shows results immediately.

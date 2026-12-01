@@ -213,7 +213,7 @@ class LottieSource implements MediaSource {
   }
   async load(url: string) {
     const data = await (await fetch(url)).json();
-    const lottie = (await import('lottie-web')).default;
+    const lottie = (await import('lottie-web/build/player/lottie_light_canvas')).default;
     const scale = Math.min(4, 1024 / Math.max(data.w || 512, data.h || 512));
     this.canvas.width = Math.round((data.w || 512) * Math.max(1, scale));
     this.canvas.height = Math.round((data.h || 512) * Math.max(1, scale));

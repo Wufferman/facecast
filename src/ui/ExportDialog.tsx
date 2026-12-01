@@ -1,3 +1,372 @@
+import { useEffect, useRef, useState } from 'react';
+import { useUI, type ExportTab } from '../state/ui';
+import { useDoc } from '../state/store';
+import { usePlayhead } from '../state/playhead';
+import { Field, NumberInput, Segmented, Select, Toggle } from './controls';
+import { Icon } from './icons';
+import { downloadBlob } from '../export/download';
+import { slug, saveProject, loadProjectFile } from '../actions';
+import { AbortedError } from '../export/render';
+
+type Res = { id: string; label: string; w: number; h: number };
+const MOVIE_PRESETS: Res[] = [
+  { id: '720p', label: '720p', w: 1280, h: 720 },
+  { id: '1080p', label: '1080p', w: 1920, h: 1080 },
+  { id: '4k', label: '4K', w: 3840, h: 2160 },
+  { id: 'square', label: 'Square 1080', w: 1080, h: 1080 },
+  { id: 'vertical', label: 'Vertical 9:16', w: 1080, h: 1920 },
+  { id: 'portrait', label: 'Portrait 4:5', w: 1080, h: 1350 },
+];
+const STILL_PRESETS: Res[] = [
+  ...MOVIE_PRESETS,
+  { id: '6k', label: '6K', w: 6144, h: 3456 },
+];
+
+interface Busy {
+  label: string;
+  done: number;
+  total: number;
+  controller: AbortController;
+}
+
+function useBusy() {
+  const [busy, setBusy] = useState<Busy | null>(null);
+  const toast = useUI((s) => s.toast);
+  const run = async (label: string, total: number, fn: (signal: AbortSignal, progress: (d: number, t: number) => void) => Promise<void>) => {
+    const controller = new AbortController();
+    setBusy({ label, done: 0, total, controller });
+    const started = performance.now();
+    try {
+      await fn(controller.signal, (done, t) => setBusy((b) => (b ? { ...b, done, total: t } : b)));
+      toast(`${label} finished in ${((performance.now() - started) / 1000).toFixed(1)}s`, 'success');
+    } catch (e) {
+      if (e instanceof AbortedError || (e as Error).name === 'AbortError') toast('Export cancelled');
+      else {
+        console.error(e);
+        toast(`Export failed: ${(e as Error).message}`, 'error');
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+  return { busy, run };
+}
+
+function ResolutionPicker({ presets, value, onChange, custom, setCustom }: { presets: Res[]; value: string; onChange: (v: string) => void; custom: [number, number]; setCustom: (v: [number, number]) => void }) {
+  return (
+    <>
+      <div className="preset-grid">
+        {[...presets, { id: 'custom', label: 'Custom', w: custom[0], h: custom[1] }].map((p) => (
+          <button key={p.id} className={`btn ${value === p.id ? 'on' : ''}`} onClick={() => onChange(p.id)} data-testid={`res-${p.id}`}>
+            {p.label}
+            {p.id !== 'custom' && <span className="muted small">{p.w}×{p.h}</span>}
+          </button>
+        ))}
+      </div>
+      {value === 'custom' && (
+        <div className="row">
+          <Field label="Width">
+            <NumberInput slider={false} value={custom[0]} min={16} max={8192} step={2} onChange={(v) => setCustom([Math.round(v), custom[1]])} />
+          </Field>
+          <Field label="Height">
+            <NumberInput slider={false} value={custom[1]} min={16} max={8192} step={2} onChange={(v) => setCustom([custom[0], Math.round(v)])} />
+          </Field>
+        </div>
+      )}
+    </>
+  );
+}
+
+function resolve(presets: Res[], id: string, custom: [number, number]): [number, number] {
+  const p = presets.find((x) => x.id === id);
+  return p ? [p.w, p.h] : custom;
+}
+
+function MovieTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
+  const doc = useDoc((s) => s.doc);
+  const [format, setFormat] = useState<'mp4' | 'webm' | 'png'>('mp4');
+  const [res, setRes] = useState('1080p');
+  const [custom, setCustom] = useState<[number, number]>([1600, 900]);
+  const [fps, setFps] = useState(doc.timeline.fps);
+  const [duration, setDuration] = useState(doc.timeline.duration);
+  const [transparent, setTransparent] = useState(false);
+  const [support, setSupport] = useState<{ mp4: boolean; webm: boolean } | null>(null);
+  const [w, h] = resolve(MOVIE_PRESETS, res, custom);
+  useEffect(() => {
+    let live = true;
+    import('../export/video').then((m) => m.supportedVideoFormats(w, h, fps)).then((s) => live && setSupport(s));
+    return () => {
+      live = false;
+    };
+  }, [w, h, fps]);
+  useEffect(() => {
+    if (support && format === 'mp4' && !support.mp4 && support.webm) setFormat('webm');
+  }, [support, format]);
+  const frames = Math.max(1, Math.round(duration * fps));
+  const alphaOk = format !== 'mp4';
+  const go = () =>
+    run(`${format.toUpperCase()} export`, frames, async (signal, progress) => {
+      const job = { width: w, height: h, fps, start: 0, frames, transparent: transparent && alphaOk, signal, onProgress: progress };
+      const name = `${slug(doc.name)}-${w}x${h}`;
+      if (format === 'png') {
+        const { renderPngSequence } = await import('../export/images');
+        downloadBlob(await renderPngSequence(job, slug(doc.name)), `${name}-png.zip`);
+      } else {
+        const { encodeVideo } = await import('../export/video');
+        downloadBlob(await encodeVideo(format, job), `${name}.${format}`);
+      }
+    });
+  return (
+    <>
+      <Field label="Format">
+        <Segmented
+          value={format}
+          onChange={setFormat}
+          options={[
+            { value: 'mp4', label: 'MP4 (H.264)' },
+            { value: 'webm', label: 'WebM' },
+            { value: 'png', label: 'PNG sequence' },
+          ]}
+        />
+      </Field>
+      {support && format !== 'png' && !support[format] && (
+        <div className="note">This browser cannot encode {format.toUpperCase()} at {w}×{h}. {support.webm ? 'Try WebM.' : 'Try a PNG sequence, or use Chrome/Edge for WebCodecs video encoding.'}</div>
+      )}
+      <ResolutionPicker presets={MOVIE_PRESETS} value={res} onChange={setRes} custom={custom} setCustom={setCustom} />
+      <Field label="Frame rate">
+        <Select value={String(fps)} onChange={(v) => setFps(Number(v))} options={['24', '25', '30', '50', '60'].map((v) => ({ value: v, label: `${v} fps` }))} />
+      </Field>
+      <Field label="Duration (s)">
+        <NumberInput value={duration} min={0.1} max={600} step={0.1} slider={false} onChange={setDuration} testId="movie-duration" />
+      </Field>
+      <Field label="Transparent">
+        <Toggle value={transparent && alphaOk} onChange={setTransparent} label={alphaOk ? 'Alpha channel' : 'Not available for MP4'} />
+      </Field>
+      <p className="muted small">
+        {frames} frames, rendered offline frame by frame — every frame is exact, however long it takes. Camera keys, keyframes, video layers and the turntable are all sampled at each frame time.
+      </p>
+      <div className="export-actions">
+        <button className="btn primary" onClick={go} disabled={format !== 'png' && support !== null && !support[format]} data-testid="render-movie">
+          <Icon name="film" /> Render {format === 'png' ? 'PNG sequence' : format.toUpperCase()}
+        </button>
+      </div>
+    </>
+  );
+}
+
+function ImageTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
+  const doc = useDoc((s) => s.doc);
+  const playhead = usePlayhead((s) => s.time);
+  const [res, setRes] = useState('4k');
+  const [custom, setCustom] = useState<[number, number]>([2400, 2400]);
+  const [time, setTime] = useState(Number(playhead.toFixed(2)));
+  const [transparent, setTransparent] = useState(false);
+  const [w, h] = resolve(STILL_PRESETS, res, custom);
+  const go = () =>
+    run('PNG still', 1, async (signal) => {
+      const { renderStill } = await import('../export/images');
+      const blob = await renderStill({ width: w, height: h, fps: doc.timeline.fps, start: time, transparent, signal });
+      downloadBlob(blob, `${slug(doc.name)}-${time.toFixed(2)}s-${w}x${h}.png`);
+    });
+  return (
+    <>
+      <ResolutionPicker presets={STILL_PRESETS} value={res} onChange={setRes} custom={custom} setCustom={setCustom} />
+      <Field label="Time (s)">
+        <NumberInput value={time} min={0} max={doc.timeline.duration} step={0.01} onChange={setTime} />
+      </Field>
+      <Field label="Transparent">
+        <Toggle value={transparent} onChange={setTransparent} label="Transparent background" />
+      </Field>
+      <div className="export-actions">
+        <button className="btn primary" onClick={go} data-testid="render-still">
+          <Icon name="image" /> Render PNG
+        </button>
+      </div>
+    </>
+  );
+}
+
+function GifTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
+  const doc = useDoc((s) => s.doc);
+  const [width, setWidth] = useState(480);
+  const [aspect, setAspect] = useState<'1:1' | '16:9' | '9:16' | '4:5'>('1:1');
+  const [fps, setFps] = useState(20);
+  const [duration, setDuration] = useState(Math.min(doc.timeline.duration, 3));
+  const [transparent, setTransparent] = useState(false);
+  const ratio = { '1:1': 1, '16:9': 9 / 16, '9:16': 16 / 9, '4:5': 5 / 4 }[aspect];
+  const h = Math.round((width * ratio) / 2) * 2;
+  const frames = Math.max(1, Math.round(duration * fps));
+  const go = () =>
+    run('GIF export', frames, async (signal, progress) => {
+      const { renderGif } = await import('../export/images');
+      const blob = await renderGif({ width, height: h, fps, start: 0, frames, transparent, signal, onProgress: progress });
+      downloadBlob(blob, `${slug(doc.name)}-${width}x${h}.gif`);
+    });
+  return (
+    <>
+      <p className="muted small">Best for short loops — an LED blink, a charging pulse. Set the timeline duration to one loop for a seamless GIF.</p>
+      <Field label="Width">
+        <Select value={String(width)} onChange={(v) => setWidth(Number(v))} options={['240', '320', '480', '640', '800'].map((v) => ({ value: v, label: `${v} px` }))} />
+      </Field>
+      <Field label="Aspect">
+        <Segmented value={aspect} onChange={setAspect} options={(['1:1', '16:9', '9:16', '4:5'] as const).map((v) => ({ value: v, label: v }))} />
+      </Field>
+      <Field label="Frame rate">
+        <Select value={String(fps)} onChange={(v) => setFps(Number(v))} options={['10', '12', '15', '20', '25', '30'].map((v) => ({ value: v, label: `${v} fps` }))} />
+      </Field>
+      <Field label="Duration (s)">
+        <NumberInput value={duration} min={0.1} max={20} step={0.1} slider={false} onChange={setDuration} />
+      </Field>
+      <Field label="Transparent">
+        <Toggle value={transparent} onChange={setTransparent} label="1-bit transparency" />
+      </Field>
+      <div className="export-actions">
+        <button className="btn primary" onClick={go}>
+          Render GIF ({width}×{h}, {frames} frames)
+        </button>
+      </div>
+    </>
+  );
+}
+
+function ThreeDTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
+  const doc = useDoc((s) => s.doc);
+  const playhead = usePlayhead((s) => s.time);
+  const [autoplay, setAutoplay] = useState(true);
+  const [controls, setControls] = useState(true);
+  const [branding, setBranding] = useState(true);
+  return (
+    <>
+      <h3>GLB (static)</h3>
+      <p className="muted small">The model with each Surface baked in as a textured mesh, using the frame at the playhead ({playhead.toFixed(2)}s). Glow is stored as emissive strength.</p>
+      <div className="note">
+        Plain glTF/GLB cannot carry animated canvas or video textures, so a GLB holds one frame. For live, animated surfaces use the HTML viewer below or a movie export.
+      </div>
+      <div className="export-actions">
+        <button
+          className="btn primary"
+          data-testid="export-glb"
+          onClick={() =>
+            run('GLB export', 1, async () => {
+              const { exportGlb } = await import('../export/glb');
+              const buf = await exportGlb(usePlayhead.getState().time);
+              downloadBlob(new Blob([buf], { type: 'model/gltf-binary' }), `${slug(doc.name)}.glb`);
+            })
+          }
+        >
+          <Icon name="cube" /> Export GLB
+        </button>
+      </div>
+      <h3>Interactive HTML viewer</h3>
+      <p className="muted small">One self-contained .html file: model, live animated surfaces, camera moves and assets. Open it in a browser or embed it with an iframe.</p>
+      <Field label="Autoplay">
+        <Toggle value={autoplay} onChange={setAutoplay} />
+      </Field>
+      <Field label="Orbit controls">
+        <Toggle value={controls} onChange={setControls} />
+      </Field>
+      <Field label="Credit link">
+        <Toggle value={branding} onChange={setBranding} label="“made with facecast”" />
+      </Field>
+      <div className="export-actions">
+        <button
+          className="btn primary"
+          data-testid="export-html"
+          onClick={() =>
+            run('HTML viewer export', 1, async () => {
+              const { exportHtmlViewer } = await import('../export/html');
+              downloadBlob(await exportHtmlViewer({ autoplay, controls, branding }), `${slug(doc.name)}-viewer.html`);
+            })
+          }
+        >
+          <Icon name="download" /> Export HTML viewer
+        </button>
+      </div>
+    </>
+  );
+}
+
+function ProjectTab() {
+  const fileRef = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <p className="muted small">A .facecast file is a zip with the model, every Surface, layer and keyframe, camera shots and all imported media. Your work also autosaves in this browser.</p>
+      <div className="export-actions">
+        <button className="btn" onClick={() => fileRef.current?.click()}>
+          <Icon name="upload" /> Open project…
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".facecast"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) loadProjectFile(f);
+            e.target.value = '';
+          }}
+        />
+        <button className="btn primary" onClick={saveProject}>
+          <Icon name="download" /> Save project
+        </button>
+      </div>
+    </>
+  );
+}
+
+const TABS: { id: ExportTab; label: string }[] = [
+  { id: 'movie', label: 'Movie' },
+  { id: 'image', label: 'Still image' },
+  { id: 'gif', label: 'GIF' },
+  { id: '3d', label: '3D & web' },
+  { id: 'project', label: 'Project' },
+];
+
 export default function ExportDialog() {
-  return null;
+  const tab = useUI((s) => s.exportOpen);
+  const set = useUI((s) => s.set);
+  const { busy, run } = useBusy();
+  if (!tab) return null;
+  const close = () => !busy && set({ exportOpen: null });
+  return (
+    <div className="modal-backdrop" onClick={close}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Export" data-testid="export-dialog">
+        <header>
+          <h2>Export</h2>
+          <button className="icon-btn" onClick={close} aria-label="Close" disabled={!!busy}>
+            <Icon name="x" />
+          </button>
+        </header>
+        <nav className="tabs">
+          {TABS.map((t) => (
+            <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => !busy && set({ exportOpen: t.id })} data-testid={`tab-${t.id}`}>
+              {t.label}
+            </button>
+          ))}
+        </nav>
+        {busy && (
+          <div data-testid="export-progress">
+            <p>
+              {busy.label}… {busy.total > 1 ? `frame ${busy.done} / ${busy.total}` : ''}
+            </p>
+            <div className="progress">
+              <div style={{ width: `${busy.total ? (busy.done / busy.total) * 100 : 0}%` }} />
+            </div>
+            <div className="export-actions">
+              <button className="btn" onClick={() => busy.controller.abort()} data-testid="cancel-export">
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+        <div style={{ display: busy ? 'none' : undefined }}>
+            {tab === 'movie' && <MovieTab run={run} />}
+            {tab === 'image' && <ImageTab run={run} />}
+            {tab === 'gif' && <GifTab run={run} />}
+            {tab === '3d' && <ThreeDTab run={run} />}
+            {tab === 'project' && <ProjectTab />}
+        </div>
+      </div>
+    </div>
+  );
 }

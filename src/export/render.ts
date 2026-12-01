@@ -1,0 +1,92 @@
+import * as THREE from 'three';
+import { engine } from '../three/engine';
+import { useDoc } from '../state/store';
+import { useUI } from '../state/ui';
+import type { Doc } from '../types';
+
+export interface FrameJob {
+  width: number;
+  height: number;
+  fps: number;
+  /** Start time in seconds. */
+  start: number;
+  frames: number;
+  transparent: boolean;
+  signal?: AbortSignal;
+  onProgress?: (done: number, total: number) => void;
+}
+
+export class AbortedError extends Error {
+  constructor() {
+    super('Export cancelled');
+    this.name = 'AbortError';
+  }
+}
+
+const nextTick = () => new Promise<void>((r) => setTimeout(r, 0));
+
+/**
+ * Deterministic offline rendering. Takes over the live renderer, resizes it to
+ * the output size, then for every frame: sets the timeline time, waits for media
+ * to seek exactly, renders, and hands the canvas to `onFrame`. Real time plays
+ * no part, so slow frames never drop or stutter.
+ */
+export async function renderFrames(job: FrameJob, onFrame: (canvas: HTMLCanvasElement, index: number, t: number) => Promise<void> | void) {
+  const gl = engine.gl;
+  const camera = engine.camera;
+  if (!gl || !camera || !engine.postfx || !engine.stage) throw new Error('Renderer not ready');
+  const doc: Doc = useDoc.getState().doc;
+  const prevSize = gl.getSize(new THREE.Vector2());
+  const prevRatio = gl.getPixelRatio();
+  const prevAspect = camera.aspect;
+  const prevPose = engine.currentPose();
+  const prevClear = gl.getClearAlpha();
+  const followCamera = doc.cameraKeys.length > 0;
+  engine.exporting = true;
+  engine.setHighlightVisible(false);
+  try {
+    // Let the live loop see the flag before we take over.
+    await new Promise((r) => requestAnimationFrame(() => r(null)));
+    gl.setPixelRatio(1);
+    gl.setSize(job.width, job.height, false);
+    camera.aspect = job.width / job.height;
+    camera.updateProjectionMatrix();
+    engine.postfx.setSize(job.width, job.height);
+    if (job.transparent) engine.stage.apply({ ...doc.scene, background: 'transparent' });
+    for (let i = 0; i < job.frames; i++) {
+      if (job.signal?.aborted) throw new AbortedError();
+      const t = job.start + i / job.fps;
+      engine.applyTime(doc, t, { playing: false, followCamera });
+      await engine.prepareFrame(doc, t);
+      engine.applyTime(doc, t, { playing: false, followCamera });
+      engine.render();
+      await onFrame(gl.domElement, i, t);
+      job.onProgress?.(i + 1, job.frames);
+      if (i % 2 === 0) await nextTick();
+    }
+  } finally {
+    gl.setPixelRatio(prevRatio);
+    gl.setSize(prevSize.x, prevSize.y, false);
+    camera.aspect = prevAspect;
+    camera.updateProjectionMatrix();
+    engine.postfx.setSize(prevSize.x, prevSize.y);
+    engine.stage.apply(useDoc.getState().doc.scene);
+    gl.setClearAlpha(prevClear);
+    if (!followCamera || !useUI.getState().cameraFollow) engine.applyPose(prevPose);
+    engine.setHighlightVisible(true);
+    engine.exporting = false;
+  }
+}
+
+/** Copies the current WebGL frame to a 2D canvas (optionally scaled). */
+export function snapshot(source: HTMLCanvasElement, width = source.width, height = source.height): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = width;
+  c.height = height;
+  c.getContext('2d')!.drawImage(source, 0, 0, width, height);
+  return c;
+}
+
+export function canvasToBlob(c: HTMLCanvasElement, type = 'image/png', quality?: number): Promise<Blob> {
+  return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob failed'))), type, quality));
+}

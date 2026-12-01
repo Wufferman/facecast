@@ -288,7 +288,7 @@ export class Engine {
           entry.visual.setAspect(aspect);
           for (const p of parts) {
             const mesh = new THREE.Mesh(p.geometry, entry.visual.material);
-            mesh.name = `facecast-surface:${s.id}:${p.meshKey}`;
+            mesh.name = `facecast-surface_${s.name}`;
             mesh.userData.facecastOverlay = true;
             mesh.userData.surfaceId = s.id;
             mesh.raycast = () => undefined;
