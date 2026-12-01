@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
 import type { Doc, ModelSource, SceneSettings, Surface, SurfacePart } from '../types';
 import { buildTriangleGraph, type TriangleGraph } from '../core/meshGraph';
 import { evaluateCamera, type CameraPose } from '../core/timeline';
@@ -10,6 +11,11 @@ import { collectMeshes, loadModel } from './loaders';
 import { createSample } from './samples';
 import type { Stage } from './stage';
 import type { PostFX } from './postfx';
+
+// BVH-accelerated raycasting: picking stays fast on multi-million-triangle CAD meshes.
+THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
+THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
+THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
 interface SurfaceEntry {
   visual: SurfaceVisual;
@@ -38,6 +44,7 @@ function disposeObject(o: THREE.Object3D) {
   o.traverse((c) => {
     const m = c as THREE.Mesh;
     if (m.isMesh) {
+      if (m.geometry?.boundsTree) m.geometry.disposeBoundsTree();
       m.geometry?.dispose();
       const mats = Array.isArray(m.material) ? m.material : [m.material];
       for (const mat of mats) {
@@ -164,6 +171,11 @@ export class Engine {
         }
       });
       this.meshes = collectMeshes(object);
+      for (const m of this.meshes) {
+        const g = m.geometry as THREE.BufferGeometry;
+        const tris = (g.getIndex()?.count ?? g.getAttribute('position').count) / 3;
+        if (tris > 2000 && !(m as THREE.SkinnedMesh).isSkinnedMesh && !g.boundsTree) g.computeBoundsTree();
+      }
       if (clips.length) this.mixer = new THREE.AnimationMixer(object);
     }
     this.setUpAxis(upAxis);

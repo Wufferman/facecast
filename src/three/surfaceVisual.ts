@@ -26,9 +26,18 @@ export class SurfaceVisual {
 
   setAspect(aspect: number) {
     this.aspect = aspect;
+    this.lastSurface = null;
   }
 
+  private lastSurface: Surface | null = null;
+  private lastTime = NaN;
+
   update(surface: Surface, t: number, duration: number, playing: boolean) {
+    // Nothing changed and no media that may still be decoding or seeking: keep the last frame.
+    const hasMedia = surface.layers.some((l) => !!l.assetId);
+    if (surface === this.lastSurface && t === this.lastTime && !hasMedia) return;
+    this.lastSurface = surface;
+    this.lastTime = t;
     const res = Math.min(this.maxTextureSize, Math.max(64, surface.resolution));
     const { width, height } = canvasSize(this.aspect, res);
     if (width !== this.compositor.canvas.width || height !== this.compositor.canvas.height) {
@@ -44,7 +53,13 @@ export class SurfaceVisual {
     this.material.transparent = surface.material.baseOpacity < 1;
   }
 
+  /** Forces a redraw on the next update (e.g. after a resize or for export). */
+  invalidate() {
+    this.lastSurface = null;
+  }
+
   prepare(surface: Surface, t: number) {
+    this.invalidate();
     return this.compositor.prepare(surface, t);
   }
 
