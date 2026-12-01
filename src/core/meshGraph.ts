@@ -17,6 +17,54 @@ export function triangleVertexIndex(index: ArrayLike<number> | null, tri: number
   return index ? index[tri * 3 + corner] : tri * 3 + corner;
 }
 
+/**
+ * Welds vertices that share a quantised position, using an open-addressing hash
+ * table over typed arrays (much faster than string keys on million-vertex meshes).
+ */
+function weldPositions(positions: ArrayLike<number>, vertCount: number, inv: number) {
+  let size = 1;
+  while (size < vertCount * 2) size <<= 1;
+  const mask = size - 1;
+  const slots = new Int32Array(size).fill(-1);
+  const qx = new Int32Array(vertCount);
+  const qy = new Int32Array(vertCount);
+  const qz = new Int32Array(vertCount);
+  const rep = new Int32Array(vertCount);
+  const weld = new Uint32Array(vertCount);
+  let count = 0;
+  // Quantise relative to the bounding-box minimum so large world offsets don't overflow int32.
+  let mx = Infinity, my = Infinity, mz = Infinity;
+  for (let i = 0; i < vertCount; i++) {
+    if (positions[i * 3] < mx) mx = positions[i * 3];
+    if (positions[i * 3 + 1] < my) my = positions[i * 3 + 1];
+    if (positions[i * 3 + 2] < mz) mz = positions[i * 3 + 2];
+  }
+  for (let i = 0; i < vertCount; i++) {
+    const x = Math.round((positions[i * 3] - mx) * inv) | 0;
+    const y = Math.round((positions[i * 3 + 1] - my) * inv) | 0;
+    const z = Math.round((positions[i * 3 + 2] - mz) * inv) | 0;
+    let h = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) & mask;
+    for (;;) {
+      const r = slots[h];
+      if (r === -1) {
+        slots[h] = i;
+        qx[i] = x;
+        qy[i] = y;
+        qz[i] = z;
+        rep[i] = count;
+        weld[i] = count++;
+        break;
+      }
+      if (qx[r] === x && qy[r] === y && qz[r] === z) {
+        weld[i] = rep[r];
+        break;
+      }
+      h = (h + 1) & mask;
+    }
+  }
+  return { weld, count };
+}
+
 export function buildTriangleGraph(
   positions: ArrayLike<number>,
   index: ArrayLike<number> | null,
@@ -39,22 +87,32 @@ export function buildTriangleGraph(
     tol = diag * 1e-6;
   }
   const inv = 1 / tol;
-  const weld = new Uint32Array(vertCount);
-  const map = new Map<string, number>();
-  for (let i = 0; i < vertCount; i++) {
-    const key = `${Math.round(positions[i * 3] * inv)},${Math.round(positions[i * 3 + 1] * inv)},${Math.round(positions[i * 3 + 2] * inv)}`;
-    let id = map.get(key);
-    if (id === undefined) {
-      id = map.size;
-      map.set(key, id);
-    }
-    weld[i] = id;
-  }
+  const { weld, count: welded } = weldPositions(positions, vertCount, inv);
 
   const normals = new Float32Array(triCount * 3);
   const areas = new Float32Array(triCount);
-  const edgeMap = new Map<number, number[]>();
-  const welded = map.size;
+  // Edge → first and second triangle; a third or later triangle on the same edge
+  // (non-manifold) goes to `extra`. Pairs of neighbours are collected in typed arrays.
+  const first = new Map<number, number>();
+  const second = new Map<number, number>();
+  const extra = new Map<number, number[]>();
+  let pa = new Uint32Array(Math.max(16, triCount * 2));
+  let pb = new Uint32Array(pa.length);
+  let pairCount = 0;
+  const pushPair = (a: number, b: number) => {
+    if (a === b) return;
+    if (pairCount === pa.length) {
+      const na = new Uint32Array(pa.length * 2);
+      const nb = new Uint32Array(pa.length * 2);
+      na.set(pa);
+      nb.set(pb);
+      pa = na;
+      pb = nb;
+    }
+    pa[pairCount] = a;
+    pb[pairCount] = b;
+    pairCount++;
+  };
   for (let t = 0; t < triCount; t++) {
     const ia = triangleVertexIndex(index, t, 0);
     const ib = triangleVertexIndex(index, t, 1);
@@ -72,35 +130,61 @@ export function buildTriangleGraph(
       normals[t * 3 + 1] = ny / len;
       normals[t * 3 + 2] = nz / len;
     }
-    const w = [weld[ia], weld[ib], weld[ic]];
+    const w0 = weld[ia], w1 = weld[ib], w2 = weld[ic];
     for (let e = 0; e < 3; e++) {
-      const a = w[e];
-      const b = w[(e + 1) % 3];
+      const a = e === 0 ? w0 : e === 1 ? w1 : w2;
+      const b = e === 0 ? w1 : e === 1 ? w2 : w0;
       if (a === b) continue;
       const key = a < b ? a * welded + b : b * welded + a;
-      let list = edgeMap.get(key);
-      if (!list) edgeMap.set(key, (list = []));
+      const f = first.get(key);
+      if (f === undefined) {
+        first.set(key, t);
+        continue;
+      }
+      const sec = second.get(key);
+      if (sec === undefined) {
+        second.set(key, t);
+        pushPair(f, t);
+        continue;
+      }
+      let list = extra.get(key);
+      if (!list) extra.set(key, (list = []));
+      pushPair(f, t);
+      pushPair(sec, t);
+      for (const o of list) pushPair(o, t);
       list.push(t);
     }
   }
 
-  const neighbours: Set<number>[] = Array.from({ length: triCount }, () => new Set<number>());
-  for (const list of edgeMap.values()) {
-    for (let i = 0; i < list.length; i++)
-      for (let j = i + 1; j < list.length; j++) {
-        if (list[i] === list[j]) continue;
-        neighbours[list[i]].add(list[j]);
-        neighbours[list[j]].add(list[i]);
-      }
+  // Compressed sparse rows, with duplicate neighbours removed.
+  const degree = new Uint32Array(triCount + 1);
+  for (let i = 0; i < pairCount; i++) {
+    degree[pa[i]]++;
+    degree[pb[i]]++;
+  }
+  const rawOffsets = new Uint32Array(triCount + 1);
+  for (let t = 0; t < triCount; t++) rawOffsets[t + 1] = rawOffsets[t] + degree[t];
+  const raw = new Uint32Array(rawOffsets[triCount]);
+  const fill = rawOffsets.slice(0, triCount);
+  for (let i = 0; i < pairCount; i++) {
+    raw[fill[pa[i]]++] = pb[i];
+    raw[fill[pb[i]]++] = pa[i];
   }
   const offsets = new Uint32Array(triCount + 1);
-  for (let t = 0; t < triCount; t++) offsets[t + 1] = offsets[t] + neighbours[t].size;
-  const adj = new Uint32Array(offsets[triCount]);
+  const adj = new Uint32Array(raw.length);
+  let o = 0;
   for (let t = 0; t < triCount; t++) {
-    let o = offsets[t];
-    for (const n of neighbours[t]) adj[o++] = n;
+    offsets[t] = o;
+    const start = rawOffsets[t];
+    const end = rawOffsets[t + 1];
+    for (let i = start; i < end; i++) {
+      let dup = false;
+      for (let j = offsets[t]; j < o; j++) if (adj[j] === raw[i]) dup = true;
+      if (!dup) adj[o++] = raw[i];
+    }
   }
-  return { triCount, normals, areas, offsets, adj };
+  offsets[triCount] = o;
+  return { triCount, normals, areas, offsets, adj: adj.slice(0, o) };
 }
 
 export type FloodMode = 'seed' | 'smooth';

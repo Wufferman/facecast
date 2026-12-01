@@ -67,8 +67,23 @@ export function ViewportHUD() {
   const hover = useUI((s) => s.hoverInfo);
   const selectMode = useUI((s) => s.selectMode);
   const hasModel = useDoc((s) => !!s.doc.model);
+  const selection = useUI((s) => s.selection);
+  const count = selection.reduce((n, p) => n + p.triangles.length, 0);
   return (
     <>
+      {count > 0 && (
+        <div className="hud-selection">
+          <span>
+            {count} triangle{count === 1 ? '' : 's'} selected
+          </span>
+          <button className="btn primary" onClick={() => createSurfaceFromSelection()}>
+            Create Surface <kbd>Enter</kbd>
+          </button>
+          <button className="btn" onClick={() => useUI.getState().setSelection([])}>
+            Clear
+          </button>
+        </div>
+      )}
       {loading && <div className="hud-loading">{loading}</div>}
       {!hasModel && !loading && (
         <div className="hud-empty">

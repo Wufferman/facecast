@@ -86,3 +86,27 @@ describe('combineSelection', () => {
     expect(combineSelection([1, 2, 3], [9, 4], 'replace')).toEqual([4, 9]);
   });
 });
+
+describe('buildTriangleGraph at scale', () => {
+  it('welds a large far-from-origin grid quickly', () => {
+    const n = 300; // 2·300² = 180k triangles
+    const out = new Float32Array(n * n * 18);
+    let o = 0;
+    const off = 10000;
+    for (let i = 0; i < n; i++)
+      for (let j = 0; j < n; j++) {
+        const v = (a: number, b: number) => [off + a, off + b, off];
+        for (const p of [v(i, j), v(i + 1, j), v(i + 1, j + 1), v(i, j), v(i + 1, j + 1), v(i, j + 1)]) {
+          out[o++] = p[0];
+          out[o++] = p[1];
+          out[o++] = p[2];
+        }
+      }
+    const t0 = performance.now();
+    const g = buildTriangleGraph(out, null);
+    const ms = performance.now() - t0;
+    expect(g.triCount).toBe(n * n * 2);
+    expect(floodFill(g, 0, 5)).toHaveLength(n * n * 2);
+    expect(ms).toBeLessThan(5000);
+  });
+});

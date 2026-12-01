@@ -841,3 +841,25 @@ textarea:focus {
 svg {
   flex: none;
 }
+
+.hud-selection {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 14px;
+  background: #0b0f18d9;
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  box-shadow: 0 8px 30px #0008;
+  color: #9cc3ff;
+}
+.hud-selection kbd {
+  background: #ffffff22;
+  border-color: #ffffff33;
+  color: white;
+}
