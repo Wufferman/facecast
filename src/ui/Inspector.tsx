@@ -1,0 +1,413 @@
+import { useRef } from 'react';
+import { useDoc, upsertKey } from '../state/store';
+import { useUI, selectionCount } from '../state/ui';
+import { usePlayhead } from '../state/playhead';
+import type { BlendMode, EaseName, FitMode, Keyframe, KeyValue, Layer, Projection, ScreenLook, Surface, Tracks } from '../types';
+import { ColorInput, Field, IconButton, NumberInput, Section, Segmented, Select, TextInput, Toggle } from './controls';
+import { GENERATORS, GENERATOR_LIST, isGenerator } from '../content/generators';
+import { ParamRow } from './ParamEditor';
+import { KeyButton } from './KeyButton';
+import { evaluateTrack } from '../core/timeline';
+import { EASES } from '../core/easing';
+import { PRESETS } from '../presets';
+import { addMediaLayer, applyPreset, mediaKindFromName, replaceSurfaceFaces } from '../actions';
+import type { ParamDef } from '../content/types';
+import { engine } from '../three/engine';
+import { Icon } from './icons';
+
+const BLENDS: BlendMode[] = ['normal', 'multiply', 'screen', 'overlay', 'lighten', 'darken', 'add', 'difference'];
+
+function trackKeyOps(tracks: Tracks, name: string, fps: number) {
+  return {
+    add(t: number, v: KeyValue) {
+      tracks[name] = upsertKey(tracks[name] ?? [], t, v, fps);
+    },
+    remove(id: string) {
+      tracks[name] = (tracks[name] ?? []).filter((k) => k.id !== id);
+      if (!tracks[name].length) delete tracks[name];
+    },
+  };
+}
+
+function SurfaceInspector({ surface }: { surface: Surface }) {
+  const { updateSurface, removeSurface, mutate } = useDoc.getState();
+  const fps = useDoc((s) => s.doc.timeline.fps);
+  const selection = useUI((s) => s.selection);
+  const u = (fn: (s: Surface) => void) => updateSurface(surface.id, fn);
+  const tris = surface.parts.reduce((a, p) => a + p.triangles.length, 0);
+  const m = surface.material;
+  return (
+    <>
+      <Section
+        title="Surface"
+        actions={
+          <>
+            <IconButton icon="focus" title="Show faces" onClick={() => useUI.getState().setSelection(structuredClone(surface.parts))} />
+            <IconButton
+              icon="trash"
+              title="Delete surface"
+              onClick={() => {
+                removeSurface(surface.id);
+                useUI.getState().selectSurface(null);
+              }}
+            />
+          </>
+        }
+      >
+        <Field label="Name">
+          <TextInput value={surface.name} onChange={(v) => u((s) => void (s.name = v))} testId="surface-name" />
+        </Field>
+        <div className="muted small">{tris} triangles</div>
+        {selectionCount(selection) > 0 && (
+          <button className="btn wide" onClick={() => replaceSurfaceFaces(surface.id)}>
+            Use current selection as faces
+          </button>
+        )}
+        <Field label="Preset">
+          <select
+            value=""
+            onChange={(e) => e.target.value && applyPreset(surface.id, e.target.value)}
+            data-testid="preset-select"
+          >
+            <option value="">Apply preset…</option>
+            {PRESETS.map((p) => (
+              <option key={p.id} value={p.id} title={p.description}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </Section>
+      <LayersSection surface={surface} />
+      <Section title="Material">
+        <Field label="Emissive" extra={<KeyButton keys={surface.tracks.emissive} onAdd={(t) => u((s) => trackKeyOps(s.tracks, 'emissive', fps).add(t, (evaluateTrack(s.tracks.emissive, t) as number) ?? s.material.emissive))} onRemove={(id) => u((s) => trackKeyOps(s.tracks, 'emissive', fps).remove(id))} />}>
+          <EmissiveControl surface={surface} />
+        </Field>
+        <Field label="Base color" title="Shown where content is transparent (screen off)">
+          <ColorInput value={m.baseColor} onChange={(v) => u((s) => void (s.material.baseColor = v))} />
+        </Field>
+        <Field label="Base opacity" title="0 lets the original model show through transparent content">
+          <NumberInput value={m.baseOpacity} min={0} max={1} step={0.01} onChange={(v) => u((s) => void (s.material.baseOpacity = v))} />
+        </Field>
+        <Field label="Glass">
+          <Toggle value={m.glass} onChange={(v) => u((s) => void (s.material.glass = v))} label="Reflective cover" />
+        </Field>
+        <Field label="Roughness">
+          <NumberInput value={m.roughness} min={0} max={1} step={0.01} onChange={(v) => u((s) => void (s.material.roughness = v))} />
+        </Field>
+        <Field label="Display look">
+          <Select<ScreenLook>
+            value={m.look}
+            onChange={(v) => u((s) => void (s.material.look = v))}
+            options={[
+              { value: 'none', label: 'Smooth' },
+              { value: 'lcd', label: 'LCD subpixels' },
+              { value: 'oled', label: 'OLED / LED dots' },
+              { value: 'pixel', label: 'Pixel grid' },
+            ]}
+          />
+        </Field>
+        {m.look !== 'none' && (
+          <Field label="Pixels across">
+            <NumberInput value={m.pixelDensity} min={8} max={800} step={1} onChange={(v) => u((s) => void (s.material.pixelDensity = v))} />
+          </Field>
+        )}
+        <Field label="Texture size">
+          <Select
+            value={String(surface.resolution)}
+            onChange={(v) => u((s) => void (s.resolution = Number(v)))}
+            options={['256', '512', '1024', '2048'].map((v) => ({ value: v, label: `${v} px` }))}
+          />
+        </Field>
+      </Section>
+      <Section title="UV mapping" defaultOpen={false}>
+        <Field label="Projection">
+          <Select<Projection>
+            value={surface.uv.projection}
+            onChange={(v) => u((s) => void (s.uv.projection = v))}
+            options={[
+              { value: 'planar', label: 'Planar (best-fit plane)' },
+              { value: 'box', label: 'Box' },
+              { value: 'cylindrical', label: 'Cylindrical' },
+            ]}
+          />
+        </Field>
+        {surface.uv.projection === 'cylindrical' && (
+          <Field label="Axis">
+            <Segmented
+              value={surface.uv.axis}
+              onChange={(v) => u((s) => void (s.uv.axis = v))}
+              options={[
+                { value: 'auto', label: 'Auto' },
+                { value: 'x', label: 'X' },
+                { value: 'y', label: 'Y' },
+                { value: 'z', label: 'Z' },
+              ]}
+            />
+          </Field>
+        )}
+        <Field label="Rotation" extra={<button className="mini-btn" title="Rotate 90°" onClick={() => u((s) => void (s.uv.rotation = ((s.uv.rotation + 90 + 180) % 360) - 180))}>↻90</button>}>
+          <NumberInput value={surface.uv.rotation} min={-180} max={180} step={1} onChange={(v) => u((s) => void (s.uv.rotation = v))} />
+        </Field>
+        <Field label="Scale">
+          <NumberInput value={surface.uv.scale} min={0.1} max={5} step={0.01} onChange={(v) => u((s) => void (s.uv.scale = v))} />
+        </Field>
+        <Field label="Offset U">
+          <NumberInput value={surface.uv.offset[0]} min={-1} max={1} step={0.005} onChange={(v) => u((s) => void (s.uv.offset[0] = v))} />
+        </Field>
+        <Field label="Offset V">
+          <NumberInput value={surface.uv.offset[1]} min={-1} max={1} step={0.005} onChange={(v) => u((s) => void (s.uv.offset[1] = v))} />
+        </Field>
+        <Field label="Flip">
+          <div className="row">
+            <Toggle value={surface.uv.flipU} onChange={(v) => u((s) => void (s.uv.flipU = v))} label="U" />
+            <Toggle value={surface.uv.flipV} onChange={(v) => u((s) => void (s.uv.flipV = v))} label="V" />
+          </div>
+        </Field>
+        <p className="hint">Content is drawn at the surface's own aspect ratio ({(engine.surfaceVisual(surface.id)?.aspect ?? 1).toFixed(2)}:1). Use each layer's Fit setting for images and video.</p>
+        <button className="btn wide" onClick={() => mutate((d) => void (d.surfaces.find((s) => s.id === surface.id)!.uv = { ...surface.uv, rotation: 0, scale: 1, offset: [0, 0], flipU: false, flipV: false }))}>
+          Reset UV transform
+        </button>
+      </Section>
+    </>
+  );
+}
+
+function EmissiveControl({ surface }: { surface: Surface }) {
+  const time = usePlayhead((s) => (surface.tracks.emissive?.length ? s.time : 0));
+  const fps = useDoc((s) => s.doc.timeline.fps);
+  const animated = !!surface.tracks.emissive?.length;
+  const value = animated ? ((evaluateTrack(surface.tracks.emissive, time) as number) ?? surface.material.emissive) : surface.material.emissive;
+  return (
+    <NumberInput
+      value={value}
+      min={0}
+      max={10}
+      step={0.05}
+      onChange={(v) =>
+        useDoc.getState().updateSurface(surface.id, (s) => {
+          if (animated) s.tracks.emissive = upsertKey(s.tracks.emissive, usePlayhead.getState().time, v, fps);
+          else s.material.emissive = v;
+        })
+      }
+    />
+  );
+}
+
+function LayersSection({ surface }: { surface: Surface }) {
+  const selectedLayerId = useUI((s) => s.selectedLayerId);
+  const selectSurface = useUI((s) => s.selectSurface);
+  const { addLayer, removeLayer, moveLayer, updateLayer } = useDoc.getState();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const layers = [...surface.layers].reverse();
+  const categories = [...new Set(GENERATOR_LIST.map((g) => g.category))];
+  return (
+    <Section title="Layers">
+      <div className="row">
+        <select
+          className="grow"
+          value=""
+          data-testid="add-layer"
+          onChange={(e) => {
+            const v = e.target.value;
+            if (!v) return;
+            if (v === 'media') fileRef.current?.click();
+            else selectSurface(surface.id, addLayer(surface.id, v as never));
+          }}
+        >
+          <option value="">+ Add layer…</option>
+          {categories.map((c) => (
+            <optgroup key={c} label={c}>
+              {GENERATOR_LIST.filter((g) => g.category === c).map((g) => (
+                <option key={g.kind} value={g.kind}>
+                  {g.label}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+          <optgroup label="Media">
+            <option value="media">Image / video / GIF / Lottie…</option>
+          </optgroup>
+        </select>
+        <input
+          ref={fileRef}
+          type="file"
+          hidden
+          accept=".png,.jpg,.jpeg,.webp,.svg,.gif,.mp4,.webm,.mov,.json"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) {
+              const kind = mediaKindFromName(f.name);
+              if (kind) addMediaLayer(f, kind);
+            }
+            e.target.value = '';
+          }}
+        />
+      </div>
+      {layers.length === 0 && <p className="hint">Empty surface. Add a layer or apply a preset above.</p>}
+      <ul className="list layers" data-testid="layer-list">
+        {layers.map((l) => (
+          <li key={l.id} className={l.id === selectedLayerId ? 'selected' : ''} onClick={() => selectSurface(surface.id, l.id)}>
+            <IconButton icon={l.visible ? 'eye' : 'eyeOff'} title={l.visible ? 'Hide layer' : 'Show layer'} onClick={() => updateLayer(surface.id, l.id, (x) => void (x.visible = !x.visible))} />
+            <span className="grow ellipsis">{l.name}</span>
+            <span className="muted small">{isGenerator(l.kind) ? GENERATORS[l.kind].label : l.kind}</span>
+            <IconButton icon="up" title="Move up" onClick={() => moveLayer(surface.id, l.id, 1)} />
+            <IconButton icon="down" title="Move down" onClick={() => moveLayer(surface.id, l.id, -1)} />
+            <IconButton icon="trash" title="Delete layer" onClick={() => removeLayer(surface.id, l.id)} />
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+const MEDIA_PARAMS: ParamDef[] = [
+  { key: 'start', label: 'Start at (s)', type: 'number', default: 0, min: 0, max: 600, step: 0.01, animatable: false },
+  { key: 'speed', label: 'Speed', type: 'number', default: 1, min: 0.1, max: 4, step: 0.05, animatable: false },
+  { key: 'trimIn', label: 'Trim in (s)', type: 'number', default: 0, min: 0, max: 600, step: 0.01, animatable: false },
+  { key: 'trimOut', label: 'Trim out (s, 0 = end)', type: 'number', default: 0, min: 0, max: 600, step: 0.01, animatable: false },
+  { key: 'loop', label: 'Loop', type: 'bool', default: true, animatable: false },
+];
+
+function LayerInspector({ surface, layer }: { surface: Surface; layer: Layer }) {
+  const fps = useDoc((s) => s.doc.timeline.fps);
+  const { updateLayer, setParam } = useDoc.getState();
+  const ul = (fn: (l: Layer) => void) => updateLayer(surface.id, layer.id, fn);
+  const gen = isGenerator(layer.kind) ? GENERATORS[layer.kind] : null;
+  const defs = gen ? gen.params : MEDIA_PARAMS;
+  const asset = useDoc((s) => s.doc.assets.find((a) => a.id === layer.assetId));
+  const error = engine.surfaceVisual(surface.id)?.compositor.layerError(layer.id);
+  return (
+    <>
+      <Section title={`Layer · ${gen ? gen.label : layer.kind}`}>
+        {gen && <p className="hint">{gen.description}</p>}
+        {asset && <p className="hint">File: {asset.name}</p>}
+        <Field label="Name">
+          <TextInput value={layer.name} onChange={(v) => ul((l) => void (l.name = v))} />
+        </Field>
+        <Field label="Visible" extra={<KeyButton keys={layer.tracks.visible} onAdd={(t) => ul((l) => trackKeyOps(l.tracks, 'visible', fps).add(t, (evaluateTrack(l.tracks.visible, t) as boolean) ?? l.visible))} onRemove={(id) => ul((l) => trackKeyOps(l.tracks, 'visible', fps).remove(id))} />}>
+          <Toggle
+            value={layer.visible}
+            onChange={(v) =>
+              ul((l) => {
+                if (l.tracks.visible?.length) l.tracks.visible = upsertKey(l.tracks.visible, usePlayhead.getState().time, v, fps);
+                else l.visible = v;
+              })
+            }
+          />
+        </Field>
+        <ParamRow
+          def={{ key: 'opacity', label: 'Opacity', type: 'number', default: 1, min: 0, max: 1, step: 0.01 }}
+          value={layer.opacity}
+          keys={layer.tracks.opacity}
+          onChange={(v) =>
+            ul((l) => {
+              if (l.tracks.opacity?.length) l.tracks.opacity = upsertKey(l.tracks.opacity, usePlayhead.getState().time, v as number, fps);
+              else l.opacity = v as number;
+            })
+          }
+          onAddKey={(t, v) => ul((l) => trackKeyOps(l.tracks, 'opacity', fps).add(t, v))}
+          onRemoveKey={(id) => ul((l) => trackKeyOps(l.tracks, 'opacity', fps).remove(id))}
+        />
+        <Field label="Blend">
+          <Select<BlendMode> value={layer.blend} onChange={(v) => ul((l) => void (l.blend = v))} options={BLENDS.map((b) => ({ value: b, label: b[0].toUpperCase() + b.slice(1) }))} />
+        </Field>
+        {!gen && (
+          <Field label="Fit">
+            <Segmented<FitMode>
+              value={layer.fit}
+              onChange={(v) => ul((l) => void (l.fit = v))}
+              options={[
+                { value: 'fit', label: 'Fit' },
+                { value: 'fill', label: 'Fill' },
+                { value: 'stretch', label: 'Stretch' },
+              ]}
+            />
+          </Field>
+        )}
+      </Section>
+      <Section title={gen ? 'Parameters' : 'Playback'}>
+        {error && <pre className="error-box">{error}</pre>}
+        {defs.map((def) => (
+          <ParamRow
+            key={def.key}
+            def={def}
+            value={layer.params[def.key] ?? def.default}
+            keys={layer.tracks[`p.${def.key}`]}
+            onChange={(v) => setParam(surface.id, layer.id, def.key, v, usePlayhead.getState().time)}
+            onAddKey={(t, v) => ul((l) => trackKeyOps(l.tracks, `p.${def.key}`, fps).add(t, v))}
+            onRemoveKey={(id) => ul((l) => trackKeyOps(l.tracks, `p.${def.key}`, fps).remove(id))}
+          />
+        ))}
+      </Section>
+      <KeyframeList surface={surface} layer={layer} />
+    </>
+  );
+}
+
+function trackLabel(layer: Layer, name: string) {
+  if (name.startsWith('p.')) {
+    const key = name.slice(2);
+    const def = isGenerator(layer.kind) ? GENERATORS[layer.kind].params.find((p) => p.key === key) : undefined;
+    return def?.label ?? key;
+  }
+  return name[0].toUpperCase() + name.slice(1);
+}
+
+function KeyframeList({ surface, layer }: { surface: Surface; layer: Layer }) {
+  const names = Object.keys(layer.tracks).filter((n) => layer.tracks[n]?.length);
+  const ul = (fn: (l: Layer) => void) => useDoc.getState().updateLayer(surface.id, layer.id, fn);
+  if (!names.length) return null;
+  const edit = (name: string, id: string, fn: (k: Keyframe) => void) =>
+    ul((l) => {
+      const k = l.tracks[name].find((x) => x.id === id);
+      if (k) fn(k);
+      l.tracks[name].sort((a, b) => a.t - b.t);
+    });
+  return (
+    <Section title="Keyframes" defaultOpen={false}>
+      {names.map((n) => (
+        <div key={n} className="kf-track">
+          <div className="kf-title">{trackLabel(layer, n)}</div>
+          {layer.tracks[n].map((k) => (
+            <div key={k.id} className="kf-row">
+              <button className="mini-btn" title="Go to key" onClick={() => usePlayhead.setState({ time: k.t, playing: false })}>
+                <Icon name="diamond" size={10} />
+              </button>
+              <input type="number" step={0.01} value={Number(k.t.toFixed(3))} onChange={(e) => edit(n, k.id, (x) => void (x.t = Math.max(0, Number(e.target.value))))} />
+              <span className="ellipsis kf-value">{String(k.v)}</span>
+              <select value={k.ease} onChange={(e) => edit(n, k.id, (x) => void (x.ease = e.target.value as EaseName))} title="Easing to the next key">
+                {EASES.map((e) => (
+                  <option key={e} value={e}>
+                    {e}
+                  </option>
+                ))}
+              </select>
+              <IconButton icon="trash" title="Delete key" onClick={() => ul((l) => void (l.tracks[n] = l.tracks[n].filter((x) => x.id !== k.id)))} />
+            </div>
+          ))}
+        </div>
+      ))}
+    </Section>
+  );
+}
+
+export function Inspector() {
+  const surfaceId = useUI((s) => s.selectedSurfaceId);
+  const layerId = useUI((s) => s.selectedLayerId);
+  const surface = useDoc((s) => s.doc.surfaces.find((x) => x.id === surfaceId));
+  const layer = surface?.layers.find((l) => l.id === layerId);
+  return (
+    <aside className="panel right" data-testid="inspector">
+      {!surface && (
+        <div className="empty-inspector">
+          <Icon name="layers" size={28} />
+          <p>Select a Surface to edit its content, material and UV mapping.</p>
+          <p className="muted">Click faces on the model, then “Create Surface”.</p>
+        </div>
+      )}
+      {surface && <SurfaceInspector surface={surface} />}
+      {surface && layer && <LayerInspector surface={surface} layer={layer} />}
+    </aside>
+  );
+}

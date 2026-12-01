@@ -1,0 +1,242 @@
+import { useRef, type PointerEvent as RPointerEvent } from 'react';
+import { useDoc } from '../state/store';
+import { usePlayhead } from '../state/playhead';
+import { useUI } from '../state/ui';
+import { IconButton, Select } from './controls';
+import { addCameraKey, gotoShot } from '../actions';
+import type { Doc, Keyframe } from '../types';
+import { Icon } from './icons';
+
+interface KeyRef {
+  kind: 'camera' | 'surface' | 'layer';
+  surfaceId?: string;
+  layerId?: string;
+  track?: string;
+  id: string;
+  t: number;
+}
+
+function Playhead({ duration }: { duration: number }) {
+  const time = usePlayhead((s) => s.time);
+  return <div className="tl-playhead" style={{ left: `${(time / duration) * 100}%` }} />;
+}
+
+function TimeReadout() {
+  const time = usePlayhead((s) => s.time);
+  const duration = useDoc((s) => s.doc.timeline.duration);
+  return (
+    <span className="tl-time" data-testid="time">
+      {time.toFixed(2)} <span className="muted">/ {duration.toFixed(2)}s</span>
+    </span>
+  );
+}
+
+function Ruler({ duration }: { duration: number }) {
+  const step = duration <= 4 ? 0.5 : duration <= 12 ? 1 : duration <= 40 ? 5 : 10;
+  const ticks = [];
+  for (let t = 0; t <= duration + 1e-6; t += step) ticks.push(t);
+  return (
+    <div className="tl-ruler">
+      {ticks.map((t) => (
+        <span key={t} style={{ left: `${(t / duration) * 100}%` }}>
+          {Number(t.toFixed(2))}s
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function moveKey(ref: KeyRef, t: number) {
+  useDoc.getState().mutate((d: Doc) => {
+    const fix = (keys: Keyframe[] | undefined) => {
+      const k = keys?.find((x) => x.id === ref.id);
+      if (k) k.t = t;
+      keys?.sort((a, b) => a.t - b.t);
+    };
+    if (ref.kind === 'camera') {
+      const k = d.cameraKeys.find((x) => x.id === ref.id);
+      if (k) k.t = t;
+      d.cameraKeys.sort((a, b) => a.t - b.t);
+      return;
+    }
+    const s = d.surfaces.find((x) => x.id === ref.surfaceId);
+    if (!s) return;
+    if (ref.kind === 'surface') fix(s.tracks[ref.track!]);
+    else fix(s.layers.find((l) => l.id === ref.layerId)?.tracks[ref.track!]);
+  });
+}
+
+function deleteKey(ref: KeyRef) {
+  useDoc.getState().mutate((d: Doc) => {
+    if (ref.kind === 'camera') {
+      d.cameraKeys = d.cameraKeys.filter((k) => k.id !== ref.id);
+      return;
+    }
+    const s = d.surfaces.find((x) => x.id === ref.surfaceId);
+    if (!s) return;
+    const tracks = ref.kind === 'surface' ? s.tracks : s.layers.find((l) => l.id === ref.layerId)?.tracks;
+    if (!tracks) return;
+    tracks[ref.track!] = tracks[ref.track!].filter((k) => k.id !== ref.id);
+    if (!tracks[ref.track!].length) delete tracks[ref.track!];
+  });
+}
+
+export function Timeline() {
+  const doc = useDoc((s) => s.doc);
+  const { duration, fps, loop } = doc.timeline;
+  const playing = usePlayhead((s) => s.playing);
+  const cameraFollow = useUI((s) => s.cameraFollow);
+  const selectedLayerId = useUI((s) => s.selectedLayerId);
+  const lanesRef = useRef<HTMLDivElement>(null);
+  const mutate = useDoc((s) => s.mutate);
+
+  const timeAt = (clientX: number) => {
+    const r = lanesRef.current!.getBoundingClientRect();
+    const t = ((clientX - r.left) / r.width) * duration;
+    return Math.min(duration, Math.max(0, Math.round(t * fps) / fps));
+  };
+
+  const scrub = (e: RPointerEvent) => {
+    if ((e.target as HTMLElement).closest('.tl-key')) return;
+    usePlayhead.setState({ playing: false, time: timeAt(e.clientX) });
+    const move = (ev: PointerEvent) => usePlayhead.setState({ time: timeAt(ev.clientX) });
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  const dragKey = (e: RPointerEvent, ref: KeyRef) => {
+    e.stopPropagation();
+    if (e.button === 2) return;
+    const startX = e.clientX;
+    let moved = false;
+    const move = (ev: PointerEvent) => {
+      if (!moved && Math.abs(ev.clientX - startX) < 3) return;
+      moved = true;
+      moveKey(ref, timeAt(ev.clientX));
+    };
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      if (!moved) {
+        usePlayhead.setState({ playing: false, time: ref.t });
+        if (ref.layerId) useUI.getState().selectSurface(ref.surfaceId!, ref.layerId);
+        else if (ref.surfaceId) useUI.getState().selectSurface(ref.surfaceId, null);
+        if (ref.kind === 'camera') useUI.getState().set({ cameraFollow: true });
+      } else ev.preventDefault();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  const key = (ref: KeyRef, cls = '') => (
+    <button
+      key={ref.id}
+      className={`tl-key ${cls}`}
+      style={{ left: `${(ref.t / duration) * 100}%` }}
+      title={`${ref.track ?? 'camera'} @ ${ref.t.toFixed(2)}s — drag to move, right-click to delete`}
+      onPointerDown={(e) => dragKey(e, ref)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        deleteKey(ref);
+      }}
+    />
+  );
+
+  const rows: { id: string; label: string; cls?: string; keys: KeyRef[]; onClick?: () => void }[] = [];
+  rows.push({
+    id: 'camera',
+    label: 'Camera',
+    cls: 'camera',
+    keys: doc.cameraKeys.map((k) => ({ kind: 'camera' as const, id: k.id, t: k.t })),
+  });
+  for (const s of doc.surfaces) {
+    rows.push({
+      id: s.id,
+      label: s.name,
+      cls: 'surface',
+      keys: Object.entries(s.tracks).flatMap(([track, ks]) => ks.map((k) => ({ kind: 'surface' as const, surfaceId: s.id, track, id: k.id, t: k.t }))),
+      onClick: () => useUI.getState().selectSurface(s.id, null),
+    });
+    for (const l of [...s.layers].reverse()) {
+      rows.push({
+        id: l.id,
+        label: l.name,
+        cls: `layer ${l.id === selectedLayerId ? 'selected' : ''}`,
+        keys: Object.entries(l.tracks).flatMap(([track, ks]) => ks.map((k) => ({ kind: 'layer' as const, surfaceId: s.id, layerId: l.id, track, id: k.id, t: k.t }))),
+        onClick: () => useUI.getState().selectSurface(s.id, l.id),
+      });
+    }
+  }
+
+  return (
+    <footer className="timeline" data-testid="timeline">
+      <div className="tl-bar">
+        <IconButton
+          icon={playing ? 'pause' : 'play'}
+          title="Play / pause (Space)"
+          testId="play"
+          onClick={() => {
+            const ph = usePlayhead.getState();
+            if (!ph.playing) {
+              if (!loop && ph.time >= duration) ph.setTime(0);
+              useUI.getState().set({ cameraFollow: true });
+            }
+            ph.toggle();
+          }}
+        />
+        <TimeReadout />
+        <IconButton icon="loop" title="Loop" active={loop} onClick={() => mutate((d) => void (d.timeline.loop = !loop))} />
+        <label className="tl-setting">
+          Duration
+          <input type="number" min={0.5} max={600} step={0.5} value={duration} onChange={(e) => Number(e.target.value) > 0 && mutate((d) => void (d.timeline.duration = Number(e.target.value)))} />s
+        </label>
+        <label className="tl-setting">
+          FPS
+          <Select value={String(fps)} onChange={(v) => mutate((d) => void (d.timeline.fps = Number(v)))} options={['24', '25', '30', '50', '60'].map((v) => ({ value: v, label: v }))} />
+        </label>
+        <div className="grow" />
+        <button className="btn" onClick={addCameraKey} title="Save the current view as a camera shot at the playhead" data-testid="add-camera-key">
+          <Icon name="camera" /> Add camera key
+        </button>
+        {doc.shots.length > 0 && (
+          <select value="" onChange={(e) => e.target.value && gotoShot(e.target.value)} title="Jump to a saved shot">
+            <option value="">Shots ({doc.shots.length})…</option>
+            {doc.shots.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        )}
+        {doc.cameraKeys.length > 0 && (
+          <button className={`btn ${cameraFollow ? 'on' : ''}`} onClick={() => useUI.getState().set({ cameraFollow: !cameraFollow })} title="When on, the camera follows the camera keys">
+            {cameraFollow ? 'Camera: animated' : 'Camera: free'}
+          </button>
+        )}
+      </div>
+      <div className="tl-body">
+        <div className="tl-labels">
+          <div className="tl-label ruler-spacer" />
+          {rows.map((r) => (
+            <div key={r.id} className={`tl-label ${r.cls ?? ''}`} onClick={r.onClick} title={r.label}>
+              {r.label}
+            </div>
+          ))}
+        </div>
+        <div className="tl-lanes" ref={lanesRef} onPointerDown={scrub}>
+          <Ruler duration={duration} />
+          {rows.map((r) => (
+            <div key={r.id} className={`tl-lane ${r.cls ?? ''}`}>
+              {r.keys.map((k) => key(k, r.cls?.split(' ')[0]))}
+            </div>
+          ))}
+          <Playhead duration={duration} />
+        </div>
+      </div>
+    </footer>
+  );
+}

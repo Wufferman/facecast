@@ -1,0 +1,45 @@
+import type { GeneratorKind, ParamValue } from '../types';
+
+export type Params = Record<string, ParamValue>;
+
+export interface ParamDef {
+  key: string;
+  label: string;
+  type: 'number' | 'color' | 'text' | 'textarea' | 'select' | 'bool' | 'code';
+  default: ParamValue;
+  min?: number;
+  max?: number;
+  step?: number;
+  options?: { value: string; label: string }[];
+  /** Defaults to true for numbers, colors and booleans. */
+  animatable?: boolean;
+  hint?: string;
+}
+
+export interface FrameInfo {
+  /** Timeline time in seconds. */
+  t: number;
+  /** Timeline duration in seconds. */
+  duration: number;
+}
+
+/** Per-layer scratch space a generator may use to cache parsed data. */
+export type LayerCache = Record<string, unknown>;
+
+export interface GeneratorDef {
+  kind: GeneratorKind;
+  label: string;
+  category: 'Light' | 'Color' | 'Text' | 'Data' | 'UI' | 'Code';
+  description: string;
+  params: ParamDef[];
+  draw(ctx: CanvasRenderingContext2D, w: number, h: number, f: FrameInfo, p: Params, cache: LayerCache): void;
+}
+
+export function isAnimatable(def: ParamDef): boolean {
+  if (def.animatable !== undefined) return def.animatable;
+  return def.type === 'number' || def.type === 'color' || def.type === 'bool';
+}
+
+export const num = (p: Params, k: string, d = 0): number => (typeof p[k] === 'number' ? (p[k] as number) : Number(p[k] ?? d) || d);
+export const str = (p: Params, k: string, d = ''): string => (p[k] === undefined ? d : String(p[k]));
+export const bool = (p: Params, k: string, d = false): boolean => (typeof p[k] === 'boolean' ? (p[k] as boolean) : d);

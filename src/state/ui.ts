@@ -1,0 +1,61 @@
+import { create } from 'zustand';
+import type { SurfacePart } from '../types';
+import type { FloodMode } from '../core/meshGraph';
+
+export type ExportTab = 'movie' | 'image' | 'gif' | '3d' | 'project';
+
+export interface Toast {
+  id: number;
+  kind: 'info' | 'error' | 'success';
+  text: string;
+}
+
+interface UIState {
+  selection: SurfacePart[];
+  tolerance: number;
+  floodMode: FloodMode;
+  selectMode: boolean;
+  selectedSurfaceId: string | null;
+  selectedLayerId: string | null;
+  cameraFollow: boolean;
+  exportOpen: ExportTab | null;
+  helpOpen: boolean;
+  loading: string | null;
+  toasts: Toast[];
+  hoverInfo: string | null;
+  set(patch: Partial<UIState>): void;
+  setSelection(parts: SurfacePart[]): void;
+  selectSurface(id: string | null, layerId?: string | null): void;
+  toast(text: string, kind?: Toast['kind']): void;
+  dismiss(id: number): void;
+}
+
+let toastId = 0;
+
+export const useUI = create<UIState>((set, get) => ({
+  selection: [],
+  tolerance: 12,
+  floodMode: 'seed',
+  selectMode: true,
+  selectedSurfaceId: null,
+  selectedLayerId: null,
+  cameraFollow: true,
+  exportOpen: null,
+  helpOpen: false,
+  loading: null,
+  toasts: [],
+  hoverInfo: null,
+  set: (patch) => set(patch),
+  setSelection: (selection) => set({ selection }),
+  selectSurface: (id, layerId = null) => set({ selectedSurfaceId: id, selectedLayerId: layerId }),
+  toast: (text, kind = 'info') => {
+    const id = ++toastId;
+    set({ toasts: [...get().toasts, { id, kind, text }] });
+    setTimeout(() => get().dismiss(id), kind === 'error' ? 7000 : 3500);
+  },
+  dismiss: (id) => set({ toasts: get().toasts.filter((t) => t.id !== id) }),
+}));
+
+export function selectionCount(parts: SurfacePart[]): number {
+  return parts.reduce((s, p) => s + p.triangles.length, 0);
+}

@@ -1,0 +1,211 @@
+import { useEffect, useState } from 'react';
+import { useUI } from '../state/ui';
+import { openFiles, createSurfaceFromSelection } from '../actions';
+import { useDoc, undo, redo } from '../state/store';
+import { usePlayhead } from '../state/playhead';
+import { engine } from '../three/engine';
+import { Icon } from './icons';
+
+export function Toasts() {
+  const toasts = useUI((s) => s.toasts);
+  const dismiss = useUI((s) => s.dismiss);
+  return (
+    <div className="toasts" aria-live="polite">
+      {toasts.map((t) => (
+        <div key={t.id} className={`toast ${t.kind}`} onClick={() => dismiss(t.id)}>
+          {t.text}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function DropZone() {
+  const [over, setOver] = useState(false);
+  useEffect(() => {
+    let depth = 0;
+    const enter = (e: DragEvent) => {
+      if (!e.dataTransfer?.types.includes('Files')) return;
+      depth++;
+      setOver(true);
+    };
+    const leave = () => {
+      depth = Math.max(0, depth - 1);
+      if (!depth) setOver(false);
+    };
+    const over = (e: DragEvent) => e.preventDefault();
+    const drop = (e: DragEvent) => {
+      e.preventDefault();
+      depth = 0;
+      setOver(false);
+      if (e.dataTransfer?.files.length) openFiles(e.dataTransfer.files);
+    };
+    window.addEventListener('dragenter', enter);
+    window.addEventListener('dragleave', leave);
+    window.addEventListener('dragover', over);
+    window.addEventListener('drop', drop);
+    return () => {
+      window.removeEventListener('dragenter', enter);
+      window.removeEventListener('dragleave', leave);
+      window.removeEventListener('dragover', over);
+      window.removeEventListener('drop', drop);
+    };
+  }, []);
+  if (!over) return null;
+  return (
+    <div className="drop-overlay">
+      <div>
+        <Icon name="upload" size={40} />
+        <p>Drop a 3D model (GLB, GLTF, OBJ, STL, STEP), a .facecast project, or media for the selected Surface</p>
+      </div>
+    </div>
+  );
+}
+
+export function ViewportHUD() {
+  const loading = useUI((s) => s.loading);
+  const hover = useUI((s) => s.hoverInfo);
+  const selectMode = useUI((s) => s.selectMode);
+  const hasModel = useDoc((s) => !!s.doc.model);
+  return (
+    <>
+      {loading && <div className="hud-loading">{loading}</div>}
+      {!hasModel && !loading && (
+        <div className="hud-empty">
+          <Icon name="cube" size={40} />
+          <p>Drop a 3D model here or pick a sample</p>
+        </div>
+      )}
+      {hover && selectMode && <div className="hud-hover">{hover}</div>}
+    </>
+  );
+}
+
+const SHORTCUTS: [string, string][] = [
+  ['Space', 'Play / pause'],
+  ['Ctrl/⌘ Z', 'Undo'],
+  ['Ctrl/⌘ Shift Z, Ctrl Y', 'Redo'],
+  ['Click', 'Select a face region'],
+  ['Shift + click', 'Add region to selection'],
+  ['Alt/Ctrl + click', 'Remove region from selection'],
+  ['Enter', 'Create Surface from selection'],
+  ['Esc', 'Clear selection / close dialog'],
+  ['F', 'Frame the model'],
+  ['C', 'Add camera key at the playhead'],
+  ['Home / End', 'Jump to start / end'],
+  ['← / →', 'Step one frame'],
+];
+
+export function HelpDialog() {
+  const open = useUI((s) => s.helpOpen);
+  const set = useUI((s) => s.set);
+  if (!open) return null;
+  return (
+    <div className="modal-backdrop" onClick={() => set({ helpOpen: false })}>
+      <div className="modal help" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Help">
+        <header>
+          <h2>Welcome to facecast</h2>
+          <button className="icon-btn" onClick={() => set({ helpOpen: false })} aria-label="Close">
+            <Icon name="x" />
+          </button>
+        </header>
+        <ol className="steps">
+          <li>
+            <b>Load a model.</b> Drop a GLB, GLTF, OBJ, STL or STEP file anywhere, or start from a sample.
+          </li>
+          <li>
+            <b>Select faces.</b> Click the display, a button or an LED. The selection grows across connected faces within the angle tolerance.
+          </li>
+          <li>
+            <b>Create a Surface</b> and give it content: a preset, a generator (blink, text, charts, UI mock, shader…) or your own image/video/GIF/Lottie.
+          </li>
+          <li>
+            <b>Animate.</b> Use ◆ buttons to keyframe properties, and “Add camera key” to save camera shots on the timeline.
+          </li>
+          <li>
+            <b>Export</b> a movie (MP4/WebM/PNG sequence), stills, GIF loops, GLB or a self-contained HTML viewer.
+          </li>
+        </ol>
+        <h3>Shortcuts</h3>
+        <table className="shortcuts">
+          <tbody>
+            {SHORTCUTS.map(([k, v]) => (
+              <tr key={k}>
+                <td>
+                  <kbd>{k}</kbd>
+                </td>
+                <td>{v}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="muted small">Projects autosave in this browser. Use Save to download a portable .facecast file.</p>
+      </div>
+    </div>
+  );
+}
+
+function isTyping(e: KeyboardEvent) {
+  const t = e.target as HTMLElement | null;
+  return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+}
+
+export function useShortcuts() {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 'z' && !isTyping(e)) {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'y' && !isTyping(e)) {
+        e.preventDefault();
+        redo();
+        return;
+      }
+      if (isTyping(e) || mod) return;
+      const ph = usePlayhead.getState();
+      const doc = useDoc.getState().doc;
+      const ui = useUI.getState();
+      switch (e.key) {
+        case ' ':
+          e.preventDefault();
+          if (!ph.playing) ui.set({ cameraFollow: true });
+          ph.toggle();
+          break;
+        case 'Escape':
+          if (ui.exportOpen || ui.helpOpen) ui.set({ exportOpen: null, helpOpen: false });
+          else ui.setSelection([]);
+          break;
+        case 'Enter':
+          if (ui.selection.length) createSurfaceFromSelection();
+          break;
+        case 'f':
+        case 'F':
+          ui.set({ cameraFollow: false });
+          engine.frame();
+          break;
+        case 'c':
+        case 'C':
+          import('../actions').then((m) => m.addCameraKey());
+          break;
+        case 'Home':
+          usePlayhead.setState({ time: 0, playing: false });
+          break;
+        case 'End':
+          usePlayhead.setState({ time: doc.timeline.duration, playing: false });
+          break;
+        case 'ArrowRight':
+        case 'ArrowLeft': {
+          const dt = (e.key === 'ArrowRight' ? 1 : -1) / doc.timeline.fps;
+          usePlayhead.setState({ playing: false, time: Math.min(doc.timeline.duration, Math.max(0, ph.time + dt)) });
+          break;
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+}

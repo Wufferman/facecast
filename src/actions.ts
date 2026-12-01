@@ -1,0 +1,194 @@
+import type { Doc, LayerKind, SampleId } from './types';
+import { useDoc, keyAt } from './state/store';
+import { useUI } from './state/ui';
+import { usePlayhead } from './state/playhead';
+import { createAsset, getAssetBlob, putAsset, clearAssets } from './state/assets';
+import { engine } from './three/engine';
+import { formatFromName } from './three/loaders';
+import { demoSurfaces, sampleDoc } from './demo';
+import { emptyDoc } from './core/docDefaults';
+import { deserializeProject, serializeProject, PROJECT_EXT, type AssetBytes } from './core/project';
+import { PRESETS, presetMaterial } from './presets';
+import { uid } from './core/ids';
+import { downloadBlob } from './export/download';
+
+const toast = (t: string, k?: 'info' | 'error' | 'success') => useUI.getState().toast(t, k);
+
+export async function loadSample(id: SampleId, withDemo = true) {
+  const doc = sampleDoc(id);
+  useUI.getState().set({ selection: [], selectedSurfaceId: null, selectedLayerId: null, cameraFollow: true });
+  try {
+    useUI.getState().set({ loading: 'Loading sample…' });
+    await engine.loadSource(doc.model, doc.scene.upAxis);
+    if (withDemo) doc.surfaces = demoSurfaces(engine, id);
+  } finally {
+    useUI.getState().set({ loading: null });
+  }
+  clearAssets();
+  useDoc.getState().load(doc);
+  engine.frame();
+  usePlayhead.getState().setTime(0);
+  usePlayhead.getState().play();
+  if (doc.surfaces[0]) useUI.getState().selectSurface(doc.surfaces[0].id, doc.surfaces[0].layers.at(-1)?.id ?? null);
+}
+
+export function newProject() {
+  clearAssets();
+  useDoc.getState().load(emptyDoc());
+  useUI.getState().set({ selection: [], selectedSurfaceId: null, selectedLayerId: null });
+}
+
+const MEDIA: Record<string, LayerKind> = {
+  png: 'image',
+  jpg: 'image',
+  jpeg: 'image',
+  webp: 'image',
+  svg: 'image',
+  gif: 'gif',
+  mp4: 'video',
+  webm: 'video',
+  mov: 'video',
+  json: 'lottie',
+};
+
+export function mediaKindFromName(name: string): LayerKind | null {
+  return MEDIA[name.split('.').pop()?.toLowerCase() ?? ''] ?? null;
+}
+
+export async function openFiles(files: FileList | File[]) {
+  for (const f of Array.from(files)) await openFile(f);
+}
+
+export async function openFile(file: File) {
+  const name = file.name;
+  if (name.toLowerCase().endsWith(PROJECT_EXT)) return loadProjectFile(file);
+  const format = formatFromName(name);
+  if (format) {
+    const meta = createAsset(file, name);
+    const prev = useDoc.getState().doc;
+    const doc: Doc = { ...emptyDoc(), name: name.replace(/\.[^.]+$/, ''), scene: prev.scene, timeline: prev.timeline };
+    doc.model = { kind: 'file', assetId: meta.id, name, format };
+    doc.assets = [meta];
+    useUI.getState().set({ selection: [], selectedSurfaceId: null, selectedLayerId: null });
+    // Keep the new blob, drop assets of the previous project.
+    clearAssets(new Set([meta.id]));
+    useDoc.getState().load(doc);
+    toast(`Loaded ${name}. Click a face to select it.`, 'success');
+    return;
+  }
+  const kind = mediaKindFromName(name);
+  if (kind) return addMediaLayer(file, kind);
+  toast(`Unsupported file: ${name}`, 'error');
+}
+
+export function addMediaLayer(file: File, kind: LayerKind) {
+  const ui = useUI.getState();
+  const sid = ui.selectedSurfaceId;
+  if (!sid) {
+    toast('Select or create a Surface first, then drop media onto it.', 'error');
+    return;
+  }
+  const meta = createAsset(file, file.name);
+  const store = useDoc.getState();
+  store.mutate((d) => {
+    d.assets.push(meta);
+  });
+  const id = store.addLayer(sid, kind, { assetId: meta.id, name: file.name, fit: kind === 'image' ? 'fit' : 'fill' });
+  ui.selectSurface(sid, id);
+}
+
+export function createSurfaceFromSelection(name?: string): string | null {
+  const ui = useUI.getState();
+  if (!ui.selection.length) {
+    toast('Click a face on the model first.', 'error');
+    return null;
+  }
+  const id = useDoc.getState().addSurface(ui.selection, name);
+  ui.set({ selection: [] });
+  ui.selectSurface(id, null);
+  return id;
+}
+
+export function replaceSurfaceFaces(surfaceId: string) {
+  const sel = useUI.getState().selection;
+  if (!sel.length) return;
+  useDoc.getState().updateSurface(surfaceId, (s) => {
+    s.parts = structuredClone(sel);
+  });
+  useUI.getState().set({ selection: [] });
+}
+
+export function applyPreset(surfaceId: string, presetId: string, replace = true) {
+  const preset = PRESETS.find((p) => p.id === presetId);
+  if (!preset) return;
+  const layers = preset.layers();
+  useDoc.getState().updateSurface(surfaceId, (s) => {
+    s.material = presetMaterial(preset, s.material);
+    s.layers = replace ? layers : [...s.layers, ...layers];
+  });
+  useUI.getState().selectSurface(surfaceId, layers.at(-1)?.id ?? null);
+}
+
+export function addCameraKey() {
+  if (!engine.camera) return;
+  const t = usePlayhead.getState().time;
+  const store = useDoc.getState();
+  const pose = engine.currentPose();
+  const existing = keyAt(store.doc.cameraKeys, t, store.doc.timeline.fps);
+  const shotId = store.addShot({ ...pose });
+  store.mutate((d) => {
+    if (existing) d.cameraKeys = d.cameraKeys.map((k) => (k.id === existing.id ? { ...k, shotId } : k));
+    else d.cameraKeys = [...d.cameraKeys, { id: uid('k'), t, shotId, ease: 'easeInOut' as const }].sort((a, b) => a.t - b.t);
+  });
+  useUI.getState().set({ cameraFollow: true });
+  toast(`Camera shot saved at ${t.toFixed(2)}s`, 'success');
+}
+
+export function gotoShot(shotId: string) {
+  const s = useDoc.getState().doc.shots.find((x) => x.id === shotId);
+  if (!s) return;
+  useUI.getState().set({ cameraFollow: false });
+  engine.applyPose({ position: s.position, target: s.target, fov: s.fov });
+}
+
+export async function projectBytes(): Promise<Uint8Array> {
+  const doc = useDoc.getState().doc;
+  const assets: AssetBytes[] = [];
+  for (const a of doc.assets) {
+    const blob = getAssetBlob(a.id);
+    if (blob) assets.push({ id: a.id, data: new Uint8Array(await blob.arrayBuffer()) });
+  }
+  return serializeProject(doc, assets);
+}
+
+export async function saveProject() {
+  const doc = useDoc.getState().doc;
+  const bytes = await projectBytes();
+  downloadBlob(new Blob([bytes as BlobPart], { type: 'application/zip' }), `${slug(doc.name)}${PROJECT_EXT}`);
+  toast('Project saved', 'success');
+}
+
+export async function loadProjectBytes(bytes: Uint8Array) {
+  const { doc, assets } = deserializeProject(bytes);
+  clearAssets();
+  for (const a of assets) {
+    const meta = doc.assets.find((m) => m.id === a.id);
+    putAsset(a.id, new Blob([a.data as BlobPart], { type: meta?.mime ?? 'application/octet-stream' }));
+  }
+  useUI.getState().set({ selection: [], selectedSurfaceId: doc.surfaces[0]?.id ?? null, selectedLayerId: null, cameraFollow: true });
+  useDoc.getState().load(doc);
+  usePlayhead.getState().setTime(0);
+}
+
+export async function loadProjectFile(file: File) {
+  try {
+    await loadProjectBytes(new Uint8Array(await file.arrayBuffer()));
+    toast(`Opened ${file.name}`, 'success');
+  } catch (e) {
+    toast(`Could not open project: ${(e as Error).message}`, 'error');
+  }
+}
+
+export function slug(s: string) {
+  return s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'facecast';
+}

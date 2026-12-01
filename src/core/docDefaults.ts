@@ -1,0 +1,100 @@
+import type { AnimationSettings, Doc, Layer, SceneSettings, Surface, SurfaceMaterial, TimelineSettings } from '../types';
+import { DEFAULT_UV } from './uv';
+
+export const DEFAULT_SCENE: SceneSettings = {
+  background: 'gradient',
+  color: '#3a4150',
+  color2: '#0d0f14',
+  envIntensity: 1,
+  exposure: 1,
+  shadow: true,
+  upAxis: 'y',
+  bloom: { enabled: true, strength: 0.9, radius: 0.55, threshold: 1.2 },
+};
+
+export const DEFAULT_TIMELINE: TimelineSettings = { duration: 6, fps: 30, loop: true };
+
+export const DEFAULT_ANIMATION: AnimationSettings = {
+  turntable: { enabled: false, revolutions: 1 },
+  clip: null,
+  clipSpeed: 1,
+};
+
+export const DEFAULT_MATERIAL: SurfaceMaterial = {
+  baseColor: '#050608',
+  baseOpacity: 1,
+  emissive: 1.6,
+  glass: true,
+  roughness: 0.35,
+  look: 'none',
+  pixelDensity: 160,
+};
+
+export function emptyDoc(): Doc {
+  return {
+    version: 1,
+    name: 'Untitled',
+    model: null,
+    surfaces: [],
+    timeline: { ...DEFAULT_TIMELINE },
+    shots: [],
+    cameraKeys: [],
+    animation: structuredClone(DEFAULT_ANIMATION),
+    scene: structuredClone(DEFAULT_SCENE),
+    assets: [],
+  };
+}
+
+function fillLayer(l: Partial<Layer>): Layer {
+  return {
+    id: l.id ?? 'layer',
+    name: l.name ?? 'Layer',
+    kind: l.kind ?? 'solid',
+    visible: l.visible ?? true,
+    opacity: l.opacity ?? 1,
+    blend: l.blend ?? 'normal',
+    fit: l.fit ?? 'fill',
+    assetId: l.assetId,
+    params: l.params ?? {},
+    tracks: l.tracks ?? {},
+  };
+}
+
+function fillSurface(s: Partial<Surface>): Surface {
+  return {
+    id: s.id ?? 'surface',
+    name: s.name ?? 'Surface',
+    visible: s.visible ?? true,
+    parts: s.parts ?? [],
+    uv: { ...DEFAULT_UV, ...(s.uv ?? {}) },
+    material: { ...DEFAULT_MATERIAL, ...(s.material ?? {}) },
+    resolution: s.resolution ?? 1024,
+    layers: (s.layers ?? []).map(fillLayer),
+    tracks: s.tracks ?? {},
+  };
+}
+
+/** Fills defaults for fields that older or hand-written documents may lack. */
+export function migrateDoc(input: Partial<Doc>): Doc {
+  const base = emptyDoc();
+  return {
+    ...base,
+    ...input,
+    version: 1,
+    surfaces: (input.surfaces ?? []).map(fillSurface),
+    timeline: { ...base.timeline, ...(input.timeline ?? {}) },
+    animation: {
+      ...base.animation,
+      ...(input.animation ?? {}),
+      turntable: { ...base.animation.turntable, ...(input.animation?.turntable ?? {}) },
+    },
+    scene: {
+      ...base.scene,
+      ...(input.scene ?? {}),
+      bloom: { ...base.scene.bloom, ...(input.scene?.bloom ?? {}) },
+    },
+    shots: input.shots ?? [],
+    cameraKeys: input.cameraKeys ?? [],
+    assets: input.assets ?? [],
+  };
+}

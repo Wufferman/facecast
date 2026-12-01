@@ -1,0 +1,84 @@
+import { useRef } from 'react';
+import { useStore } from 'zustand';
+import { useDoc, undo, redo } from '../state/store';
+import { useUI } from '../state/ui';
+import { IconButton } from './controls';
+import { Icon } from './icons';
+import { loadSample, openFiles, saveProject, newProject } from '../actions';
+import { SAMPLES } from '../three/samples';
+import { TextInput } from './controls';
+
+export const ACCEPT = '.glb,.gltf,.obj,.stl,.step,.stp,.facecast,.png,.jpg,.jpeg,.webp,.svg,.gif,.mp4,.webm,.mov,.json';
+
+export function TopBar() {
+  const name = useDoc((s) => s.doc.name);
+  const canUndo = useStore(useDoc.temporal, (s) => s.pastStates.length > 0);
+  const canRedo = useStore(useDoc.temporal, (s) => s.futureStates.length > 0);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const set = useUI((s) => s.set);
+  return (
+    <header className="topbar">
+      <div className="brand">
+        <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M16 2l12 7v14l-12 7-12-7V9z" fill="#1c2230" stroke="#3d8bff" strokeWidth="2" />
+          <path d="M16 9l7 4v7l-7 4-7-4v-7z" fill="#3d8bff" />
+        </svg>
+        <span>facecast</span>
+      </div>
+      <div className="doc-name">
+        <TextInput value={name} onChange={(v) => useDoc.getState().mutate((d) => void (d.name = v || 'Untitled'))} />
+      </div>
+      <div className="topbar-group">
+        <button className="btn" onClick={() => fileRef.current?.click()} data-testid="open-file">
+          <Icon name="upload" /> Open…
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept={ACCEPT}
+          hidden
+          multiple
+          onChange={(e) => {
+            if (e.target.files) openFiles(e.target.files);
+            e.target.value = '';
+          }}
+        />
+        <select
+          className="btn"
+          value=""
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v === 'new') newProject();
+            else if (v) loadSample(v as never, true);
+          }}
+          data-testid="samples"
+          title="Load a built-in sample"
+        >
+          <option value="">Samples…</option>
+          {SAMPLES.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.label}
+            </option>
+          ))}
+          <option value="new">Empty project</option>
+        </select>
+        <button className="btn" onClick={saveProject} title="Save project (.facecast)">
+          <Icon name="download" /> Save
+        </button>
+      </div>
+      <div className="topbar-group">
+        <IconButton icon="undo" title="Undo (Ctrl+Z)" onClick={undo} disabled={!canUndo} />
+        <IconButton icon="redo" title="Redo (Ctrl+Shift+Z)" onClick={redo} disabled={!canRedo} />
+        <IconButton icon="help" title="Help & shortcuts" onClick={() => set({ helpOpen: true })} />
+        <a className="icon-btn" href="https://github.com/Wufferman/facecast" target="_blank" rel="noreferrer" title="Source on GitHub" aria-label="GitHub">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M8 0a8 8 0 00-2.5 15.6c.4 0 .5-.2.5-.4v-1.5c-2.2.5-2.7-1-2.7-1-.4-.9-.9-1.2-.9-1.2-.7-.5.1-.5.1-.5.8.1 1.2.8 1.2.8.7 1.3 1.9.9 2.3.7.1-.5.3-.9.5-1.1-1.8-.2-3.6-.9-3.6-4 0-.9.3-1.6.8-2.1-.1-.2-.4-1 .1-2.1 0 0 .7-.2 2.2.8a7.5 7.5 0 014 0c1.5-1 2.2-.8 2.2-.8.4 1.1.2 1.9.1 2.1.5.6.8 1.3.8 2.1 0 3.1-1.9 3.8-3.6 4 .3.3.6.8.6 1.5v2.2c0 .2.1.5.6.4A8 8 0 008 0z" />
+          </svg>
+        </a>
+        <button className="btn primary" onClick={() => set({ exportOpen: 'movie' })} data-testid="export-open">
+          <Icon name="film" /> Export
+        </button>
+      </div>
+    </header>
+  );
+}
