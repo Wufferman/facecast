@@ -10,11 +10,10 @@ export function useEngineSync() {
     let lastModel: Doc['model'] | undefined;
     let lastUp: string | undefined;
     let lastScene: Doc['scene'] | undefined;
-    let pendingSurfaces = false;
 
     const sync = async (doc: Doc) => {
       if (doc.model !== lastModel || doc.scene.upAxis !== lastUp) {
-        const changedModel = Engine_sourceChanged(lastModel, doc.model);
+        const changedModel = sourceChanged(lastModel, doc.model);
         lastModel = doc.model;
         lastUp = doc.scene.upAxis;
         if (changedModel) {
@@ -29,16 +28,13 @@ export function useEngineSync() {
             useUI.getState().set({ loading: null });
           }
         } else engine.setUpAxis(doc.scene.upAxis);
-        pendingSurfaces = true;
       }
       if (doc.scene !== lastScene) {
         lastScene = doc.scene;
         engine.applyScene(doc.scene);
       }
       engine.syncSurfaces(useDoc.getState().doc);
-      pendingSurfaces = false;
     };
-    void pendingSurfaces;
 
     sync(useDoc.getState().doc);
     const unsubDoc = useDoc.subscribe((s, prev) => {
@@ -59,7 +55,7 @@ export function useEngineSync() {
   }, []);
 }
 
-function Engine_sourceChanged(a: Doc['model'] | undefined, b: Doc['model']): boolean {
+function sourceChanged(a: Doc['model'] | undefined, b: Doc['model']): boolean {
   if (a === undefined) return true;
   return JSON.stringify(a) !== JSON.stringify(b);
 }
