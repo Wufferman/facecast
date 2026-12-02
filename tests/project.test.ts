@@ -95,3 +95,31 @@ describe('embedded poster', () => {
     expect(readLeadingPoster(serializeProject(emptyDoc(), []))).toBeNull();
   });
 });
+
+describe('streaming', () => {
+  it('reports poster, project and assets as the bytes arrive, soundtrack last', async () => {
+    const { serializeProject, createProjectStream } = await import('../src/core/project');
+    const { emptyDoc, migrateDoc } = await import('../src/core/docDefaults');
+    const doc = migrateDoc({
+      ...emptyDoc(),
+      assets: [
+        { id: 'song', name: 'song.m4a', mime: 'audio/mp4', size: 4000, kind: 'audio' },
+        { id: 'img', name: 'a.png', mime: 'image/png', size: 3000, kind: 'image' },
+      ] as never,
+      audio: { assetId: 'song', name: 'song.m4a', duration: 1, offset: 0, volume: 1, delivery: 'embed', url: '', envelope: null },
+    });
+    const bytes = serializeProject(doc, [
+      { id: 'song', data: new Uint8Array(4000).fill(7) },
+      { id: 'img', data: new Uint8Array(3000).fill(3) },
+    ], { data: new Uint8Array(500).fill(1), ext: 'webp' });
+    const events: string[] = [];
+    const stream = createProjectStream({
+      onPoster: (d) => events.push(`poster:${d.length}`),
+      onProject: (d) => events.push(`project:${d.assets.length}`),
+      onAsset: (id, d) => events.push(`${id}:${d.length}:${d[0]}`),
+    });
+    // Feed in small chunks, like a network download.
+    for (let i = 0; i < bytes.length; i += 700) stream.push(bytes.subarray(i, i + 700), i + 700 >= bytes.length);
+    expect(events).toEqual(['poster:500', 'project:2', 'img:3000:3', 'song:4000:7']);
+  });
+});

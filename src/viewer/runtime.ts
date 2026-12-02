@@ -132,12 +132,19 @@ export async function mount(canvas: HTMLCanvasElement) {
   };
   label();
   bar.appendChild(btn);
-  // Sound: off until the viewer asks for it, and the audio file is only fetched then.
-  const soundUrl = soundtrackSource(doc.audio, (id) => assets[id]);
+  // Sound: off until the viewer asks for it, and the audio file is only fetched then. Embedded
+  // audio sits at the end of the page, after this script, so it may still be downloading.
   let player: SoundtrackPlayer | null = null;
   let on = false;
   const syncSound = () => player?.update(time, playing, doc.audio ?? null, !on);
-  if (soundUrl) {
+  const lateAudio = () => {
+    const el = document.getElementById('facecast-audio');
+    if (el && el.dataset.asset) assets[el.dataset.asset] = el.textContent!.trim();
+  };
+  const addSoundButton = () => {
+    lateAudio();
+    const soundUrl = soundtrackSource(doc.audio, (id) => assets[id]);
+    if (!soundUrl) return;
     const sb = document.createElement('button');
     const sLabel = () => {
       sb.textContent = on ? 'Sound on' : 'Sound off';
@@ -156,7 +163,9 @@ export async function mount(canvas: HTMLCanvasElement) {
     sLabel();
     sb.className = 'fc-sound';
     bar.appendChild(sb);
-  }
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', addSoundButton, { once: true });
+  else addSoundButton();
   // Scene buttons: each activates a named section of the timeline.
   let sceneId: string | null = null;
   const sceneButtons: HTMLButtonElement[] = [];
@@ -190,6 +199,7 @@ export async function mount(canvas: HTMLCanvasElement) {
     document.body.appendChild(a);
   }
   document.getElementById('facecast-loading')?.remove();
+  let posterImg = document.getElementById('facecast-poster');
 
   // Render on demand: only when playing, while the camera moves, or after a resize/media load.
   let pending = 3;
@@ -273,5 +283,12 @@ export async function mount(canvas: HTMLCanvasElement) {
       }
     }
     postfx.render(dt);
+    if (posterImg) {
+      // The first real frame is on screen: fade the poster out.
+      const img = posterImg;
+      posterImg = null;
+      img.style.opacity = '0';
+      setTimeout(() => img.remove(), 500);
+    }
   });
 }

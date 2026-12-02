@@ -14,7 +14,7 @@ import { Stage } from '../three/stage';
 import { PostFX } from '../three/postfx';
 import { setDecoderBase, setLoaderRenderer } from '../three/loaders';
 import { autoProfile, PROFILES } from '../three/qualityProfiles';
-import { deserializeProject, readLeadingPoster } from '../core/project';
+import { createProjectStream, deserializeProject } from '../core/project';
 import { emptyDoc, migrateDoc } from '../core/docDefaults';
 import { advancePlayback, evaluateCamera, findScene, type CameraPose } from '../core/timeline';
 import { bakeGlb } from '../export/bake';
@@ -397,6 +397,16 @@ export class FacecastViewerElement extends HTMLElement {
     this.markSceneTriggers();
   }
 
+  /** The model or .facecast file (reflects the src attribute). */
+  get src() {
+    return this.getAttribute('src') ?? '';
+  }
+
+  set src(v: string) {
+    if (v) this.setAttribute('src', v);
+    else this.removeAttribute('src');
+  }
+
   /** Sound is off (muted) by default; setting this to false from a click turns the soundtrack on. */
   get muted() {
     return !this.soundOn;
@@ -584,17 +594,79 @@ export class FacecastViewerElement extends HTMLElement {
     void this.load(src);
   }
 
-  private async fetchWithProgress(url: string, token: number): Promise<Uint8Array> {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
-    const total = Number(res.headers.get('content-length')) || 0;
-    if (!res.body) return new Uint8Array(await res.arrayBuffer());
-    const reader = res.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let got = 0;
-    // Projects saved by the editor start with a small poster: show it while the rest arrives.
-    let lookForPoster = !this.hasAttribute('poster');
-    const join = () => {
+  /**
+   * Downloads `url`. Project files are read while they stream in: the embedded poster shows
+   * as soon as it arrives, `ready` resolves once everything except the soundtrack is in (so
+   * the model becomes interactive early), and the soundtrack is attached when it lands.
+   * `ready` resolves null for plain model files or unreadable zips; use `bytes` then.
+   */
+  private download(url: string, token: number) {
+    let resolveReady!: (v: { doc: Doc; blobs: Map<string, Blob> } | null) => void;
+    const ready = new Promise<{ doc: Doc; blobs: Map<string, Blob> } | null>((r) => (resolveReady = r));
+    const blobs = new Map<string, Blob>();
+    let doc: Doc | null = null;
+    let late: string | null = null;
+    let started = false;
+    let lateSize = 0;
+    const blobOf = (id: string, data: Uint8Array) => new Blob([data as BlobPart], { type: doc?.assets.find((m) => m.id === id)?.mime ?? 'application/octet-stream' });
+    const check = () => {
+      if (started || !doc) return;
+      if (doc.assets.every((a) => a.id === late || blobs.has(a.id))) {
+        started = true;
+        resolveReady({ doc, blobs });
+      }
+    };
+    const stream = createProjectStream({
+      onPoster: (data, mime) => token === this.loadToken && this.showEmbeddedPoster(new Blob([data as BlobPart], { type: mime })),
+      onProject: (d) => {
+        doc = d;
+        late = d.audio?.assetId ?? null;
+        lateSize = d.assets.find((a) => a.id === late)?.size ?? 0;
+        check();
+      },
+      onAsset: (id, data) => {
+        blobs.set(id, blobOf(id, data));
+        if (started) {
+          // The soundtrack arrived after the model went live.
+          if (token === this.loadToken && this.doc && id === late) {
+            this.resetSound();
+            this.dispatch('sound-ready');
+          }
+        } else check();
+      },
+    });
+    let streaming: boolean | null = null;
+    const bytes = (async () => {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+      const total = Number(res.headers.get('content-length')) || 0;
+      const chunks: Uint8Array[] = [];
+      let got = 0;
+      const feed = (chunk: Uint8Array, final: boolean) => {
+        if (streaming === null && chunk.length >= 2) streaming = chunk[0] === 0x50 && chunk[1] === 0x4b;
+        if (!streaming) return;
+        try {
+          stream.push(chunk, final);
+        } catch {
+          streaming = false;
+        }
+      };
+      if (!res.body) {
+        const all = new Uint8Array(await res.arrayBuffer());
+        feed(all, true);
+        return all;
+      }
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        got += value.length;
+        feed(value, false);
+        // Progress counts what the model needs, not the soundtrack that comes after it.
+        if (token === this.loadToken && total && !started) this.setProgress(0.8 * Math.min(1, got / Math.max(1, total - lateSize)));
+      }
+      feed(new Uint8Array(0), true);
       const out = new Uint8Array(got);
       let o = 0;
       for (const c of chunks) {
@@ -602,24 +674,22 @@ export class FacecastViewerElement extends HTMLElement {
         o += c.length;
       }
       return out;
-    };
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      got += value.length;
-      if (token !== this.loadToken) continue;
-      if (total) this.setProgress(0.8 * Math.min(1, got / total));
-      if (lookForPoster) {
-        const head = join();
-        const poster = readLeadingPoster(head);
-        if (poster) {
-          lookForPoster = false;
-          this.showEmbeddedPoster(new Blob([poster.data as BlobPart], { type: poster.mime }));
-        } else if (head.length > 4 && (head[0] !== 0x50 || head[1] !== 0x4b || head.length > 512 * 1024)) lookForPoster = false;
-      }
-    }
-    return join();
+    })();
+    bytes.then(
+      () => {
+        if (!started) {
+          started = true;
+          resolveReady(streaming && doc ? { doc, blobs } : null);
+        }
+      },
+      () => {
+        if (!started) {
+          started = true;
+          resolveReady(null);
+        }
+      },
+    );
+    return { ready, bytes };
   }
 
   private embeddedPoster: string | null = null;
@@ -636,11 +706,16 @@ export class FacecastViewerElement extends HTMLElement {
     const token = ++this.loadToken;
     this.setProgress(0);
     try {
-      const bytes = await this.fetchWithProgress(src, token);
+      const dl = this.download(src, token);
+      const early = await dl.ready;
       if (token !== this.loadToken) return;
       let doc: Doc;
-      const blobs = new Map<string, Blob>();
-      if (isZip(bytes)) {
+      let blobs = new Map<string, Blob>();
+      if (early) {
+        doc = early.doc;
+        blobs = early.blobs;
+      } else if (isZip(await dl.bytes)) {
+        const bytes = await dl.bytes;
         const project = deserializeProject(bytes);
         doc = project.doc;
         for (const a of project.assets) {
@@ -648,6 +723,7 @@ export class FacecastViewerElement extends HTMLElement {
           blobs.set(a.id, new Blob([a.data as BlobPart], { type: meta?.mime ?? 'application/octet-stream' }));
         }
       } else {
+        const bytes = await dl.bytes;
         const name = src.split(/[?#]/)[0].split('/').pop() || 'model.glb';
         const format = isGlb(bytes) ? 'glb' : name.toLowerCase().endsWith('.gltf') ? 'gltf' : /\.stl$/i.test(name) ? 'stl' : /\.obj$/i.test(name) ? 'obj' : 'glb';
         doc = migrateDoc({ ...emptyDoc(), name, model: { kind: 'file', assetId: 'model', name, format } });

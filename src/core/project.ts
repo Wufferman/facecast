@@ -1,4 +1,4 @@
-import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
+import { Unzip, UnzipInflate, strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
 import type { Doc } from '../types';
 import { migrateDoc } from './docDefaults';
 
@@ -26,7 +26,10 @@ export function serializeProject(doc: Doc, assets: AssetBytes[], poster?: Poster
   if (poster) files[`poster.${poster.ext}`] = [poster.data, { level: 0 }];
   files['project.json'] = strToU8(JSON.stringify({ format: PROJECT_FORMAT, version: doc.version, doc }, null, 2));
   const wanted = new Set(doc.assets.map((a) => a.id));
-  for (const a of assets) {
+  // The soundtrack goes last: a streaming viewer can start before it has arrived.
+  const late = doc.audio?.assetId ?? null;
+  const ordered = [...assets.filter((a) => a.id !== late), ...assets.filter((a) => a.id === late)];
+  for (const a of ordered) {
     if (!wanted.has(a.id)) continue;
     // Media is usually already compressed: store it.
     files[`assets/${a.id}`] = [a.data, { level: 0 }];
@@ -69,4 +72,58 @@ export function deserializeProject(bytes: Uint8Array): { doc: Doc; assets: Asset
     if (data) assets.push({ id: meta.id, data });
   }
   return { doc, assets };
+}
+
+export interface ProjectStreamHandlers {
+  /** The leading poster image, as soon as its bytes are in. */
+  onPoster?(data: Uint8Array, mime: string): void;
+  /** project.json parsed (the document and its asset list). */
+  onProject?(doc: Doc): void;
+  /** One asset's bytes. */
+  onAsset?(id: string, data: Uint8Array): void;
+}
+
+/**
+ * Reads a project zip while it downloads and reports each part as soon as it is complete:
+ * poster → project.json → assets (soundtrack last). Feed it chunks with push(); throws on
+ * malformed data, in which case callers fall back to deserializeProject on the whole file.
+ */
+export function createProjectStream(h: ProjectStreamHandlers) {
+  let doc: Doc | null = null;
+  const unzip = new Unzip((file) => {
+    const parts: Uint8Array[] = [];
+    file.ondata = (err, data, final) => {
+      if (err) throw err;
+      parts.push(data);
+      if (!final) return;
+      let bytes: Uint8Array;
+      if (parts.length === 1) bytes = parts[0];
+      else {
+        bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+        let o = 0;
+        for (const p of parts) {
+          bytes.set(p, o);
+          o += p.length;
+        }
+      }
+      const poster = /^poster\.(webp|png|jpe?g)$/.exec(file.name);
+      if (poster) h.onPoster?.(bytes, poster[1] === 'png' ? 'image/png' : poster[1] === 'webp' ? 'image/webp' : 'image/jpeg');
+      else if (file.name === 'project.json') {
+        const parsed = JSON.parse(strFromU8(bytes));
+        if (parsed.format !== PROJECT_FORMAT) throw new Error('Not a facecast project');
+        doc = migrateDoc(parsed.doc);
+        h.onProject?.(doc);
+      } else if (file.name.startsWith('assets/')) h.onAsset?.(file.name.slice(7), bytes);
+    };
+    file.start();
+  });
+  unzip.register(UnzipInflate);
+  return {
+    push(chunk: Uint8Array, final = false) {
+      unzip.push(chunk, final);
+    },
+    get doc() {
+      return doc;
+    },
+  };
 }

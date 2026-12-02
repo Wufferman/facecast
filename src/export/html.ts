@@ -62,6 +62,13 @@ export async function exportHtmlViewer(opts: ViewerPayload['options']): Promise<
   doc.objects = doc.objects.map((o) => (o.source.kind === 'file' ? { ...o, source: { ...o.source, assetId: '' } } : o));
   const aspects: Record<string, number> = {};
   for (const s of doc.surfaces) aspects[s.id] = engine.surfaceVisual(s.id)?.aspect ?? 1;
+  // The soundtrack goes after the start-up script, so the viewer runs while the rest of the page downloads.
+  const audioId = doc.audio?.assetId;
+  const lateAudio = audioId ? assets[audioId] : undefined;
+  if (audioId) delete assets[audioId];
+  // A small still goes first: something to look at while the model streams in.
+  const still = engine.exporting ? null : await engine.capturePoster().catch(() => null);
+  const poster = still ? await blobToDataUrl(still) : null;
   const payload: ViewerPayload = { doc, aspects, assets, options: opts };
   const runtime = (await loadRuntime()).replace(/<\/script/gi, '<\\/script');
   const json = JSON.stringify(payload).replace(/</g, '\\u003c');
@@ -80,15 +87,16 @@ html,body{margin:0;height:100%;background:${bg};overflow:hidden;font:13px system
 .fc-bar button.on{background:#fff;color:#111}
 .fc-brand{position:absolute;right:12px;bottom:12px;color:#fff8;text-decoration:none;font-size:11px}
 .fc-loading{position:absolute;inset:0;display:grid;place-items:center;color:#fff8}
+.fc-poster{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;transition:opacity .4s}
 </style>
 </head>
 <body>
 <canvas id="facecast"></canvas>
-<div class="fc-loading" id="facecast-loading">Loading…</div>
+${poster ? `<img class="fc-poster" id="facecast-poster" alt="" src="${poster}">` : '<div class="fc-loading" id="facecast-loading">Loading…</div>'}
 <script type="application/json" id="facecast-data">${json}</script>
 <script type="text/plain" id="facecast-model">${toBase64(glb)}</script>
 <script>${runtime}</script>
-<script>FacecastViewer.mount(document.getElementById('facecast'));</script>
+<script>FacecastViewer.mount(document.getElementById('facecast'));</script>${lateAudio ? `\n<script type="text/plain" id="facecast-audio" data-asset="${audioId}">${lateAudio}</script>` : ''}
 </body>
 </html>`;
   return new Blob([html], { type: 'text/html' });

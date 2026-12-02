@@ -385,7 +385,7 @@ test('soundtrack: analysis, sound reactions, and small viewer exports', async ({
   // Embed: the audio goes in compressed when the browser can encode it.
   await page.getByRole('radio', { name: 'Embed' }).click();
   const withAudio = await exportHtml();
-  const embedded = withAudio.match(/data:audio\/[^"]+/)![0];
+  const embedded = withAudio.match(/data:audio\/[^"<]+/)![0];
   expect(embedded.length).toBeLessThan((wav.length * 4) / 3);
   const canEncode = await page.evaluate(async () => {
     try {
@@ -409,9 +409,29 @@ test('soundtrack: analysis, sound reactions, and small viewer exports', async ({
   await page.getByTestId('export-dialog').getByLabel('Close').click();
   expect(errors).toEqual([]);
 
+  // The .facecast for <facecast-viewer>: audio is stored last, the viewer goes live and then offers sound.
+  const b64 = await page.evaluate(async () => {
+    const bytes: Uint8Array = await (window as any).__facecast.saveBytes();
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  });
   const htmlPath = testInfo.outputPath('sound.html');
   writeFileSync(htmlPath, withAudio);
   await page.close();
+  const embed = await context.newPage();
+  const embedErrors: string[] = [];
+  embed.on('pageerror', (e) => embedErrors.push(e.message));
+  await embed.route('**/sound-test.facecast', (route) => route.fulfill({ body: Buffer.from(b64, 'base64'), contentType: 'application/zip' }));
+  await embed.goto('./embed.html');
+  await embed.evaluate(() => ((document.getElementById('main') as any).src = 'sound-test.facecast'));
+  await embed.waitForFunction(() => (document.getElementById('main') as any)?.hasSound === true, null, { timeout: 60_000 });
+  const soundBtn = embed.locator('#main .sound-btn');
+  await expect(soundBtn).toBeVisible();
+  await soundBtn.click();
+  await expect(soundBtn).toHaveAttribute('aria-pressed', 'true');
+  expect(embedErrors).toEqual([]);
+  await embed.close();
   const viewer = await context.newPage();
   const viewerErrors: string[] = [];
   viewer.on('pageerror', (e) => viewerErrors.push(e.message));
