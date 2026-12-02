@@ -300,3 +300,47 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
 - To make both paths agree on colour, the solid/gradient background is a full-screen quad
   that goes through tone mapping (scene.background is never tone mapped when drawing
   directly to the canvas). It hides itself when a skybox is set or during AR.
+
+## Soundtrack and audio reactions
+
+- Audio is analysed once on import (decoded at 22.05 kHz mono, FFT) into an envelope:
+  25 frames per second of overall level plus 10 log-spaced bands, each a byte, stored as
+  base64 in the document (~0.4 kB/s, ~66 kB for 3 minutes). Visuals read the envelope,
+  never the audio, so they are deterministic in exports and work in viewers that have no
+  audio at all.
+- `AudioLink {band, target, min, max}` on a layer maps loudness to opacity, scale or a
+  numeric parameter; bands: level, bass (0–2), mid (3–6), treble (7–9).
+- Playback uses a plain `<audio>` element synced to the timeline (seek when drift > 0.2 s),
+  so nothing is decoded up front. Movie exports decode at 48 kHz, cut the exported range and
+  encode AAC (MP4) or Opus (MP4 fallback, WebM) with WebCodecs.
+- File size in viewers was the main constraint. Viewer exports (HTML, "Save for viewer",
+  the 3D & web .facecast) apply the project's delivery setting: *embed* compresses the
+  audio to mono AAC 64 kbps (Opus 48 kbps where no AAC encoder exists) when that saves more
+  than 20%; *link* leaves the file out and streams it from a URL once sound is turned on;
+  *leave out* drops it. The editor's own Save keeps the original for full-quality movies.
+
+## Staged loading
+
+- `.facecast` entries are ordered poster → project.json → assets → soundtrack. The
+  element feeds the download into fflate's streaming `Unzip` and starts as soon as every
+  non-audio asset is in; the audio is attached later ("sound-ready"). Plain model files
+  and unusual zips fall back to reading the whole file.
+- The single-file HTML puts a poster `<img>` before the large inline data and the audio
+  `<script type="text/plain">` after the start-up script; browsers render and run a page
+  while the rest is still arriving.
+- A separate multi-file layout was not needed: the *link* delivery already keeps audio in
+  its own file, and the single file now arrives in useful stages.
+
+## Pop-out windows
+
+- Panels move into same-origin popups opened with `window.open`, rendered by the main app
+  through React portals (React attaches its event listeners to portal containers, also in
+  another document). The popup is a view of the one app: same stores, 3D engine and undo
+  history.
+- Syncing a second app instance over `postMessage` was considered and rejected: every
+  panel action that touches the 3D engine (selection, Surface creation, previews, fonts)
+  would need a remote-call layer, the project (with its triangle lists) would be copied on
+  every edit, and undo would need merging.
+- Code that listened on the main `window` for drags now uses the event's own window
+  (`viewOf(e)`); keyboard shortcuts are installed in each popup; stylesheets are copied in;
+  window positions are remembered per panel, so a panel returns to the same monitor.

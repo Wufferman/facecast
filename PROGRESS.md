@@ -37,6 +37,20 @@
   textures, about 2x the frame rate) and a full-quality Preview, switched in the top bar
   or with V.
 
+- **Nine quick wins:**
+  1. Anti-aliasing in Edit mode.
+  2. A single first-load chunk.
+  3. Offline service worker and web-app manifest.
+  4. Move/rotate/scale handles and keyboard nudge.
+  5. STEP import in a worker.
+  6. Uploaded fonts.
+  7. A poster saved in each `.facecast` file.
+  8. **Soundtrack**: audio reactions, timeline waveform, audio in movie exports, and Embed / Link / Leave out delivery to viewers with automatic compression.
+  9. Track-matte masks.
+- **Pop-out windows** for the left panel, Inspector and Timeline (multi-monitor).
+- **Staged loading** in `<facecast-viewer>` and HTML exports: poster, then the interactive model, then audio.
+- **Tests:** 94 unit tests and 14 Playwright tests.
+
 ## Verified manually (headless Chromium, software WebGL)
 - MP4 (H.264) export decodes at the right size and duration; GIF has 45 frames; GLB and
   HTML viewer open; Lottie, GIF and MP4 layers render; STEP rounded cube imports;
@@ -46,5 +60,4 @@
 - Live at https://wufferman.github.io/facecast/, deployed from `main` by GitHub Actions.
 
 ## Next (roadmap ideas)
-- Per-layer transforms and masks, audio-reactive generators, STEP in a worker,
-  spline camera paths, font upload.
+- Per-layer transforms, spline camera paths, beat detection for keyframe snapping.

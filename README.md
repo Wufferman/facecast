@@ -71,6 +71,8 @@ Everything runs locally in the browser. Nothing is uploaded.
 - **Interaction:** a **Touch** layer shows a fingertip tapping, long-pressing or swiping the screen with a ripple. A **physical press** moves a real button into the device (press track with down–hold–up keys and adjustable depth).
 - Material per Surface: emissive strength, reflective glass cover, roughness, and **LCD subpixel / OLED dot / pixel-grid looks**.
 - **Selective bloom**: only emissive surfaces glow, the rest of the scene stays crisp.
+- **Uploaded fonts** (`.ttf`, `.otf`, `.woff`, `.woff2`) for text, labels and the UI mock; they travel inside projects and HTML exports.
+- **Masks (track mattes):** a layer can show only inside (or outside) the layer below it, for reveals, wipes, cut-outs and screen-in-screen.
 - **Presets**: Phone screen, Status LED blink, Charging pulse, Notification, Scrolling ticker, Equalizer, Shader art.
 
 **Timeline**
@@ -80,10 +82,14 @@ Everything runs locally in the browser. Nothing is uploaded.
 - Keyframes (◆) on layer visibility, opacity, surface emissive strength and any numeric, colour or on/off generator parameter, with linear, ease-in, ease-out, ease-in-out and step easing.
 - **Camera shots**: save views as camera keys. facecast interpolates between them by orbiting around the target.
 - Turntable spin and playback of glTF animation clips.
+- **Soundtrack:** add an MP3, M4A, WAV, OGG or FLAC file. It shows as a waveform row (drag it to change where the audio starts) and is analysed into a small reaction track (about 0.4 kB per second). Any layer can **react to sound**: opacity, scale or any numeric parameter follows the level, bass, mids or treble. Bar graphs and line charts can show the music directly. Movie exports include the audio.
 - **Several 3D files in one project:** add more models (or samples) in the Objects panel, then position, rotate and scale each one, with keyframes (▣ rows in the timeline). Attach an object to another and they move together, like a watch strapped to a phone that slides in. Each object keeps its own Surfaces, hidden parts and animation clip.
 
 **Workflow**
 - Undo and redo, keyboard shortcuts, first-run guide.
+- **Move and rotate handles** on objects (W / E / R switch move, rotate, scale; <kbd>Alt</kbd>+arrows nudge).
+- **Multi-monitor:** the Windows menu (top bar) moves the left panel, the Inspector or the Timeline into its own browser window. Put the timeline on a second screen and give the viewport the whole first one. Shortcuts and drags work in every window; closing a window docks the panel back.
+- **Works offline** after the first visit (installable web app); STEP files import in a background worker with a progress message.
 - **Edit / Preview** switch in the top bar (or press **V**). *Edit* is the fast working view: frames skip the post-processing chain (glow, anti-aliasing) and use lighter shadows and Surface textures, roughly twice the frame rate. *Preview* shows everything exactly as exports look. Exports always render at full quality.
 - Lean rendering: hidden internal parts of CAD models, Surfaces facing away and off-screen content are skipped; texture sizes follow on-screen size. Add `?perf` to the URL for a live performance overlay.
 - Mobile-friendly: preview quality adapts to the device (Auto / High / Balanced / Low) and lowers resolution automatically when frames get slow, the editor only renders when something changes, and exports always render at full quality.
@@ -156,6 +162,15 @@ It supports model-viewer's familiar API:
 - **Annotations:** hotspots.
 - **AR:** WebXR on Android, where the Surfaces keep animating, and Quick Look on iOS. Experimental.
 - **JS API:** `play()`, `pause()`, `currentTime`, `toBlob()`, `exportScene()`, `positionAndNormalFromPoint()` and more, plus events, slots, CSS custom properties and parts.
+
+**Loading in stages.** A `.facecast` file is read while it downloads: a small poster image (saved in the file) appears almost at once, the model becomes interactive as soon as everything except the soundtrack has arrived, and the sound button appears when the audio lands. On a 1 MB/s connection, a 2.7 MB project with a minute of audio shows its poster after 0.14 s and is interactive after 0.22 s. The single-file HTML export is staged the same way.
+
+**Sound.** Viewers start muted, with a sound button (part `audio-button`, property `muted`, `sound-ready` event). In the editor, *Soundtrack → In viewers* decides what viewers get:
+- **Embed:** the audio travels in the file, compressed automatically to mono AAC/Opus (a 3-minute song is about 1.1 MB instead of ~2.9 MB as MP3).
+- **Link:** the file stays small, and the audio streams from a URL only when someone turns sound on.
+- **Leave out:** no audio in viewers.
+
+The visuals react to the music in all three cases, because the reaction track (~66 kB for 3 minutes) is always included.
 
 facecast extras: `autoplay` plays the project timeline; `scene`, `scene-buttons`, `playScene()` and `[data-scene]` buttons switch scenes; plus `camera-animation`, `bloom`, `background` and `quality`.
 See the **[live examples and full reference](https://wufferman.github.io/facecast/embed.html)**. In the editor,
@@ -308,11 +323,9 @@ More background is in [DECISIONS.md](DECISIONS.md), and the build log in
 
 ## Roadmap
 
-- Per-layer transform (position, scale, rotation inside the Surface) and masks
-- Audio-reactive generators driven by an audio file
+- Per-layer transform (position, scale, rotation inside the Surface)
 - More screen looks (CRT scanlines, e-ink) and per-Surface glass tint
 - Camera paths with more than two shots per segment (spline) and depth of field
-- Text and font upload for the text and UI-mock generators
 - glTF `KHR_animation_pointer` export for simple emissive blinks inside GLB
 - Worker-based encoding and multi-tab rendering for long 4K exports
 - `.gltf` with external resources (multi-file drop)
