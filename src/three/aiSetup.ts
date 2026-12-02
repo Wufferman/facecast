@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { isFontAsset } from '../content/fonts';
 import type { Engine } from './engine';
 import type { Doc, SurfacePart } from '../types';
 import { facingVector, type ApplyContext, type Facing, type MeshInfo, type ModelInfo, type SetupTarget } from '../core/setup';
@@ -102,8 +103,8 @@ export function modelInfo(engine: Engine, doc: Doc): ModelInfo {
     }),
   );
   const assets = doc.assets
-    .filter((a) => /^(image|video)\//.test(a.mime) || a.name.toLowerCase().endsWith('.json'))
-    .map((a) => ({ name: a.name, kind: a.mime === 'image/gif' ? 'gif' : a.mime.startsWith('video/') ? 'video' : a.mime.startsWith('image/') ? 'image' : 'lottie' }));
+    .filter((a) => /^(image|video)\//.test(a.mime) || a.name.toLowerCase().endsWith('.json') || isFontAsset(a))
+    .map((a) => ({ name: a.name, kind: isFontAsset(a) ? 'font' : a.mime === 'image/gif' ? 'gif' : a.mime.startsWith('video/') ? 'video' : a.mime.startsWith('image/') ? 'image' : 'lottie' }));
   const label = (o: Doc['objects'][number]) => (o.source.kind === 'sample' ? `${o.name} (sample "${o.source.id}")` : `${o.name} (${o.source.name})`);
   const modelName = doc.objects.length ? doc.objects.map(label).join(', ') : 'none';
   const surfaces = doc.surfaces.map((s) => ({ name: s.name, aspect: engine.surfaceVisual(s.id)?.aspect ?? 1 }));

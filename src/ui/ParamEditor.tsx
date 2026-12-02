@@ -5,6 +5,45 @@ import { ColorInput, Field, NumberInput, Select, TextInput, Toggle } from './con
 import { KeyButton } from './KeyButton';
 import { usePlayhead } from '../state/playhead';
 import { evaluateTrack } from '../core/timeline';
+import { useRef } from 'react';
+import { useDoc } from '../state/store';
+import { fontFamilyValue, isFontAsset } from '../content/fonts';
+import { createAsset } from '../state/assets';
+
+/** Font menu: built-in families, fonts uploaded to the project, and "Upload font…". */
+function FontSelect({ def, value, onChange }: { def: ParamDef; value: string; onChange: (v: ParamValue) => void }) {
+  const assets = useDoc((s) => s.doc.assets);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const fonts = assets.filter(isFontAsset).map((a) => ({ value: fontFamilyValue(a.id), label: a.name.replace(/\.[^.]+$/, '') }));
+  const options = [...(def.options ?? []), ...fonts, { value: '__upload', label: 'Upload font… (.ttf, .otf, .woff)' }];
+  return (
+    <>
+      <Select
+        value={value}
+        options={options}
+        onChange={(v) => {
+          if (v === '__upload') fileRef.current?.click();
+          else onChange(v);
+        }}
+      />
+      <input
+        ref={fileRef}
+        type="file"
+        hidden
+        accept=".ttf,.otf,.woff,.woff2"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (!file) return;
+          const meta = createAsset(file, file.name);
+          useDoc.getState().mutate((d) => void d.assets.push(meta));
+          onChange(fontFamilyValue(meta.id));
+        }}
+        data-testid="font-upload"
+      />
+    </>
+  );
+}
 
 export function ValueControl({ def, value, onChange }: { def: ParamDef; value: ParamValue; onChange: (v: ParamValue) => void }) {
   switch (def.type) {
@@ -15,6 +54,7 @@ export function ValueControl({ def, value, onChange }: { def: ParamDef; value: P
     case 'bool':
       return <Toggle value={Boolean(value)} onChange={onChange} />;
     case 'select':
+      if (def.key === 'font') return <FontSelect def={def} value={String(value)} onChange={onChange} />;
       return <Select value={String(value)} onChange={onChange} options={def.options ?? []} />;
     case 'textarea':
       return <TextInput value={String(value)} onChange={onChange} multiline rows={3} />;

@@ -33,6 +33,7 @@ import { EASES } from './easing';
 import { isHexColor } from './color';
 import { uid } from './ids';
 import { MOTION_INFO, MOTION_TYPES } from '../content/motion';
+import { fontAssetOf, fontFamilyValue, isFontAsset } from '../content/fonts';
 
 export const SETUP_FORMAT = 'facecast-setup';
 
@@ -169,6 +170,14 @@ function keysOut(tracks: Tracks): Record<string, SetupKey[]> | undefined {
 /** Current project as a setup (geometry and binary assets are referenced, not included). */
 export function docToSetup(doc: Doc): Setup {
   const assetName = (id?: string) => doc.assets.find((a) => a.id === id)?.name;
+  // Uploaded fonts are referred to by file name.
+  const fontNamesOut = (params: Layer['params']) => {
+    const out = { ...params };
+    const id = typeof out.font === 'string' ? fontAssetOf(out.font) : undefined;
+    const name = id && assetName(id);
+    if (name) out.font = name;
+    return out;
+  };
   const shotName = new Map(doc.shots.map((s) => [s.id, s.name]));
   const sceneName = new Map(doc.scenes.map((s) => [s.id, s.name]));
   const { hdri: _hdri, ...scene } = doc.scene;
@@ -204,7 +213,7 @@ export function docToSetup(doc: Doc): Setup {
         blend: l.blend,
         fit: l.fit,
         ...(l.assetId ? { asset: assetName(l.assetId) } : {}),
-        params: { ...l.params },
+        params: fontNamesOut(l.params),
         span: l.span ? { ...l.span } : null,
         ...(l.motion?.length ? { motion: structuredClone(l.motion) } : {}),
         keyframes: keysOut(l.tracks),
@@ -349,7 +358,7 @@ ${model.objects && model.objects.length > 1 ? `Objects: ${model.objects.map((o) 
 ${meshes}
 
 ${model.surfaces?.length ? `Surface canvases (aspect = width / height, use it for basic-layer layouts): ${model.surfaces.map((s) => `"${s.name}" ${r3(s.aspect)}${s.aspect < 0.95 ? ' (portrait)' : s.aspect > 1.05 ? ' (landscape)' : ' (square)'}`).join(', ')}. New Surfaces get the aspect of their faces.\n` : ''}Animation clips: ${model.clips.length ? model.clips.map((c) => `"${c}"`).join(', ') : 'none'}.
-Assets you may reference in media layers: ${model.assets.length ? model.assets.map((a) => `"${a.name}" (${a.kind})`).join(', ') : 'none'}.`;
+Assets you may reference in media layers: ${model.assets.filter((a) => a.kind !== 'font').length ? model.assets.filter((a) => a.kind !== 'font').map((a) => `"${a.name}" (${a.kind})`).join(', ') : 'none'}.${model.assets.some((a) => a.kind === 'font') ? `\nUploaded fonts (use the file name as the "font" parameter of text and label layers): ${model.assets.filter((a) => a.kind === 'font').map((a) => `"${a.name}"`).join(', ')}.` : ''}`;
 }
 
 /** The full text to paste into an AI agent. */
@@ -634,7 +643,9 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
             if (isHexColor(v)) params[k] = v;
             else warnings.push(`${where}: "${k}" must be a hex colour; default used.`);
           } else if (def.type === 'select') {
-            if (def.options!.some((o) => o.value === v)) params[k] = String(v);
+            const font = k === 'font' ? doc.assets.find((a) => isFontAsset(a) && typeof v === 'string' && a.name.toLowerCase() === v.trim().toLowerCase()) : undefined;
+            if (font) params[k] = fontFamilyValue(font.id);
+            else if (def.options!.some((o) => o.value === v)) params[k] = String(v);
             else warnings.push(`${where}: "${k}" must be one of ${def.options!.map((o) => o.value).join(', ')}; default used.`);
           } else params[k] = typeof v === 'string' ? v : JSON.stringify(v);
         }

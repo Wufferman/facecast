@@ -15,6 +15,7 @@ import { MediaRegistry } from '../content/media';
 import { advancePlayback, evaluateCamera } from '../core/timeline';
 import type { ViewerPayload } from '../export/html';
 import { autoProfile } from '../three/qualityProfiles';
+import { ensureFonts } from '../content/fonts';
 
 function base64ToBuffer(b64: string): ArrayBuffer {
   const bin = atob(b64.trim());
@@ -54,6 +55,12 @@ export async function mount(canvas: HTMLCanvasElement) {
   const pivot = root.getObjectByName('facecast-pivot') ?? root;
   const media = new MediaRegistry({ url: (id) => assets[id] });
   const visuals = new Map<string, SurfaceVisual>();
+  // Uploaded fonts; text redraws once each has loaded.
+  ensureFonts(doc.assets, (id) => assets[id], () => {
+    for (const v of visuals.values()) v.invalidate();
+    pendingFonts = 2;
+  });
+  let pendingFonts = 0;
   root.traverse((o) => {
     const m = o as THREE.Mesh;
     // Names are sanitised by the glTF loader, so overlays are identified by their extras.
@@ -159,6 +166,7 @@ export async function mount(canvas: HTMLCanvasElement) {
   // Render on demand: only when playing, while the camera moves, or after a resize/media load.
   let pending = 3;
   const invalidate = () => (pending = Math.max(pending, 2));
+  if (pendingFonts) invalidate();
   controls.addEventListener('change', invalidate);
 
   window.addEventListener('resize', invalidate);

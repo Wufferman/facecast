@@ -22,6 +22,7 @@ import { PressDriver } from './press';
 import type { Stage } from './stage';
 import type { PostFX } from './postfx';
 import { PROFILES, type QualityProfile } from './qualityProfiles';
+import { ensureFonts, fontsReady } from '../content/fonts';
 
 /**
  * BVH-accelerated raycasting keeps picking fast on multi-million-triangle CAD
@@ -536,6 +537,10 @@ export class Engine {
 
   syncSurfaces(doc: Doc) {
     this.invalidate();
+    ensureFonts(doc.assets, (id) => this.assets.url(id), () => {
+      for (const e of this.surfaces.values()) e.visual.invalidate();
+      this.invalidate();
+    });
     const seen = new Set<string>();
     const layerIds = new Set<string>();
     for (const s of doc.surfaces) {
@@ -754,6 +759,7 @@ export class Engine {
   }
 
   async prepareFrame(doc: Doc, t: number) {
+    await fontsReady();
     await Promise.all(doc.surfaces.map((s: Surface) => this.surfaces.get(s.id)?.visual.prepare(s, t)));
   }
 

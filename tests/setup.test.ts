@@ -3,6 +3,7 @@ import { applySetup, buildPrompt, docToSetup, parseSetupText, type ApplyContext,
 import { emptyDoc, migrateDoc } from '../src/core/docDefaults';
 import type { Doc } from '../src/types';
 import { defaultParams } from '../src/content/generators';
+import { fontAssetIds, fontFamilyValue } from '../src/content/fonts';
 
 function doc(): Doc {
   const d = emptyDoc();
@@ -176,5 +177,20 @@ describe('objects in setups', () => {
     const r = applySetup(d, s, ctx);
     expect(r.doc.objects[1].parent).toBe(null);
     expect(r.warnings.join('\n')).toMatch(/loop/);
+  });
+});
+
+describe('uploaded fonts', () => {
+  it('are referred to by file name in setups and resolved back to the asset', () => {
+    const d = doc();
+    d.assets.push({ id: 'f1', name: 'Brand.woff2', mime: 'font/woff2', size: 10 });
+    const s = docToSetup(d);
+    s.surfaces[0].layers = [{ name: 'Title', kind: 'label', params: { text: 'Hi', font: 'brand.woff2' } }];
+    const r = applySetup(d, s, ctx);
+    expect(r.warnings).toEqual([]);
+    expect(r.doc.surfaces[0].layers[0].params.font).toBe(fontFamilyValue('f1'));
+    expect(fontAssetIds(r.doc.surfaces)).toEqual(['f1']);
+    // And back out by name.
+    expect(docToSetup(r.doc).surfaces[0].layers[0].params.font).toBe('Brand.woff2');
   });
 });

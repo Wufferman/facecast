@@ -1,6 +1,7 @@
 import type { Doc, LayerKind, SampleId } from './types';
 import { useDoc, keyAt, upsertKey } from './state/store';
 import { objectTransformAt } from './three/sceneObject';
+import { fontFamilyValue, isFontFile } from './content/fonts';
 import { useUI } from './state/ui';
 import { usePlayhead } from './state/playhead';
 import { createAsset, getAssetBlob, putAsset, clearAssets } from './state/assets';
@@ -125,9 +126,28 @@ export async function openFile(file: File) {
     return;
   }
   if (/\.(hdr|exr)$/i.test(name)) return setHdri(file);
+  if (isFontFile(name)) return void addFont(file);
   const kind = mediaKindFromName(name);
   if (kind) return addMediaLayer(file, kind);
   toast(`Unsupported file: ${name}`, 'error');
+}
+
+/** Adds a font file to the project; applies it to the selected text/label layer, if any. Returns the font-family value. */
+export function addFont(file: File): string {
+  const meta = createAsset(file, file.name);
+  const family = fontFamilyValue(meta.id);
+  const ui = useUI.getState();
+  let applied = false;
+  useDoc.getState().mutate((d) => {
+    d.assets.push(meta);
+    const layer = d.surfaces.find((s) => s.id === ui.selectedSurfaceId)?.layers.find((l) => l.id === ui.selectedLayerId);
+    if (layer && 'font' in layer.params) {
+      layer.params.font = family;
+      applied = true;
+    }
+  });
+  toast(applied ? `Font ${file.name} applied to the selected layer.` : `Font ${file.name} added. Pick it in the Font menu of a text or label layer.`, 'success');
+  return family;
 }
 
 export function setHdri(file: File | null) {
