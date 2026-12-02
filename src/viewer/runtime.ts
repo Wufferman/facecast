@@ -160,19 +160,7 @@ export async function mount(canvas: HTMLCanvasElement) {
   let pending = 3;
   const invalidate = () => (pending = Math.max(pending, 2));
   controls.addEventListener('change', invalidate);
-  // While the camera is dragged, frames skip post-processing (bloom/MSAA); a full frame follows.
-  let dragging = false;
-  let settle: ReturnType<typeof setTimeout> | undefined;
-  controls.addEventListener('start', () => {
-    clearTimeout(settle);
-    dragging = true;
-  });
-  controls.addEventListener('end', () => {
-    settle = setTimeout(() => {
-      dragging = false;
-      invalidate();
-    }, 250);
-  });
+
   window.addEventListener('resize', invalidate);
   btn.addEventListener('click', invalidate);
   stage.onChange = invalidate;
@@ -247,7 +235,6 @@ export async function mount(canvas: HTMLCanvasElement) {
         }
       }
     }
-    if (dragging) postfx.renderDirect();
-    else postfx.render(dt);
+    postfx.render(dt);
   });
 }

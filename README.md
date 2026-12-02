@@ -84,7 +84,7 @@ Everything runs locally in the browser. Nothing is uploaded.
 
 **Workflow**
 - Undo and redo, keyboard shortcuts, first-run guide.
-- Fast while you work: dragging the camera renders a lightweight preview (no bloom or post-processing) and the full-quality frame lands as soon as you let go.
+- **Edit / Preview** switch in the top bar (or press **V**). *Edit* is the fast working view: frames skip the post-processing chain (glow, anti-aliasing) and use lighter shadows and Surface textures, roughly twice the frame rate. *Preview* shows everything exactly as exports look. Exports always render at full quality.
 - Lean rendering: hidden internal parts of CAD models, Surfaces facing away and off-screen content are skipped; texture sizes follow on-screen size. Add `?perf` to the URL for a live performance overlay.
 - Mobile-friendly: preview quality adapts to the device (Auto / High / Balanced / Low) and lowers resolution automatically when frames get slow, the editor only renders when something changes, and exports always render at full quality.
 - Autosave to IndexedDB, plus portable **`.facecast` project files**.

@@ -1212,3 +1212,7 @@ pre.snippet {
 .tl-key.object {
   background: #7dd3fc;
 }
+.view-mode button {
+  padding: 5px 10px;
+  font-weight: 500;
+}

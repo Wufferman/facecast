@@ -7,6 +7,7 @@ import { Icon } from './icons';
 import { loadSample, openFiles, saveProject, newProject } from '../actions';
 import { SAMPLES } from '../three/samples';
 import { TextInput } from './controls';
+import { useQuality } from '../three/quality';
 
 export const ACCEPT = '.glb,.gltf,.obj,.stl,.step,.stp,.facecast,.hdr,.exr,.png,.jpg,.jpeg,.webp,.svg,.gif,.mp4,.webm,.mov,.json';
 
@@ -16,6 +17,8 @@ export function TopBar() {
   const canRedo = useStore(useDoc.temporal, (s) => s.futureStates.length > 0);
   const fileRef = useRef<HTMLInputElement>(null);
   const set = useUI((s) => s.set);
+  const view = useQuality((s) => s.view);
+  const setView = useQuality((s) => s.setView);
   return (
     <header className="topbar">
       <div className="brand">
@@ -64,6 +67,24 @@ export function TopBar() {
         </select>
         <button className="btn" onClick={saveProject} title="Save project (.facecast)">
           <Icon name="download" /> Save
+        </button>
+      </div>
+      <div className="segmented view-mode" role="group" aria-label="Viewport mode">
+        <button
+          className={view === 'edit' ? 'on' : ''}
+          onClick={() => setView('edit')}
+          title="Edit: fast working view without glow and anti-aliasing (V toggles)"
+          data-testid="view-edit"
+        >
+          Edit
+        </button>
+        <button
+          className={view === 'preview' ? 'on' : ''}
+          onClick={() => setView('preview')}
+          title="Preview: full quality with glow, exactly as exports look (V toggles)"
+          data-testid="view-preview"
+        >
+          Preview
         </button>
       </div>
       <div className="topbar-group">

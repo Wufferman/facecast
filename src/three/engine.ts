@@ -268,6 +268,8 @@ export class Engine {
   dragging = false;
   /** True while a held interaction renders at the reduced interaction resolution. */
   lowRes = false;
+  /** Edit view: frames skip the post-processing chain (see PostFX.renderDirect). */
+  editMode = false;
 
   constructor(private assets: AssetSource = globalAssets) {
     this.media = new MediaRegistry({ url: (id) => this.assets.url(id) });
@@ -746,10 +748,8 @@ export class Engine {
       gl.info.autoReset = false;
       gl.info.reset();
     }
-    // While interacting, frames take the direct path: always during camera drags, and during
-    // held panel edits when nothing glowing is in view (so glow edits still show their bloom).
-    const fast = this.postfx && !this.exporting && (this.dragging || (this.lowRes && !this.postfx.glowing));
-    if (this.postfx && fast) this.postfx.renderDirect();
+    // Edit view: draw straight to the screen. Exports always take the full pipeline.
+    if (this.postfx && this.editMode && !this.exporting) this.postfx.renderDirect();
     else if (this.postfx) this.postfx.render();
     else if (gl && this.scene && this.camera) gl.render(this.scene, this.camera);
     this.stats.renders++;

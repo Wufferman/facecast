@@ -163,6 +163,7 @@ const SHORTCUTS: [string, string][] = [
   ['Enter', 'Create Surface from selection'],
   ['Esc', 'Clear selection / close dialog'],
   ['F', 'Frame the model'],
+  ['V', 'Switch between Edit (fast) and Preview (full quality)'],
   ['C', 'Add camera key at the playhead'],
   ['Home / End', 'Jump to start / end'],
   ['← / →', 'Step one frame'],
@@ -262,6 +263,12 @@ export function useShortcuts() {
           ui.set({ cameraFollow: false });
           engine.frame();
           break;
+        case 'v':
+        case 'V': {
+          const q = useQuality.getState();
+          q.setView(q.view === 'edit' ? 'preview' : 'edit');
+          break;
+        }
         case 'c':
         case 'C':
           import('../actions').then((m) => m.addCameraKey());

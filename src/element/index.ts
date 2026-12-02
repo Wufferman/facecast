@@ -657,28 +657,16 @@ export class FacecastViewerElement extends HTMLElement {
       this.dispatch('camera-change', { source: this.interacting ? 'user-interaction' : 'none' });
     });
     this.controls.addEventListener('start', () => {
-      clearTimeout(this.settle);
       this.interacting = true;
-      this.fastPreview = true;
       this.onUserInteraction();
     });
-    this.controls.addEventListener('end', () => {
-      this.interacting = false;
-      // Full-quality frame (bloom, MSAA) once the camera has settled.
-      this.settle = setTimeout(() => {
-        this.fastPreview = false;
-        this.dirty = true;
-      }, 250);
-    });
+    this.controls.addEventListener('end', () => (this.interacting = false));
     e.controls = this.controls;
     this.applyQuality();
     this.resize();
   }
 
   private interacting = false;
-  /** While the camera is dragged, frames skip post-processing; see PostFX.renderDirect. */
-  private fastPreview = false;
-  private settle: ReturnType<typeof setTimeout> | undefined;
 
   private applyQuality() {
     if (!this.engine || !this.renderer) return;
@@ -928,8 +916,7 @@ export class FacecastViewerElement extends HTMLElement {
     if (!this.playing && !this.dirty && !pending && !this.goal && !c.autoRotate) return;
     this.dirty = false;
     this.advance(dt);
-    if (this.fastPreview) this.postfx!.renderDirect();
-    else this.postfx!.render(dt);
+    this.postfx!.render(dt);
     this.updateHotspots();
   }
 

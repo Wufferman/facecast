@@ -284,15 +284,19 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
 - The HTML runtime and GLB export tag object roots with `userData.objectId` and apply the
   same `applyObjectTransform` per frame.
 
-## Interaction fast path
+## Edit / Preview views
 
 - Measured on software WebGL: a full frame (scene into a half-float MSAA buffer, bloom,
   tone-mapping pass) cost ~80–90 ms; rendering the scene straight to the canvas with the
-  renderer's own tone mapping ~25 ms. So while the camera is dragged (and during held
-  panel edits when nothing glowing is in view) frames take the direct path, and a
-  full-quality frame follows 250 ms after release. Orbiting went from 19 to 52 frames/s,
-  timeline scrubbing from 64 % to 28 % main-thread time.
-- To make both paths look identical, the solid/gradient background is now a full-screen
-  quad that goes through tone mapping (scene.background is never tone mapped when drawing
+  renderer's own tone mapping ~25 ms.
+- A first attempt switched to the direct path automatically while the camera was dragged.
+  The glow popping on and off felt too drastic, and the post-processing library turns the
+  renderer's autoClear off, so the depth buffer was never cleared and the model vanished
+  mid-drag. Replaced by an explicit choice:
+  - **Edit** (default): always the direct path (cleared by hand), shadow maps ≤ 1024,
+    Surface textures ≤ 1024 px and ≤ 30 fps. Playback 16 → 29 fps, orbiting 19 → 36 fps.
+  - **Preview**: the full pipeline, exactly as exports look.
+- Exports, `<facecast-viewer>` and the HTML viewer always use the full pipeline.
+- To make both paths agree on colour, the solid/gradient background is a full-screen quad
+  that goes through tone mapping (scene.background is never tone mapped when drawing
   directly to the canvas). It hides itself when a skybox is set or during AR.
-- The same fast path is used by `<facecast-viewer>` and the exported HTML viewer.

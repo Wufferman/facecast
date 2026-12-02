@@ -33,8 +33,9 @@
 - **Multiple objects:** add several 3D files or samples, transform and keyframe each,
   attach objects to one another so they move together, Surfaces on any object; works in
   the timeline, AI setup, HTML export and `<facecast-viewer>` (e2e test added).
-- **Interaction fast path:** lightweight frames while orbiting/scrubbing, full quality
-  on release, in the editor, the web component and the HTML viewer.
+- **Edit / Preview views:** a fast Edit view (no post-processing, lighter shadows and
+  textures, about 2x the frame rate) and a full-quality Preview, switched in the top bar
+  or with V.
 
 ## Verified manually (headless Chromium, software WebGL)
 - MP4 (H.264) export decodes at the right size and duration; GIF has 45 frames; GLB and

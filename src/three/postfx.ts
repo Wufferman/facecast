@@ -96,21 +96,18 @@ export class PostFX {
     this.composer.render(delta);
   }
 
-  /** True when the bloom pass is part of the current frame. */
-  get glowing() {
-    return this.bloomWanted && this.bloomActive;
-  }
-
   /**
    * Interaction fast path: renders the scene straight to the canvas with the renderer's own
    * tone mapping, skipping the HDR buffer, MSAA resolve and effect passes (about 3x cheaper).
-   * Used while the camera is dragged; the full pipeline renders the frame once it settles.
+   * Used by the editor's Edit view.
    */
   renderDirect() {
     const r = this.renderer;
     const prev = r.toneMapping;
     r.toneMapping = THREE_TONE[this.tones[1].mode] ?? THREE.ACESFilmicToneMapping;
     r.setRenderTarget(null);
+    // The composer turns the renderer's autoClear off, so clear colour and depth by hand.
+    r.clear(true, true, true);
     r.render(this.scene, this.camera);
     r.toneMapping = prev;
   }
