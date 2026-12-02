@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
-import { engine } from './engine';
+import { engine, type MeshRef } from './engine';
 import { setLoaderRenderer } from './loaders';
 import { Stage } from './stage';
 import { PostFX } from './postfx';
@@ -222,18 +222,22 @@ function Controls() {
   return <OrbitControls makeDefault enableDamping dampingFactor={0.12} minDistance={0.3} maxDistance={20} />;
 }
 
-export function applyPick(meshKey: number, faceIndex: number, op: 'replace' | 'add' | 'remove') {
-  const graph = engine.graph(meshKey);
+export function applyPick(ref: MeshRef, faceIndex: number, op: 'replace' | 'add' | 'remove') {
+  const graph = engine.graph(ref);
   if (!graph) return;
   const ui = useUI.getState();
   const tris = floodFill(graph, faceIndex, ui.tolerance, ui.floodMode);
+  const mainId = engine.main?.id;
+  const object = ref.object ?? mainId;
+  const meshKey = ref.meshKey;
+  const same = (p: SurfacePart) => (p.object ?? mainId) === object && p.meshKey === meshKey;
   let next: SurfacePart[];
-  if (op === 'replace') next = [{ meshKey, triangles: tris }];
+  if (op === 'replace') next = [{ object, meshKey, triangles: tris }];
   else {
     next = ui.selection.map((p) => ({ ...p }));
-    const existing = next.find((p) => p.meshKey === meshKey);
+    const existing = next.find(same);
     if (existing) existing.triangles = combineSelection(existing.triangles, tris, op);
-    else if (op === 'add') next.push({ meshKey, triangles: tris });
+    else if (op === 'add') next.push({ object, meshKey, triangles: tris });
     next = next.filter((p) => p.triangles.length > 0);
   }
   ui.setSelection(next);
@@ -244,10 +248,10 @@ function ModelPrimitive() {
     const ui = useUI.getState();
     if (!ui.selectMode || e.delta > 4) return;
     e.stopPropagation();
-    const meshKey = engine.meshKeyOf(e.object);
-    if (meshKey < 0 || e.faceIndex == null) return;
+    const ref = engine.refOf(e.object);
+    if (!ref || e.faceIndex == null) return;
     const op = e.shiftKey ? 'add' : e.altKey || e.ctrlKey || e.metaKey ? 'remove' : 'replace';
-    applyPick(meshKey, e.faceIndex, op);
+    applyPick(ref, e.faceIndex, op);
   };
   // Hover info costs a raycast on every pointer move (also during orbit drags), so it is only
   // computed while the pointer rests: 150 ms after the last move.
@@ -265,8 +269,10 @@ function ModelPrimitive() {
         const r = el.getBoundingClientRect();
         ray.setFromCamera(new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1), camera);
         const hit = ray.intersectObjects(engine.meshes, false)[0];
-        const key = hit ? engine.meshKeyOf(hit.object) : -1;
-        const name = key >= 0 ? engine.meshes[key].name || `Mesh ${key}` : null;
+        const ref = hit ? engine.refOf(hit.object) : null;
+        const mesh = ref ? engine.meshOf(ref) : undefined;
+        const meshName = mesh ? mesh.name || `Mesh ${ref!.meshKey}` : null;
+        const name = meshName && engine.objects.size > 1 ? `${engine.objectName(ref!.object)} › ${meshName}` : meshName;
         if (useUI.getState().hoverInfo !== name) useUI.getState().set({ hoverInfo: name });
       }, 150);
     };

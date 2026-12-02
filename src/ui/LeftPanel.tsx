@@ -1,10 +1,16 @@
 import { useDoc } from '../state/store';
 import { selectionCount, useUI } from '../state/ui';
-import { Field, IconButton, NumberInput, Section, Segmented, Select, Toggle, ColorInput } from './controls';
-import { createSurfaceFromSelection, setHdri } from '../actions';
+import { Field, IconButton, NumberInput, Section, Segmented, Select, TextInput, Toggle, ColorInput } from './controls';
+import { addObjectFile, addSampleObject, createSurfaceFromSelection, removeObject, setHdri } from '../actions';
+import { Icon } from './icons';
+import { KeyButton } from './KeyButton';
+import { usePlayhead } from '../state/playhead';
+import { upsertKey } from '../state/store';
+import { evaluateTrack } from '../core/timeline';
+import { SAMPLES } from '../three/samples';
 import { engine } from '../three/engine';
 import { useEffect, useRef, useState } from 'react';
-import type { BackgroundMode } from '../types';
+import type { BackgroundMode, SampleId, SceneObject } from '../types';
 import { detectLowEnd, useQuality, type QualityMode } from '../three/quality';
 
 function useModelVersion() {
@@ -19,44 +25,184 @@ function useModelVersion() {
   return v;
 }
 
-function ModelSection() {
-  const model = useDoc((s) => s.doc.model);
-  const upAxis = useDoc((s) => s.doc.scene.upAxis);
+const AXES = ['x', 'y', 'z'] as const;
+
+/** One numeric transform field with its ◆ keyframe button (track: px, ry, scale…). */
+function TransformField({ obj, track, label, value, min, max, step }: { obj: SceneObject; track: string; label: string; value: number; min: number; max: number; step: number }) {
+  const fps = useDoc((s) => s.doc.timeline.fps);
+  const keys = obj.tracks[track];
+  // Animated: show the value at the playhead (~15 Hz).
+  const time = usePlayhead((s) => (keys?.length ? Math.round(s.time * 15) / 15 : 0));
+  const shown = keys?.length ? Number(evaluateTrack(keys, time) ?? value) : value;
+  const edit = (fn: (o: SceneObject) => void) =>
+    useDoc.getState().mutate((d) => {
+      const o = d.objects.find((x) => x.id === obj.id);
+      if (o) fn(o);
+    });
+  const set = (v: number) =>
+    edit((o) => {
+      if (o.tracks[track]?.length) o.tracks[track] = upsertKey(o.tracks[track], usePlayhead.getState().time, v, fps);
+      else if (track === 'scale') o.scale = v;
+      else if (track[0] === 'p') o.position[AXES.indexOf(track[1] as 'x')] = v;
+      else o.rotation[AXES.indexOf(track[1] as 'x')] = v;
+    });
+  return (
+    <Field
+      label={label}
+      extra={
+        <KeyButton
+          keys={keys}
+          onAdd={(t) => edit((o) => void (o.tracks[track] = upsertKey(o.tracks[track] ?? [], t, shown, fps)))}
+          onRemove={(id) =>
+            edit((o) => {
+              o.tracks[track] = (o.tracks[track] ?? []).filter((k) => k.id !== id);
+              if (!o.tracks[track].length) delete o.tracks[track];
+            })
+          }
+        />
+      }
+    >
+      <NumberInput value={shown} min={min} max={max} step={step} onChange={set} testId={`obj-${track}`} />
+    </Field>
+  );
+}
+
+function ObjectsSection() {
+  const objects = useDoc((s) => s.doc.objects);
   const animation = useDoc((s) => s.doc.animation);
   const mutate = useDoc((s) => s.mutate);
+  const selectedId = useUI((s) => s.selectedObjectId);
+  const set = useUI((s) => s.set);
   useModelVersion();
   const [, setTick] = useState(0);
-  const clips = engine.clips;
-  const name = !model ? 'No model' : model.kind === 'sample' ? `Sample: ${model.id}` : model.name;
+  const fileRef = useRef<HTMLInputElement>(null);
+  const clips = engine.clipNames;
+  const selected = objects.find((o) => o.id === selectedId) ?? (objects.length === 1 ? objects[0] : undefined);
+  const editSel = (fn: (o: SceneObject) => void) =>
+    mutate((d) => {
+      const o = d.objects.find((x) => x.id === selected?.id);
+      if (o) fn(o);
+    });
+  // Objects that may become the parent (not itself, not its own descendants).
+  const descendants = (id: string): Set<string> => {
+    const out = new Set<string>([id]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const o of objects) {
+        if (o.parent && out.has(o.parent) && !out.has(o.id)) {
+          out.add(o.id);
+          grew = true;
+        }
+      }
+    }
+    return out;
+  };
+  const hidden = engine.hiddenMeshes.size;
   return (
-    <Section title="Model">
-      <div className="model-name" title={name}>
-        {name}
-        <span className="muted"> · {engine.meshes.length} meshes</span>
+    <Section title={objects.length > 1 ? `Objects (${objects.length})` : 'Model'}>
+      {objects.length > 1 && (
+        <ul className="list" data-testid="object-list">
+          {objects.map((o) => (
+            <li key={o.id} className={o.id === selected?.id ? 'selected' : ''} onClick={() => set({ selectedObjectId: o.id })}>
+              <span className="grow ellipsis" style={{ paddingLeft: o.parent ? 12 : 0 }}>
+                {o.parent ? '↳ ' : ''}
+                {o.name}
+              </span>
+              {Object.keys(o.tracks).length > 0 && <span className="muted small" title="Animated">◆</span>}
+              <IconButton icon={o.visible ? 'eye' : 'eyeOff'} title={o.visible ? 'Hide' : 'Show'} onClick={() => mutate((d) => void (d.objects.find((x) => x.id === o.id)!.visible = !o.visible))} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="row" style={{ marginTop: 6 }}>
+        <button className="btn grow" onClick={() => fileRef.current?.click()} title="Add another 3D file to the scene" data-testid="add-object">
+          <Icon name="plus" /> Add 3D file…
+        </button>
+        <select
+          className="btn"
+          value=""
+          title="Add a sample object"
+          onChange={(e) => e.target.value && addSampleObject(e.target.value as SampleId)}
+          data-testid="add-sample-object"
+        >
+          <option value="">+ Sample</option>
+          {SAMPLES.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+        <input
+          ref={fileRef}
+          type="file"
+          hidden
+          accept=".glb,.gltf,.obj,.stl,.step,.stp"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) addObjectFile(f);
+            e.target.value = '';
+          }}
+        />
       </div>
-      {engine.hiddenMeshes.size > 0 && (
-        <Field label="Internal parts" title="Parts that can't be seen from outside the model are not drawn and cast no shadows. Exports still include them.">
+      {selected && (
+        <div className="object-panel">
+          {objects.length > 1 && (
+            <Field label="Name">
+              <TextInput value={selected.name} onChange={(v) => v.trim() && editSel((o) => void (o.name = v.trim()))} />
+            </Field>
+          )}
+          <div className="muted small ellipsis" style={{ marginBottom: 4 }}>
+            {selected.source.kind === 'sample' ? `Sample: ${selected.source.id}` : selected.source.name} · {engine.objects.get(selected.id)?.meshes.length ?? 0} meshes
+          </div>
+          {objects.length > 1 && (
+            <>
+              {AXES.map((a) => (
+                <TransformField key={a} obj={selected} track={`p${a}`} label={`Position ${a.toUpperCase()}`} value={selected.position[AXES.indexOf(a)]} min={-10} max={10} step={0.01} />
+              ))}
+              {AXES.map((a) => (
+                <TransformField key={a} obj={selected} track={`r${a}`} label={`Rotation ${a.toUpperCase()} (°)`} value={selected.rotation[AXES.indexOf(a)]} min={-180} max={180} step={1} />
+              ))}
+              <TransformField obj={selected} track="scale" label="Scale" value={selected.scale} min={0.05} max={5} step={0.01} />
+              <Field label="Attach to" title="Moves, turns and scales with the other object; its position becomes relative to it">
+                <Select
+                  value={selected.parent ?? ''}
+                  onChange={(v) => editSel((o) => void (o.parent = v || null))}
+                  options={[{ value: '', label: 'Nothing (free)' }, ...objects.filter((o) => !descendants(selected.id).has(o.id)).map((o) => ({ value: o.id, label: o.name }))]}
+                />
+              </Field>
+            </>
+          )}
+          <Field label="Up axis">
+            <Segmented
+              value={selected.upAxis}
+              onChange={(v) => editSel((o) => void (o.upAxis = v))}
+              options={[
+                { value: 'y', label: 'Y up' },
+                { value: 'z', label: 'Z up', title: 'Common for CAD / STL files' },
+              ]}
+            />
+          </Field>
+          {objects.length > 1 && (
+            <button className="btn wide" onClick={() => removeObject(selected.id)} title="Removes the object and the Surfaces on it">
+              <Icon name="trash" /> Remove {selected.name}
+            </button>
+          )}
+        </div>
+      )}
+      {hidden > 0 && (
+        <Field label="Internal parts" title="Parts that can't be seen from outside are not drawn and cast no shadows. Exports still include them.">
           <Toggle
             value={!engine.hideInternal}
             onChange={(show) => {
               engine.setInternalHidden(!show);
               setTick((n) => n + 1);
             }}
-            label={`${engine.hiddenMeshes.size} hidden${engine.hideInternal ? '' : ' (shown)'}`}
+            label={`${hidden} hidden${engine.hideInternal ? '' : ' (shown)'}`}
           />
         </Field>
       )}
-      <Field label="Up axis">
-        <Segmented
-          value={upAxis}
-          onChange={(v) => mutate((d) => void (d.scene.upAxis = v))}
-          options={[
-            { value: 'y', label: 'Y up' },
-            { value: 'z', label: 'Z up', title: 'Common for CAD / STL files' },
-          ]}
-        />
-      </Field>
-      <Field label="Turntable">
+      <Field label="Turntable" title="Spins everything together">
         <Toggle value={animation.turntable.enabled} onChange={(v) => mutate((d) => void (d.animation.turntable.enabled = v))} />
       </Field>
       {animation.turntable.enabled && (
@@ -70,7 +216,7 @@ function ModelSection() {
             <Select
               value={animation.clip ?? ''}
               onChange={(v) => mutate((d) => void (d.animation.clip = v || null))}
-              options={[{ value: '', label: 'None' }, ...clips.map((c) => ({ value: c.name, label: `${c.name} (${c.duration.toFixed(1)}s)` }))]}
+              options={[{ value: '', label: 'None' }, ...clips.map((c, i) => ({ value: c, label: `${c} (${engine.clips[i].duration.toFixed(1)}s)` }))]}
             />
           </Field>
           <Field label="Clip speed">
@@ -79,7 +225,7 @@ function ModelSection() {
         </>
       )}
       <button className="btn wide" onClick={() => engine.frame()}>
-        Frame model
+        Frame {objects.length > 1 ? 'everything' : 'model'}
       </button>
     </Section>
   );
@@ -254,7 +400,7 @@ export function LeftPanel() {
     <aside className="panel left">
       <SelectionSection />
       <SurfacesSection />
-      <ModelSection />
+      <ObjectsSection />
       <SceneSection />
     </aside>
   );

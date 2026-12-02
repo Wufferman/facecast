@@ -67,6 +67,21 @@ export class Stage {
     this.scene.environment = this.envTexture;
   }
 
+  /** Keeps the key light and its shadow covering the whole scene (several objects can spread out). */
+  setBounds(center: THREE.Vector3, radius: number) {
+    const r = Math.max(1, radius) * 1.35;
+    const cam = this.key.shadow.camera;
+    cam.left = cam.bottom = -r;
+    cam.right = cam.top = r;
+    cam.near = 0.5;
+    cam.far = 6 + r * 6;
+    cam.updateProjectionMatrix();
+    this.key.position.set(center.x + 1.5 * (r / 1.35), 6 * Math.max(1, r / 1.35), center.z + 2.5 * (r / 1.35));
+    this.key.target.position.set(center.x, 0, center.z);
+    this.key.target.updateMatrixWorld();
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
   setShadowMapSize(size: number) {
     if (this.key.shadow.mapSize.x === size) return;
     this.key.shadow.mapSize.set(size, size);

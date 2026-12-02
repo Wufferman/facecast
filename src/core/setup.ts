@@ -44,6 +44,8 @@ export type SetupTarget =
   | {
       /** Mesh name (see the model description). */
       mesh: string;
+      /** Object name, when several objects have a mesh with this name. */
+      object?: string;
       /** Only faces pointing this way (default: the whole mesh). */
       facing?: Facing | [number, number, number];
       /** Degrees of tolerance for `facing` (default 25). */
@@ -97,6 +99,19 @@ export interface SetupScene {
   next?: string | null;
 }
 
+export interface SetupObject {
+  /** Name of an existing object (files can't be added from a setup). */
+  name: string;
+  position?: [number, number, number];
+  rotation?: [number, number, number];
+  scale?: number;
+  visible?: boolean;
+  /** Name of the object to attach to (moves with it), or null. */
+  parent?: string | null;
+  /** Tracks: px, py, pz, rx, ry, rz (degrees), scale, visible. */
+  keyframes?: Record<string, SetupKey[]>;
+}
+
 export interface SetupCamera {
   shots?: { name: string; position: [number, number, number]; target: [number, number, number]; fov?: number }[];
   keys?: { t: number; shot: string; ease?: EaseName }[];
@@ -109,6 +124,8 @@ export interface Setup {
   timeline?: Partial<Doc['timeline']>;
   scene?: Partial<Omit<Doc['scene'], 'hdri' | 'bloom'>> & { bloom?: Partial<Doc['scene']['bloom']> };
   animation?: { turntable?: Partial<Doc['animation']['turntable']>; clip?: string | null; clipSpeed?: number };
+  /** 3D objects in the scene (position/animate them; leave out to keep them as they are). */
+  objects?: SetupObject[];
   surfaces: SetupSurface[];
   scenes?: SetupScene[];
   camera?: SetupCamera;
@@ -130,6 +147,7 @@ export interface MeshInfo {
 export interface ModelInfo {
   name: string;
   meshes: MeshInfo[];
+  objects?: { name: string; file: string; parent: string | null }[];
   /** Canvas aspect (width / height) of each existing Surface, for precise layouts. */
   surfaces?: { name: string; aspect: number }[];
   clips: string[];
@@ -162,6 +180,15 @@ export function docToSetup(doc: Doc): Setup {
     timeline: { ...doc.timeline },
     scene: structuredClone(scene),
     animation: structuredClone(doc.animation),
+    objects: (doc.objects ?? []).map((o) => ({
+      name: o.name,
+      position: o.position.map(r3) as [number, number, number],
+      rotation: o.rotation.map(r3) as [number, number, number],
+      scale: r3(o.scale),
+      visible: o.visible,
+      parent: (doc.objects ?? []).find((p) => p.id === o.parent)?.name ?? null,
+      keyframes: keysOut(o.tracks ?? {}),
+    })),
     surfaces: doc.surfaces.map((s) => ({
       name: s.name,
       target: 'existing' as const,
@@ -216,8 +243,12 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 - **scene**: \`background\` ("gradient" | "solid" | "transparent"), \`color\`, \`color2\` (hex), \`envIntensity\` (0–3), \`exposure\` (0.2–3), \`shadow\` (bool), \`upAxis\` ("y" | "z"), \`bloom\`: { \`enabled\`, \`strength\` 0–4, \`threshold\` 0–2 (only pixels brighter than this glow), \`radius\` 0–1 }.
 - **animation**: \`turntable\`: { \`enabled\`, \`revolutions\` (per timeline, may be negative) }, \`clip\` (glTF clip name or null), \`clipSpeed\`.
 
+**Objects** — the 3D files in the scene (you can move and animate them, not add new ones). Each is scaled to fit a sphere of radius 1 and stands on the floor at its position:
+- \`name\` (existing object), \`position\` [x, y, z] in scene units (1 ≈ the object's radius; y is up, 0 = floor), \`rotation\` [x, y, z] in degrees, \`scale\` (1 = as loaded), \`visible\`, \`parent\` (name of an object to attach to: it then moves, turns and scales with the parent, and its position is relative to the parent), \`keyframes\`: tracks \`px\`, \`py\`, \`pz\`, \`rx\`, \`ry\`, \`rz\`, \`scale\`, \`visible\`.
+- Animate objects together: e.g. a phone sliding onto a charger (\`px\` keys), a lid opening (\`rx\`), a device dropping in (\`py\` from 2 to 0, ease "easeOut"), earbuds attached to their case (\`parent\`). The turntable spins everything.
+
 **Surface** — an area of the model showing content:
-- \`name\` (unique), \`target\`: \`"existing"\` (keep the faces of the existing Surface with this name) or \`{ "mesh": "<mesh name>" }\` (whole mesh) or \`{ "mesh": "<mesh name>", "facing": "front" | "back" | "left" | "right" | "top" | "bottom", "tolerance": 25 }\` (only the faces of that mesh pointing that way; front = towards the default camera, +z).
+- \`name\` (unique), \`target\`: \`"existing"\` (keep the faces of the existing Surface with this name) or \`{ "mesh": "<mesh name>" }\` (whole mesh) or \`{ "mesh": "<mesh name>", "facing": "front" | "back" | "left" | "right" | "top" | "bottom", "tolerance": 25 }\` (only the faces of that mesh pointing that way; front = towards the default camera, +z). With several objects, mesh names read "Object › Mesh" (or add \`"object": "<name>"\`).
 - \`visible\` (bool), \`resolution\` (max texture px: 256/512/1024/2048).
 - \`material\`: \`baseColor\` (hex, shown where layers are transparent — the "screen off" colour), \`baseOpacity\` (0–1; 0 lets the original model show through), \`emissive\` (0–10; how strongly the content glows; screens ~1.5, LEDs 3–5), \`glass\` (bool, glossy cover), \`roughness\` (0–1), \`look\` ("none" | "lcd" | "oled" | "pixel"), \`pixelDensity\` (pixels across, for the looks).
 - \`uv\`: \`projection\` ("planar" | "box" | "cylindrical"), \`rotation\` (degrees), \`scale\`, \`offset\` [u, v], \`flipU\`, \`flipV\`, \`axis\` ("auto" | "x" | "y" | "z", cylindrical only).
@@ -310,7 +341,8 @@ function modelSection(model: ModelInfo): string {
     .join('\n');
   return `### The model: ${model.name}
 
-Scene units: the model is scaled to fit a sphere of radius 1 and stands on the floor (y = 0); +y is up, +z faces the default camera ("front").
+Scene units: each object is scaled to fit a sphere of radius 1 and stands on the floor (y = 0) at its position; +y is up, +z faces the default camera ("front"). Mesh positions below include the objects' current placement.
+${model.objects && model.objects.length > 1 ? `Objects: ${model.objects.map((o) => `"${o.name}" (${o.file}${o.parent ? `, attached to "${o.parent}"` : ''})`).join(', ')}.` : ''}
 
 | Mesh | Triangles | Centre (x, y, z) | Size (x × y × z) | Faces pointing | Notes |
 |---|---|---|---|---|---|
@@ -370,6 +402,16 @@ export function parseSetupText(text: string): { setup: Setup | null; error: stri
     }
   }
   return { setup: null, error: lastError };
+}
+
+/** True when `id` is (indirectly) attached to `ancestor`. */
+function isDescendant(objects: Doc['objects'], id: string, ancestor: string): boolean {
+  const seen = new Set<string>();
+  for (let cur = objects.find((o) => o.id === id); cur?.parent && !seen.has(cur.id); cur = objects.find((o) => o.id === cur!.parent)) {
+    seen.add(cur.id);
+    if (cur.parent === ancestor) return true;
+  }
+  return false;
 }
 
 export interface ApplyContext {
@@ -478,6 +520,44 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
     }
     return tracks;
   };
+
+  if (Array.isArray(setup.objects)) {
+    const byName = new Map(out.objects.map((o) => [o.name, o]));
+    for (const so of setup.objects) {
+      const o = so && byName.get(so.name);
+      if (!o) {
+        warnings.push(`Object ${JSON.stringify(so?.name)} does not exist (new 3D files can't be added from a setup); skipped.`);
+        continue;
+      }
+      const v3 = (v: unknown, fb: [number, number, number], lo: number, hi: number): [number, number, number] =>
+        Array.isArray(v) && v.length === 3 ? [clamp(v[0], lo, hi, fb[0]), clamp(v[1], lo, hi, fb[1]), clamp(v[2], lo, hi, fb[2])] : fb;
+      const before = JSON.stringify([o.position, o.rotation, o.scale, o.visible, o.parent, o.tracks]);
+      o.position = v3(so.position, o.position, -100, 100);
+      o.rotation = v3(so.rotation, o.rotation, -3600, 3600);
+      if (so.scale !== undefined) o.scale = clamp(so.scale, 0.01, 100, o.scale);
+      if (typeof so.visible === 'boolean') o.visible = so.visible;
+      if (so.parent !== undefined) {
+        const parent = so.parent ? out.objects.find((p) => p.name === so.parent) : null;
+        if (so.parent && !parent) warnings.push(`Object "${so.name}": parent "${so.parent}" does not exist; kept as it was.`);
+        else if (parent && (parent.id === o.id || isDescendant(out.objects, parent.id, o.id))) warnings.push(`Object "${so.name}": can't attach to "${so.parent}" (it would loop); kept as it was.`);
+        else o.parent = parent?.id ?? null;
+      }
+      if (so.keyframes !== undefined)
+        o.tracks = keysIn(`Object "${so.name}"`, so.keyframes, (track) =>
+          track === 'visible'
+            ? 'bool'
+            : ['px', 'py', 'pz'].includes(track)
+              ? { key: track, label: track, type: 'number', default: 0, min: -100, max: 100 }
+              : ['rx', 'ry', 'rz'].includes(track)
+                ? { key: track, label: track, type: 'number', default: 0, min: -3600, max: 3600 }
+                : track === 'scale'
+                  ? { key: track, label: track, type: 'number', default: 1, min: 0.01, max: 100 }
+                  : null,
+        );
+      if (JSON.stringify([o.position, o.rotation, o.scale, o.visible, o.parent, o.tracks].map((x) => x)) !== before)
+        summary.push(`Object "${o.name}": ${Object.keys(o.tracks).length ? `animated (${Object.keys(o.tracks).join(', ')})` : 'moved'}`);
+    }
+  }
 
   const surfaces: Surface[] = [];
   const names = new Set<string>();

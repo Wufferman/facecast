@@ -13,9 +13,10 @@ export function installTestApi() {
     doc: () => useDoc.getState().doc,
     ui: () => useUI.getState(),
     playhead: usePlayhead,
-    meshKey: (name: string) => engine.meshes.findIndex((m) => m.name === name),
+    /** Index of a mesh by name within an object (default: the main object). */
+    meshKey: (name: string, object?: string) => (object ? engine.objects.get(object) : engine.main)?.meshes.findIndex((m) => m.name === name) ?? -1,
     saveBytes: () => projectBytes(),
     loadBytes: (b: Uint8Array) => loadProjectBytes(b),
-    pick: (meshKey: number, face: number, op: 'replace' | 'add' | 'remove' = 'replace') => applyPick(meshKey, face, op),
+    pick: (meshKey: number, face: number, op: 'replace' | 'add' | 'remove' = 'replace', object?: string) => applyPick({ object, meshKey }, face, op),
   };
 }

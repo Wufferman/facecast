@@ -10,10 +10,34 @@ export type ModelSource =
   | { kind: 'sample'; id: SampleId }
   | { kind: 'file'; assetId: string; name: string; format: ModelFormat };
 
-/** Triangles of one mesh. meshKey is the mesh's index in depth-first traversal order. */
+/**
+ * Triangles of one mesh. meshKey is the mesh's index in depth-first traversal order
+ * within its object; `object` is the object id (missing = the first object, "main").
+ */
 export interface SurfacePart {
+  object?: string;
   meshKey: number;
   triangles: number[];
+}
+
+/**
+ * A 3D file (or sample) placed in the scene. Each object is normalised to fit a
+ * radius-1 sphere standing on the floor, then moved/rotated/scaled by its transform.
+ * Tracks: px, py, pz (position), rx, ry, rz (rotation, degrees), scale, visible.
+ */
+export interface SceneObject {
+  id: string;
+  name: string;
+  source: ModelSource;
+  position: Vec3;
+  /** Euler rotation in degrees (XYZ). */
+  rotation: Vec3;
+  scale: number;
+  /** Attach to another object: moves, rotates and scales with it. */
+  parent: string | null;
+  visible: boolean;
+  upAxis: 'y' | 'z';
+  tracks: Tracks;
 }
 
 export type Projection = 'planar' | 'box' | 'cylindrical';
@@ -244,7 +268,10 @@ export interface Scene {
 export interface Doc {
   version: 1;
   name: string;
+  /** @deprecated Kept in sync with objects[0].source for older readers; use `objects`. */
   model: ModelSource | null;
+  /** All 3D objects in the scene; the first one is the main object. */
+  objects: SceneObject[];
   surfaces: Surface[];
   timeline: TimelineSettings;
   shots: CameraShot[];

@@ -121,7 +121,7 @@ export function ViewportHUD() {
   const loading = useUI((s) => s.loading);
   const hover = useUI((s) => s.hoverInfo);
   const selectMode = useUI((s) => s.selectMode);
-  const hasModel = useDoc((s) => !!s.doc.model);
+  const hasModel = useDoc((s) => s.doc.objects.length > 0);
   const selection = useUI((s) => s.selection);
   const count = selection.reduce((n, p) => n + p.triangles.length, 0);
   return (

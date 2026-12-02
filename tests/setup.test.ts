@@ -142,3 +142,39 @@ describe('basic layers in the prompt and setups', () => {
     expect(r.doc.surfaces[0].layers[0].tracks['p.sweep']).toHaveLength(2);
   });
 });
+
+describe('objects in setups', () => {
+  it('moves, animates and parents existing objects, but cannot add new ones', () => {
+    const d = doc();
+    d.objects = [
+      { id: 'main', name: 'Phone', source: { kind: 'sample', id: 'handheld' }, position: [0, 0, 0], rotation: [0, 0, 0], scale: 1, parent: null, visible: true, upAxis: 'y', tracks: {} },
+      { id: 'o2', name: 'Charger', source: { kind: 'sample', id: 'speaker' }, position: [2, 0, 0], rotation: [0, 0, 0], scale: 1, parent: null, visible: true, upAxis: 'y', tracks: {} },
+    ];
+    const s = docToSetup(d);
+    expect(s.objects!.map((o) => o.name)).toEqual(['Phone', 'Charger']);
+    s.objects![0].keyframes = { px: [{ t: 0, v: -2, ease: 'easeOut' }, { t: 2, v: 2 }], bogus: [{ t: 0, v: 1 }] };
+    s.objects![0].parent = 'Charger';
+    s.objects!.push({ name: 'Tablet', position: [5, 0, 0] });
+    const r = applySetup(d, s, ctx);
+    expect(r.errors).toEqual([]);
+    const phone = r.doc.objects[0];
+    expect(phone.tracks.px.map((k) => k.v)).toEqual([-2, 2]);
+    expect(phone.parent).toBe('o2');
+    expect(r.doc.objects).toHaveLength(2);
+    expect(r.warnings.join('\n')).toMatch(/Tablet/);
+    expect(r.warnings.join('\n')).toMatch(/bogus/);
+    expect(r.summary.join('\n')).toMatch(/Object "Phone": animated/);
+  });
+  it('refuses parent loops', () => {
+    const d = doc();
+    d.objects = [
+      { id: 'a', name: 'A', source: { kind: 'sample', id: 'handheld' }, position: [0, 0, 0], rotation: [0, 0, 0], scale: 1, parent: 'b', visible: true, upAxis: 'y', tracks: {} },
+      { id: 'b', name: 'B', source: { kind: 'sample', id: 'watch' }, position: [0, 0, 0], rotation: [0, 0, 0], scale: 1, parent: null, visible: true, upAxis: 'y', tracks: {} },
+    ];
+    const s = docToSetup(d);
+    s.objects![1].parent = 'A';
+    const r = applySetup(d, s, ctx);
+    expect(r.doc.objects[1].parent).toBe(null);
+    expect(r.warnings.join('\n')).toMatch(/loop/);
+  });
+});

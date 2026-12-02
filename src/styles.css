@@ -1197,3 +1197,18 @@ pre.snippet {
 .wide-select {
   width: 100%;
 }
+
+.object-panel {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: #0f1218;
+}
+
+.tl-label.object {
+  color: #7dd3fc;
+}
+.tl-key.object {
+  background: #7dd3fc;
+}

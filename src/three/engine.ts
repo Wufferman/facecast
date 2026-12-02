@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Doc, ModelSource, SceneSettings, Surface, SurfacePart } from '../types';
-import { buildTriangleGraph, type TriangleGraph } from '../core/meshGraph';
+import type { TriangleGraph } from '../core/meshGraph';
 import { evaluateCamera, trackOr, type CameraPose } from '../core/timeline';
 import { MediaRegistry } from '../content/media';
 import { assetResolver, getAssetBlob } from '../state/assets';
@@ -14,7 +14,8 @@ export interface AssetSource {
 const globalAssets: AssetSource = { blob: getAssetBlob, url: (id) => assetResolver.url(id) };
 import { SurfaceVisual, autoResolution } from './surfaceVisual';
 import { buildHighlightGeometry, buildSurfaceGeometry } from './overlay';
-import { collectMeshes, loadModel } from './loaders';
+import { loadModel } from './loaders';
+import { ObjectEntry, applyObjectTransform, disposeObject3D } from './sceneObject';
 import { createSample } from './samples';
 import { findHiddenMeshes } from './hiddenParts';
 import { PressDriver } from './press';
@@ -97,6 +98,7 @@ function partsKey(parts: SurfacePart[]): string {
 function computePartsKey(parts: SurfacePart[]): string {
   let h = 2166136261;
   for (const p of parts) {
+    for (const ch of p.object ?? '') h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
     h = Math.imul(h ^ p.meshKey, 16777619);
     for (const t of p.triangles) h = Math.imul(h ^ t, 16777619);
     h = Math.imul(h ^ 0xffff, 16777619);
@@ -104,37 +106,27 @@ function computePartsKey(parts: SurfacePart[]): string {
   return `${parts.length}:${h >>> 0}`;
 }
 
-function disposeObject(o: THREE.Object3D) {
-  o.traverse((c) => {
-    const m = c as THREE.Mesh;
-    if (m.isMesh) {
-      if (m.geometry?.boundsTree) m.geometry.disposeBoundsTree?.();
-      m.geometry?.dispose();
-      const mats = Array.isArray(m.material) ? m.material : [m.material];
-      for (const mat of mats) {
-        if (!mat) continue;
-        for (const v of Object.values(mat)) if (v instanceof THREE.Texture) v.dispose();
-        mat.dispose();
-      }
-    }
-  });
+/** Reference to a mesh: object id (missing = main) and its traversal index within the object. */
+export interface MeshRef {
+  object?: string;
+  meshKey: number;
 }
 
 /**
  * Imperative scene state shared by the React viewer, the exporters and tests.
- * Hierarchy: pivot (turntable) → normalizer (fit to unit radius, on the floor) → up (axis fix) → model.
+ * Hierarchy: pivot (turntable) → object roots (transform, optionally parented to another
+ * object) → normalizer (fit to unit radius, on the floor) → up (axis fix) → model.
  */
 export class Engine {
   pivot = new THREE.Group();
-  normalizer = new THREE.Group();
-  up = new THREE.Group();
-  model: THREE.Object3D | null = null;
+  /** Loaded objects by id, in document order. */
+  objects = new Map<string, ObjectEntry>();
+  /** All meshes of all objects (for picking), with their references. */
   meshes: THREE.Mesh[] = [];
-  clips: THREE.AnimationClip[] = [];
-  mixer: THREE.AnimationMixer | null = null;
+  meshRefs: Required<MeshRef>[] = [];
+  /** Height of everything (for framing). */
   height = 1;
   media: MediaRegistry;
-  private graphs = new Map<number, TriangleGraph>();
   private surfaces = new Map<string, SurfaceEntry>();
   private highlights: THREE.Mesh[] = [];
   private highlightMat = new THREE.MeshBasicMaterial({
@@ -146,10 +138,7 @@ export class Engine {
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  private modelId = '';
-  private upAxis: 'y' | 'z' = 'y';
-  private loadToken = 0;
-  /** Bumped whenever the model changes so React can re-sync. */
+  /** Bumped whenever the set of meshes changes so overlays and React re-sync. */
   modelVersion = 0;
 
   gl: THREE.WebGLRenderer | null = null;
@@ -171,22 +160,60 @@ export class Engine {
 
   private press = new PressDriver();
 
-  /** Meshes that can't be seen from outside the model (internal parts). */
-  hiddenMeshes = new Set<THREE.Mesh>();
   /** Don't draw internal parts (no rendering, no shadow casting). */
   hideInternal = true;
-  private internalCheckedFor = -1;
-  private lastClip: string | null | undefined = undefined;
-  private lastClipTime = NaN;
 
-  /** Runs the internal-part detection once per loaded model (needs the renderer). */
+  // ------------------------------------------------ compatibility accessors (main object)
+
+  /** The main (first) object. */
+  get main(): ObjectEntry | undefined {
+    return this.objects.values().next().value;
+  }
+  get model(): THREE.Object3D | null {
+    return this.main?.model ?? null;
+  }
+  get normalizer(): THREE.Group {
+    return this.main?.normalizer ?? this.fallbackGroup;
+  }
+  private fallbackGroup = new THREE.Group();
+  /** All animation clips; names are prefixed with the object name when several objects have clips. */
+  get clips(): THREE.AnimationClip[] {
+    return this.clipList().map((c) => c.clip);
+  }
+  get clipNames(): string[] {
+    return this.clipList().map((c) => c.name);
+  }
+  private clipList(): { name: string; clip: THREE.AnimationClip; entry: ObjectEntry }[] {
+    const withClips = [...this.objects.values()].filter((e) => e.clips.length);
+    const prefix = withClips.length > 1;
+    return withClips.flatMap((e) => e.clips.map((clip) => ({ name: prefix ? `${this.objectName(e.id)} / ${clip.name}` : clip.name, clip, entry: e })));
+  }
+  private objectNames = new Map<string, string>();
+  objectName(id: string): string {
+    return this.objectNames.get(id) ?? id;
+  }
+  /** Meshes hidden as internal parts, across all objects. */
+  get hiddenMeshes(): Set<THREE.Mesh> {
+    const out = new Set<THREE.Mesh>();
+    for (const e of this.objects.values()) for (const m of e.hidden) out.add(m);
+    return out;
+  }
+
+  /** Runs the internal-part detection once per loaded object (needs the renderer). */
   refreshInternalParts() {
-    if (!this.gl || !this.scene || !this.model || this.internalCheckedFor === this.modelVersion) return;
-    this.internalCheckedFor = this.modelVersion;
-    for (const m of this.hiddenMeshes) m.visible = true;
-    this.hiddenMeshes = this.meshes.length > 1 ? findHiddenMeshes(this.gl, this.scene, this.model, this.meshes) : new Set();
-    this.applyInternalVisibility();
-    this.emit();
+    if (!this.gl || !this.scene) return;
+    let changed = false;
+    for (const e of this.objects.values()) {
+      if (e.internalChecked || !e.model) continue;
+      e.internalChecked = true;
+      for (const m of e.hidden) m.visible = true;
+      e.hidden = e.meshes.length > 1 ? findHiddenMeshes(this.gl, this.scene, e.model, e.meshes) : new Set();
+      changed = true;
+    }
+    if (changed) {
+      this.applyInternalVisibility();
+      this.emit();
+    }
   }
 
   /** Shows or hides the internal parts (exports show them so files stay complete). */
@@ -196,11 +223,10 @@ export class Engine {
   }
 
   private applyInternalVisibility() {
-    for (const m of this.hiddenMeshes) m.visible = !this.hideInternal;
+    for (const e of this.objects.values()) for (const m of e.hidden) m.visible = !this.hideInternal;
     this.shadowKey = '';
     this.invalidate();
   }
-
   /** Skip work for Surfaces the camera can't see. Off during AR (the XR camera differs). */
   culling = true;
   private frustum = new THREE.Frustum();
@@ -250,8 +276,6 @@ export class Engine {
       this.invalidate();
     };
     this.pivot.name = 'facecast-pivot';
-    this.pivot.add(this.normalizer);
-    this.normalizer.add(this.up);
   }
 
   onChange(fn: () => void) {
@@ -263,159 +287,198 @@ export class Engine {
     for (const fn of this.listeners) fn();
   }
 
-  // ---------------------------------------------------------------- model
+  // ---------------------------------------------------------------- objects
 
   static sourceId(source: ModelSource | null): string {
     if (!source) return 'none';
     return source.kind === 'sample' ? `sample:${source.id}` : `file:${source.assetId}`;
   }
 
-  async loadSource(source: ModelSource | null, upAxis: 'y' | 'z'): Promise<void> {
-    const id = Engine.sourceId(source);
-    if (id === this.modelId) {
-      if (upAxis !== this.upAxis) this.setUpAxis(upAxis);
-      return;
-    }
-    const token = ++this.loadToken;
-    let object: THREE.Object3D | null = null;
-    let clips: THREE.AnimationClip[] = [];
-    if (source?.kind === 'sample') object = createSample(source.id);
-    else if (source?.kind === 'file') {
-      const blob = this.assets.blob(source.assetId);
-      if (!blob) throw new Error(`Model data missing for ${source.name}`);
-      const loaded = await loadModel(await blob.arrayBuffer(), source.format);
-      object = loaded.object;
-      clips = loaded.clips;
-    }
-    if (token !== this.loadToken) {
-      if (object) disposeObject(object);
-      return;
-    }
-    this.modelId = id;
-    this.setModel(object, clips, upAxis);
+  private async loadObject(source: ModelSource): Promise<{ object: THREE.Object3D; clips: THREE.AnimationClip[] }> {
+    if (source.kind === 'sample') return { object: createSample(source.id), clips: [] };
+    const blob = this.assets.blob(source.assetId);
+    if (!blob) throw new Error(`Model data missing for ${source.name}`);
+    return loadModel(await blob.arrayBuffer(), source.format);
   }
 
-  setModel(object: THREE.Object3D | null, clips: THREE.AnimationClip[], upAxis: 'y' | 'z') {
+  /**
+   * Makes the loaded objects match the document: loads new files, drops removed objects,
+   * re-parents, and applies up axes. Resolves once everything needed is loaded.
+   */
+  async syncObjects(doc: Doc): Promise<void> {
+    const wanted = doc.objects ?? [];
+    for (const o of wanted) this.objectNames.set(o.id, o.name);
+    // Remove objects that are gone.
+    for (const [id, e] of [...this.objects]) {
+      if (!wanted.some((o) => o.id === id)) {
+        e.dispose();
+        this.objects.delete(id);
+      }
+    }
+    const loads: Promise<void>[] = [];
+    let structural = false;
+    const ordered = new Map<string, ObjectEntry>();
+    for (const o of wanted) {
+      let e = this.objects.get(o.id);
+      if (!e) {
+        e = new ObjectEntry(o.id, o.name);
+        structural = true;
+      }
+      ordered.set(o.id, e);
+      e.root.name = `facecast-object_${o.name}`;
+      const sid = Engine.sourceId(o.source);
+      if (sid !== e.sourceId) {
+        e.sourceId = sid;
+        const entry = e;
+        const token = ++entry.loadToken;
+        loads.push(
+          this.loadObject(o.source).then(({ object, clips }) => {
+            if (token !== entry.loadToken || !this.objects.has(entry.id)) {
+              disposeObject3D(object);
+              return;
+            }
+            entry.setModel(object, clips, o.upAxis);
+            this.onObjectLoaded(entry);
+          }),
+        );
+      } else if (e.upAxis !== o.upAxis && e.model) {
+        e.setUpAxis(o.upAxis);
+        structural = true;
+      }
+    }
+    this.objects = ordered;
+    // Parenting: an object hangs under its parent's root (or the turntable pivot).
+    for (const o of wanted) {
+      const e = this.objects.get(o.id)!;
+      const parent = (o.parent && o.parent !== o.id && this.objects.get(o.parent)?.root) || this.pivot;
+      if (e.root.parent !== parent && !this.isAncestor(e.root, parent)) {
+        parent.add(e.root);
+        structural = true;
+      }
+    }
+    if (structural) this.rebuildMeshIndex();
+    this.applyObjectTransforms(doc, 0, true);
+    await Promise.all(loads);
+  }
+
+  private isAncestor(node: THREE.Object3D, maybeChild: THREE.Object3D): boolean {
+    for (let p: THREE.Object3D | null = maybeChild; p; p = p.parent) if (p === node) return true;
+    return false;
+  }
+
+  private onObjectLoaded(e: ObjectEntry) {
+    const big = e.meshes.filter((m) => {
+      const g = m.geometry as THREE.BufferGeometry;
+      const tris = (g.getIndex()?.count ?? g.getAttribute('position').count) / 3;
+      return tris > 2000 && !(m as THREE.SkinnedMesh).isSkinnedMesh;
+    });
+    if (big.length) {
+      void loadBvh().then(() => {
+        for (const m of big) if (!m.geometry.boundsTree) m.geometry.computeBoundsTree();
+      });
+    }
+    this.rebuildMeshIndex();
+    // Detect internal parts once the first frame is out.
+    setTimeout(() => this.refreshInternalParts(), 200);
+  }
+
+  /** Rebuilds the flat mesh list and invalidates everything that depends on geometry. */
+  private rebuildMeshIndex() {
+    this.meshes = [];
+    this.meshRefs = [];
+    for (const e of this.objects.values()) {
+      e.meshes.forEach((m, i) => {
+        this.meshes.push(m);
+        this.meshRefs.push({ object: e.id, meshKey: i });
+      });
+    }
+    // Overlays were children of meshes that may be gone: rebuild them.
     for (const entry of this.surfaces.values()) this.disposeSurface(entry);
     this.surfaces.clear();
     this.clearHighlights();
     this.press.reset();
-    if (this.model) {
-      this.up.remove(this.model);
-      disposeObject(this.model);
-    }
-    this.mixer?.stopAllAction();
-    this.mixer = null;
-    this.graphs.clear();
-    this.model = object;
-    this.clips = clips;
-    this.meshes = [];
-    if (object) {
-      this.up.add(object);
-      object.traverse((o) => {
-        const m = o as THREE.Mesh;
-        if (m.isMesh) {
-          m.castShadow = true;
-          m.receiveShadow = true;
-          // Skinned/morphed meshes are drawn in bind pose for overlays; keep culling sane.
-          m.frustumCulled = !(m as THREE.SkinnedMesh).isSkinnedMesh;
-        }
-      });
-      this.meshes = collectMeshes(object);
-      const big = this.meshes.filter((m) => {
-        const g = m.geometry as THREE.BufferGeometry;
-        const tris = (g.getIndex()?.count ?? g.getAttribute('position').count) / 3;
-        return tris > 2000 && !(m as THREE.SkinnedMesh).isSkinnedMesh;
-      });
-      if (big.length) {
-        void loadBvh().then(() => {
-          for (const m of big) if (!m.geometry.boundsTree) m.geometry.computeBoundsTree();
-        });
-      }
-      if (clips.length) this.mixer = new THREE.AnimationMixer(object);
-    }
-    this.setUpAxis(upAxis);
     this.modelVersion++;
     this.shadowKey = '';
-    this.hiddenMeshes = new Set();
-    this.lastClip = undefined;
-    // Static models don't need their local matrices recomposed every frame.
-    if (object && !clips.length) {
-      object.traverse((o) => {
-        o.updateMatrix();
-        o.matrixAutoUpdate = false;
-      });
-    }
+    this.updateBounds();
     this.invalidate();
-    // Detect internal parts once the first frame is out.
-    const version = this.modelVersion;
-    setTimeout(() => {
-      if (version === this.modelVersion) this.refreshInternalParts();
-    }, 200);
     this.emit();
   }
 
-  setUpAxis(upAxis: 'y' | 'z') {
-    this.upAxis = upAxis;
-    this.up.rotation.set(upAxis === 'z' ? -Math.PI / 2 : 0, 0, 0);
-    this.normalize();
-    // Overlays live under the meshes, so they follow automatically.
+  /** The object a part refers to (missing object = the main one). */
+  entryOf(ref: MeshRef): ObjectEntry | undefined {
+    return ref.object ? this.objects.get(ref.object) : this.main;
   }
 
-  /** Scales and centres the model to radius 1, standing on y = 0. */
-  normalize() {
-    const rot = this.pivot.rotation.y;
-    this.pivot.rotation.y = 0;
-    this.normalizer.position.set(0, 0, 0);
-    this.normalizer.scale.setScalar(1);
-    this.pivot.updateMatrixWorld(true);
-    if (!this.model) {
-      this.pivot.rotation.y = rot;
-      return;
-    }
-    const box = new THREE.Box3().setFromObject(this.up, true);
-    if (box.isEmpty()) return;
-    const sphere = box.getBoundingSphere(new THREE.Sphere());
-    const s = 1 / Math.max(1e-9, sphere.radius);
-    const c = box.getCenter(new THREE.Vector3());
-    this.normalizer.scale.setScalar(s);
-    this.normalizer.position.set(-c.x * s, -box.min.y * s, -c.z * s);
-    this.height = (box.max.y - box.min.y) * s;
-    this.pivot.rotation.y = rot;
-    this.pivot.updateMatrixWorld(true);
+  meshOf(ref: MeshRef): THREE.Mesh | undefined {
+    return this.entryOf(ref)?.meshes[ref.meshKey];
   }
 
-  graph(meshKey: number): TriangleGraph | null {
-    const mesh = this.meshes[meshKey];
-    if (!mesh) return null;
-    let g = this.graphs.get(meshKey);
-    if (!g) {
-      const geo = mesh.geometry as THREE.BufferGeometry;
-      const pos = geo.getAttribute('position');
-      const positions = pos.array instanceof Float32Array && pos.itemSize === 3 && !(pos as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute
-        ? pos.array
-        : Float32Array.from({ length: pos.count * 3 }, (_, i) => pos.getComponent(Math.floor(i / 3), i % 3));
-      g = buildTriangleGraph(positions, geo.getIndex()?.array ?? null);
-      this.graphs.set(meshKey, g);
-    }
-    return g;
+  /** Reference for a picked mesh, or null when it is not part of an object. */
+  refOf(mesh: THREE.Object3D): Required<MeshRef> | null {
+    const i = this.meshes.indexOf(mesh as THREE.Mesh);
+    return i < 0 ? null : this.meshRefs[i];
   }
 
+  graph(ref: MeshRef): TriangleGraph | null {
+    return this.entryOf(ref)?.graph(ref.meshKey) ?? null;
+  }
+
+  /** Global index of a mesh (for older callers); -1 when not found. */
   meshKeyOf(object: THREE.Object3D): number {
     return this.meshes.indexOf(object as THREE.Mesh);
+  }
+
+  /** Bounding box of all visible objects with the turntable at rest. */
+  sceneBox(): THREE.Box3 {
+    const rot = this.pivot.rotation.y;
+    this.pivot.rotation.y = 0;
+    this.pivot.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    for (const e of this.objects.values()) if (e.model && e.root.visible) box.union(new THREE.Box3().setFromObject(e.up, true));
+    this.pivot.rotation.y = rot;
+    this.pivot.updateMatrixWorld(true);
+    return box;
+  }
+
+  private bounds = new THREE.Sphere(new THREE.Vector3(0, 0.5, 0), 1);
+
+  private updateBounds() {
+    const box = this.sceneBox();
+    if (box.isEmpty()) {
+      this.bounds.set(new THREE.Vector3(0, 0.5, 0), 1);
+      this.height = 1;
+    } else {
+      box.getBoundingSphere(this.bounds);
+      this.height = box.max.y - Math.min(0, box.min.y);
+    }
+    this.stage?.setBounds(this.bounds.center, this.bounds.radius);
+  }
+
+  /** Applies each object's transform (with keyframes) at time t; returns a change key. */
+  private applyObjectTransforms(doc: Doc, t: number, force = false): string {
+    let key = '';
+    for (const o of doc.objects ?? []) {
+      const e = this.objects.get(o.id);
+      if (!e) continue;
+      key += applyObjectTransform(e.root, o, t) + ';';
+    }
+    if (force) this.pivot.updateMatrixWorld(true);
+    return key;
   }
 
   // ---------------------------------------------------------------- camera
 
   defaultPose(fov = 35): CameraPose {
-    const target: [number, number, number] = [0, this.height / 2, 0];
+    const c = this.bounds.center;
+    const r = Math.max(0.2, this.bounds.radius);
+    const target: [number, number, number] = [c.x, c.y, c.z];
     // Fit the unit sphere in both directions: narrow portrait viewports need more distance.
     const aspect = this.camera?.aspect ?? 1;
     const vHalf = ((fov / 2) * Math.PI) / 180;
     const hHalf = Math.atan(Math.tan(vHalf) * Math.min(1, aspect));
-    const dist = 1.12 / Math.sin(Math.min(vHalf, hHalf));
+    const dist = (1.12 * r) / Math.sin(Math.min(vHalf, hHalf));
     const dir = new THREE.Vector3(0.4, 0.42, 1).normalize().multiplyScalar(dist);
-    return { position: [dir.x, target[1] + dir.y, dir.z], target, fov };
+    return { position: [c.x + dir.x, c.y + dir.y, c.z + dir.z], target, fov };
   }
 
   applyPose(pose: CameraPose) {
@@ -433,12 +496,13 @@ export class Engine {
   }
 
   frame() {
+    this.updateBounds();
     this.applyPose(this.defaultPose(this.camera?.fov ?? 35));
   }
 
   currentPose(): CameraPose {
     const cam = this.camera!;
-    const target = this.controls?.target ?? new THREE.Vector3(0, this.height / 2, 0);
+    const target = this.controls?.target ?? this.bounds.center.clone();
     return { position: cam.position.toArray() as CameraPose['position'], target: target.toArray() as CameraPose['target'], fov: cam.fov };
   }
 
@@ -473,9 +537,17 @@ export class Engine {
         }
         entry.overlays = [];
         if (this.model) {
-          const { parts, aspect } = buildSurfaceGeometry(s.parts, this.meshes, this.pivot, s.uv, 1);
+          // Parts may span several objects: resolve each to its mesh, index them locally.
+          const partMeshes: THREE.Mesh[] = [];
+          const localParts = s.parts.flatMap((p) => {
+            const m = this.meshOf(p);
+            if (!m) return [];
+            partMeshes.push(m);
+            return [{ meshKey: partMeshes.length - 1, triangles: p.triangles }];
+          });
+          const { parts, aspect } = buildSurfaceGeometry(localParts, partMeshes, this.pivot, s.uv, 1);
           entry.visual.setAspect(aspect);
-          entry.visual.autoRes = autoResolution(parts.map((p) => ({ geometry: p.geometry, mesh: this.meshes[p.meshKey] })));
+          entry.visual.autoRes = autoResolution(parts.map((p) => ({ geometry: p.geometry, mesh: partMeshes[p.meshKey] })));
           entry.cull = parts.map((p) => cullInfo(p.geometry));
           entry.lodRes = 0;
           for (const p of parts) {
@@ -485,7 +557,7 @@ export class Engine {
             mesh.userData.surfaceId = s.id;
             mesh.raycast = () => undefined;
             mesh.renderOrder = 2;
-            this.meshes[p.meshKey].add(mesh);
+            partMeshes[p.meshKey].add(mesh);
             entry.overlays.push(mesh);
           }
         }
@@ -532,7 +604,7 @@ export class Engine {
     this.invalidate();
     this.clearHighlights();
     for (const p of parts) {
-      const mesh = this.meshes[p.meshKey];
+      const mesh = this.meshOf(p);
       if (!mesh || !p.triangles.length) continue;
       const h = new THREE.Mesh(buildHighlightGeometry(mesh, p.triangles, 1), this.highlightMat);
       h.userData.facecastOverlay = true;
@@ -553,7 +625,6 @@ export class Engine {
   applyScene(s: SceneSettings) {
     this.stage?.apply(s);
     this.postfx?.apply(s);
-    if (s.upAxis !== this.upAxis && this.model) this.setUpAxis(s.upAxis);
     this.shadowKey = '';
     this.invalidate();
   }
@@ -585,20 +656,27 @@ export class Engine {
     const full = opts.full || this.exporting;
     const tt = doc.animation.turntable;
     this.pivot.rotation.y = tt.enabled ? (Math.PI * 2 * tt.revolutions * t) / Math.max(0.01, duration) : 0;
-    if (this.mixer) {
-      // Only touch the mixer when the clip or its time actually changes.
-      const clip = this.clips.find((c) => c.name === doc.animation.clip);
+    // Objects move relative to each other (keyframed transforms, parenting).
+    const objectKey = this.applyObjectTransforms(doc, t);
+    // glTF animation: the selected clip plays on the object it belongs to.
+    const selected = this.clipList().find((c) => c.name === doc.animation.clip);
+    let clipActive = false;
+    for (const e of this.objects.values()) {
+      if (!e.mixer) continue;
+      // Only touch a mixer when its clip or time actually changes.
+      const clip = selected?.entry === e ? selected.clip : undefined;
       const clipTime = clip ? (t * doc.animation.clipSpeed) % Math.max(0.001, clip.duration) : NaN;
-      if ((clip?.name ?? null) !== this.lastClip) {
-        this.mixer.stopAllAction();
-        if (clip) this.mixer.clipAction(clip).play();
-        this.lastClip = clip?.name ?? null;
-        this.lastClipTime = NaN;
+      if ((clip?.name ?? null) !== e.lastClip) {
+        e.mixer.stopAllAction();
+        if (clip) e.mixer.clipAction(clip).play();
+        e.lastClip = clip?.name ?? null;
+        e.lastClipTime = NaN;
       }
-      if (clip && clipTime !== this.lastClipTime) {
-        this.mixer.setTime(clipTime);
-        this.lastClipTime = clipTime;
+      if (clip && clipTime !== e.lastClipTime) {
+        e.mixer.setTime(clipTime);
+        e.lastClipTime = clipTime;
       }
+      if (clip) clipActive = true;
     }
     // Physical button presses move parts of the model.
     this.press.apply(
@@ -606,7 +684,7 @@ export class Engine {
       t,
     );
     // The shadow map only needs re-rendering when the model moves.
-    const shadowKey = `${this.pivot.rotation.y}|${this.mixer && doc.animation.clip ? t : 0}|${this.modelVersion}|${this.press.key}`;
+    const shadowKey = `${this.pivot.rotation.y}|${clipActive ? t : 0}|${this.modelVersion}|${this.press.key}|${objectKey}`;
     if (shadowKey !== this.shadowKey && this.gl) {
       this.shadowKey = shadowKey;
       this.gl.shadowMap.needsUpdate = true;

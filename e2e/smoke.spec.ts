@@ -241,3 +241,59 @@ test('physical press moves the part; touch and motion layers can be added', asyn
   await page.getByTestId('add-motion').selectOption('pulse');
   await expect(page.getByTestId('motion-row')).toHaveCount(1);
 });
+
+test('adds a second 3D object, parents it and animates them together; HTML export keeps both', async ({ page, context }, testInfo) => {
+  const errors = await openApp(page);
+  await page.getByTestId('add-sample-object').selectOption('speaker');
+  await page.waitForFunction(() => {
+    const e = (window as any).__facecast.engine;
+    return e.objects.size === 2 && [...e.objects.values()].every((o: any) => o.model);
+  }, null, { timeout: 60_000 });
+  await expect(page.locator('.tl-label.object')).toHaveCount(2);
+  const worldX = await page.evaluate(() => {
+    const api = (window as any).__facecast;
+    const [main, speaker] = api.doc().objects;
+    api.store.getState().mutate((d: any) => {
+      d.objects.find((o: any) => o.id === speaker.id).parent = main.id;
+      d.objects.find((o: any) => o.id === main.id).tracks.px = [
+        { id: 'a', t: 0, v: 0, ease: 'linear' },
+        { id: 'b', t: 2, v: 1, ease: 'linear' },
+      ];
+    });
+    const at = (t: number) => {
+      api.engine.applyTime(api.doc(), t, { playing: false, followCamera: false });
+      const root = api.engine.objects.get(speaker.id).root;
+      root.updateWorldMatrix(true, false);
+      return root.getWorldPosition(new root.position.constructor()).x;
+    };
+    return [at(0), at(2)];
+  });
+  // The attached speaker follows the main object's motion.
+  expect(worldX[1] - worldX[0]).toBeGreaterThan(0.5);
+  // Surfaces can live on the second object.
+  const part = await page.evaluate(() => {
+    const api = (window as any).__facecast;
+    const speaker = api.doc().objects[1];
+    api.pick(api.meshKey('Top display', speaker.id), 0, 'replace', speaker.id);
+    return api.ui().selection[0].object === speaker.id;
+  });
+  expect(part).toBe(true);
+  await page.getByTestId('create-surface').click();
+  await expect(page.getByTestId('surface-list').locator('li')).toHaveCount(4);
+  expect(errors).toEqual([]);
+
+  await page.getByTestId('export-open').click();
+  await page.getByTestId('tab-3d').click();
+  const download = page.waitForEvent('download');
+  await page.getByTestId('export-html').click();
+  const html = readFileSync((await (await download).path())!, 'utf8');
+  const htmlPath = testInfo.outputPath('multi.html');
+  writeFileSync(htmlPath, html);
+  await page.close();
+  const viewer = await context.newPage();
+  const viewerErrors: string[] = [];
+  viewer.on('pageerror', (e) => viewerErrors.push(e.message));
+  await viewer.goto(pathToFileURL(htmlPath).href, { waitUntil: 'domcontentloaded' });
+  await expect(viewer.locator('.fc-bar button')).toBeVisible({ timeout: 120_000 });
+  expect(viewerErrors).toEqual([]);
+});

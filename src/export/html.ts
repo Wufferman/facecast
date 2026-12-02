@@ -54,7 +54,9 @@ export async function exportHtmlViewer(opts: ViewerPayload['options']): Promise<
   // The viewer does not need triangle lists — the GLB already contains the overlay meshes.
   for (const s of doc.surfaces) s.parts = s.parts.map((p) => ({ meshKey: p.meshKey, triangles: [] }));
   doc.assets = doc.assets.filter((a) => usedAssets.has(a.id));
+  // The GLB already contains every object; don't ship model files twice.
   if (doc.model?.kind === 'file') doc.model = { ...doc.model, assetId: '' };
+  doc.objects = doc.objects.map((o) => (o.source.kind === 'file' ? { ...o, source: { ...o.source, assetId: '' } } : o));
   const aspects: Record<string, number> = {};
   for (const s of doc.surfaces) aspects[s.id] = engine.surfaceVisual(s.id)?.aspect ?? 1;
   const payload: ViewerPayload = { doc, aspects, assets, options: opts };

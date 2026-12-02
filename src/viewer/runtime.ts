@@ -10,6 +10,7 @@ import { Stage } from '../three/stage';
 import { PostFX } from '../three/postfx';
 import { SurfaceVisual, autoResolution } from '../three/surfaceVisual';
 import { PressDriver } from '../three/press';
+import { applyObjectTransform } from '../three/sceneObject';
 import { MediaRegistry } from '../content/media';
 import { advancePlayback, evaluateCamera } from '../core/timeline';
 import type { ViewerPayload } from '../export/html';
@@ -179,6 +180,13 @@ export async function mount(canvas: HTMLCanvasElement) {
     if (v) v.autoRes = autoResolution(parts);
   }
   let shadowKey = '';
+  // Object roots carry their id in glTF extras.
+  const objectRoots = new Map<string, THREE.Object3D>();
+  root.traverse((o) => {
+    const id = o.userData?.objectId as string | undefined;
+    if (id) objectRoots.set(id, o);
+  });
+  const animatedObjects = (doc.objects ?? []).filter((o) => objectRoots.has(o.id));
   const press = new PressDriver();
   const pressEntries = doc.surfaces
     .filter((s) => s.tracks.press?.length)
@@ -205,8 +213,10 @@ export async function mount(canvas: HTMLCanvasElement) {
     const tt = doc.animation.turntable;
     pivot.rotation.y = tt.enabled ? (Math.PI * 2 * tt.revolutions * time) / Math.max(0.01, doc.timeline.duration) : 0;
     if (mixer && clip) mixer.setTime((time * doc.animation.clipSpeed) % Math.max(0.001, clip.duration));
+    let objectKey = '';
+    for (const o of animatedObjects) objectKey += applyObjectTransform(objectRoots.get(o.id)!, o, time);
     if (pressEntries.length) press.apply(pressEntries, time);
-    const key = `${pivot.rotation.y}|${mixer && clip ? time : 0}|${press.key}`;
+    const key = `${pivot.rotation.y}|${mixer && clip ? time : 0}|${press.key}|${objectKey}`;
     if (key !== shadowKey) {
       shadowKey = key;
       renderer.shadowMap.needsUpdate = true;

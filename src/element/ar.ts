@@ -26,33 +26,35 @@ export async function webxrSupported(): Promise<boolean> {
   }
 }
 
-/** Scales the model so it has real-world size: arHeight in meters, else model units as meters. */
-function realWorldScale(engine: Engine, arHeight: number | null, isSample: boolean): number {
-  const s = engine.normalizer.scale.x || 1;
-  const modelHeight = engine.height / s;
+/**
+ * Factor that scales the whole scene (all objects together) to real-world size, measured
+ * on the main object: arHeight in meters, else its model units read as meters.
+ */
+function realWorldFactor(engine: Engine, arHeight: number | null, isSample: boolean): number {
+  const main = engine.main;
+  const s = main?.normalizer.scale.x || 1;
+  const modelHeight = (main?.height ?? 1) / s;
   const target = arHeight ?? (isSample ? 0.15 : null);
-  return target ? target / Math.max(1e-6, modelHeight) : 1;
+  const wanted = target ? target / Math.max(1e-6, modelHeight) : 1;
+  return wanted / s;
 }
 
-/** Temporarily rescales the normalizer to `scale` (world = meters) keeping the model on the floor. */
-function withScale<T>(engine: Engine, scale: number, fn: () => T): T {
-  const s0 = engine.normalizer.scale.x;
-  const p0 = engine.normalizer.position.clone();
-  engine.normalizer.scale.setScalar(scale);
-  engine.normalizer.position.copy(p0).multiplyScalar(scale / s0);
+/** Temporarily scales the scene by `factor` (world = meters); objects stay on the floor. */
+function withScale<T>(engine: Engine, factor: number, fn: () => T): T {
+  const s0 = engine.pivot.scale.x;
+  engine.pivot.scale.setScalar(factor);
   engine.pivot.updateMatrixWorld(true);
   try {
     return fn();
   } finally {
-    engine.normalizer.scale.setScalar(s0);
-    engine.normalizer.position.copy(p0);
+    engine.pivot.scale.setScalar(s0);
     engine.pivot.updateMatrixWorld(true);
   }
 }
 
 export async function openQuickLook(engine: Engine, doc: Doc, t: number, arHeight: number | null) {
   const { USDZExporter } = await import('three/examples/jsm/exporters/USDZExporter.js');
-  const scale = realWorldScale(engine, arHeight, doc.model?.kind === 'sample');
+  const scale = realWorldFactor(engine, arHeight, doc.objects[0]?.source.kind === 'sample');
   const usdz = await withBakedSurfaces(engine, doc, t, true, () =>
     withScale(engine, scale, () => new USDZExporter().parseAsync(engine.pivot, { quickLookCompatible: true } as never)),
   );
@@ -95,15 +97,12 @@ export async function runWebXR(
   const stage = engine.stage!;
   const prev = {
     background: scene.background,
-    scale: engine.normalizer.scale.x,
-    position: engine.normalizer.position.clone(),
+    scale: engine.pivot.scale.x,
     pivotPos: engine.pivot.position.clone(),
     stagePos: stage.group.position.clone(),
     loop: true,
   };
-  const scale = realWorldScale(engine, arHeight, doc.model?.kind === 'sample');
-  engine.normalizer.scale.setScalar(scale);
-  engine.normalizer.position.copy(prev.position).multiplyScalar(scale / prev.scale);
+  engine.pivot.scale.setScalar(realWorldFactor(engine, arHeight, doc.objects[0]?.source.kind === 'sample'));
   engine.pivot.visible = false;
   scene.background = null;
 
@@ -167,8 +166,7 @@ export async function runWebXR(
   reticle.geometry.dispose();
   (reticle.material as THREE.Material).dispose();
   scene.background = prev.background;
-  engine.normalizer.scale.setScalar(prev.scale);
-  engine.normalizer.position.copy(prev.position);
+  engine.pivot.scale.setScalar(prev.scale);
   engine.pivot.position.copy(prev.pivotPos);
   stage.group.position.copy(prev.stagePos);
   engine.pivot.visible = true;

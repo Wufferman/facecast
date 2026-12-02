@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { engine } from './engine';
+import { Engine, engine } from './engine';
 import { useDoc } from '../state/store';
 import { useUI } from '../state/ui';
 import type { Doc } from '../types';
@@ -7,27 +7,30 @@ import type { Doc } from '../types';
 /** Pushes document changes into the imperative engine. */
 export function useEngineSync() {
   useEffect(() => {
-    let lastModel: Doc['model'] | undefined;
-    let lastUp: string | undefined;
+    let lastStructure = '';
     let lastScene: Doc['scene'] | undefined;
 
+    // What requires (re)loading or re-parenting; plain transform edits don't.
+    const structure = (doc: Doc) =>
+      JSON.stringify((doc.objects ?? []).map((o) => [o.id, o.name, Engine.sourceId(o.source), o.parent, o.upAxis]));
+
     const sync = async (doc: Doc) => {
-      if (doc.model !== lastModel || doc.scene.upAxis !== lastUp) {
-        const changedModel = sourceChanged(lastModel, doc.model);
-        lastModel = doc.model;
-        lastUp = doc.scene.upAxis;
-        if (changedModel) {
-          useUI.getState().set({ loading: doc.model ? `Loading ${doc.model.kind === 'sample' ? 'sample' : doc.model.name}…` : null, selection: [] });
-          try {
-            await engine.loadSource(doc.model, doc.scene.upAxis);
-            if (!engine.exporting) engine.frame();
-          } catch (e) {
-            console.error(e);
-            useUI.getState().toast(`Could not load model: ${(e as Error).message}`, 'error');
-          } finally {
-            useUI.getState().set({ loading: null });
-          }
-        } else engine.setUpAxis(doc.scene.upAxis);
+      const key = structure(doc);
+      if (key !== lastStructure) {
+        const prevSources = new Set(JSON.parse(lastStructure || '[]').map((x: unknown[]) => x[2]));
+        const newSources = (doc.objects ?? []).filter((o) => !prevSources.has(Engine.sourceId(o.source)));
+        lastStructure = key;
+        if (newSources.length) useUI.getState().set({ loading: `Loading ${newSources.map((o) => o.name).join(', ')}…` });
+        try {
+          await engine.syncObjects(doc);
+          // New files: frame everything so they are in view.
+          if (newSources.length && !engine.exporting) engine.frame();
+        } catch (e) {
+          console.error(e);
+          useUI.getState().toast(`Could not load model: ${(e as Error).message}`, 'error');
+        } finally {
+          if (newSources.length) useUI.getState().set({ loading: null });
+        }
       }
       if (doc.scene !== lastScene) {
         lastScene = doc.scene;
@@ -55,7 +58,3 @@ export function useEngineSync() {
   }, []);
 }
 
-function sourceChanged(a: Doc['model'] | undefined, b: Doc['model']): boolean {
-  if (a === undefined) return true;
-  return JSON.stringify(a) !== JSON.stringify(b);
-}

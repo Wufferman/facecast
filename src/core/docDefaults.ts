@@ -1,4 +1,4 @@
-import type { AnimationSettings, Doc, Layer, SceneSettings, Surface, SurfaceMaterial, TimelineSettings } from '../types';
+import type { AnimationSettings, Doc, Layer, ModelSource, SceneObject, SceneSettings, Surface, SurfaceMaterial, TimelineSettings } from '../types';
 import { DEFAULT_UV } from './uv';
 
 export const DEFAULT_SCENE: SceneSettings = {
@@ -36,6 +36,7 @@ export function emptyDoc(): Doc {
     version: 1,
     name: 'Untitled',
     model: null,
+    objects: [],
     surfaces: [],
     timeline: { ...DEFAULT_TIMELINE },
     shots: [],
@@ -78,13 +79,44 @@ function fillSurface(s: Partial<Surface>): Surface {
   };
 }
 
+export const MAIN_OBJECT = 'main';
+
+export function makeObject(source: ModelSource, init: Partial<SceneObject> = {}): SceneObject {
+  return {
+    id: init.id ?? MAIN_OBJECT,
+    name: init.name ?? (source.kind === 'sample' ? source.id[0].toUpperCase() + source.id.slice(1) : source.name.replace(/\.[^.]+$/, '')),
+    source,
+    position: init.position ?? [0, 0, 0],
+    rotation: init.rotation ?? [0, 0, 0],
+    scale: init.scale ?? 1,
+    parent: init.parent ?? null,
+    visible: init.visible ?? true,
+    upAxis: init.upAxis ?? 'y',
+    tracks: init.tracks ?? {},
+  };
+}
+
+/** Sets the main object (single-model helper), keeping `model` in sync. */
+export function setMainSource(doc: Doc, source: ModelSource | null, upAxis: 'y' | 'z' = 'y') {
+  doc.model = source;
+  doc.objects = source ? [makeObject(source, { upAxis })] : [];
+}
+
 /** Fills defaults for fields that older or hand-written documents may lack. */
 export function migrateDoc(input: Partial<Doc>): Doc {
   const base = emptyDoc();
+  // Older projects had a single `model` (and the up axis in scene settings).
+  const objects: SceneObject[] = (input.objects?.length
+    ? input.objects.map((o) => makeObject(o.source, o))
+    : input.model
+      ? [makeObject(input.model, { upAxis: input.scene?.upAxis ?? 'y' })]
+      : []);
   return {
     ...base,
     ...input,
     version: 1,
+    objects,
+    model: objects[0]?.source ?? null,
     surfaces: (input.surfaces ?? []).map(fillSurface),
     timeline: { ...base.timeline, ...(input.timeline ?? {}) },
     animation: {

@@ -12,11 +12,17 @@ const FACINGS: [Facing, THREE.Vector3][] = [
   ['bottom', new THREE.Vector3(0, -1, 0)],
 ];
 
-/** Unique, human-readable mesh names (duplicates get " #2", " #3"…). */
+/**
+ * Unique, human-readable mesh names aligned with engine.meshes (duplicates get " #2", " #3"…).
+ * With several objects they read "Object › Mesh".
+ */
 export function meshNames(engine: Engine): string[] {
   const count = new Map<string, number>();
+  const multi = engine.objects.size > 1;
   return engine.meshes.map((m, i) => {
-    const base = (m.name || `Mesh ${i}`).trim();
+    const ref = engine.meshRefs[i];
+    const local = (m.name || `Mesh ${ref.meshKey}`).trim();
+    const base = multi ? `${engine.objectName(ref.object)} › ${local}` : local;
     const n = (count.get(base) ?? 0) + 1;
     count.set(base, n);
     return n === 1 ? base : `${base} #${n}`;
@@ -98,9 +104,11 @@ export function modelInfo(engine: Engine, doc: Doc): ModelInfo {
   const assets = doc.assets
     .filter((a) => /^(image|video)\//.test(a.mime) || a.name.toLowerCase().endsWith('.json'))
     .map((a) => ({ name: a.name, kind: a.mime === 'image/gif' ? 'gif' : a.mime.startsWith('video/') ? 'video' : a.mime.startsWith('image/') ? 'image' : 'lottie' }));
-  const modelName = !doc.model ? 'none' : doc.model.kind === 'sample' ? `sample "${doc.model.id}"` : doc.model.name;
+  const label = (o: Doc['objects'][number]) => (o.source.kind === 'sample' ? `${o.name} (sample "${o.source.id}")` : `${o.name} (${o.source.name})`);
+  const modelName = doc.objects.length ? doc.objects.map(label).join(', ') : 'none';
   const surfaces = doc.surfaces.map((s) => ({ name: s.name, aspect: engine.surfaceVisual(s.id)?.aspect ?? 1 }));
-  return { name: modelName, meshes, surfaces, clips: engine.clips.map((c) => c.name), assets };
+  const objects = doc.objects.map((o) => ({ name: o.name, file: o.source.kind === 'sample' ? `sample ${o.source.id}` : o.source.name, parent: doc.objects.find((p) => p.id === o.parent)?.name ?? null }));
+  return { name: modelName, meshes, surfaces, objects, clips: engine.clipNames, assets };
 }
 
 /** Resolves { mesh, facing, tolerance } to triangles of the loaded model. */
@@ -109,13 +117,24 @@ export function targetResolver(engine: Engine): ApplyContext {
   return {
     resolveTarget(target: Exclude<SetupTarget, 'existing'>): SurfacePart[] | string {
       const wanted = String(target.mesh ?? '').trim().toLowerCase();
-      const meshKey = names.findIndex((n) => n.toLowerCase() === wanted);
-      if (meshKey < 0) return `there is no mesh named "${target.mesh}". Available: ${names.slice(0, 30).join(', ')}${names.length > 30 ? '…' : ''}.`;
-      const mesh = engine.meshes[meshKey];
+      const objectName = (target as { object?: string }).object?.trim().toLowerCase();
+      // Match "Object › Mesh", or the plain mesh name (optionally limited to `object`).
+      let index = names.findIndex((n) => n.toLowerCase() === wanted);
+      if (index < 0) {
+        const candidates = engine.meshes
+          .map((m, i) => ({ i, ref: engine.meshRefs[i], name: (m.name || `Mesh ${engine.meshRefs[i].meshKey}`).trim().toLowerCase() }))
+          .filter((c) => c.name === wanted && (!objectName || engine.objectName(c.ref.object).toLowerCase() === objectName));
+        if (candidates.length > 1) return `"${target.mesh}" exists in several objects; add "object": one of ${[...new Set(candidates.map((c) => engine.objectName(c.ref.object)))].join(', ')}.`;
+        index = candidates[0]?.i ?? -1;
+      }
+      if (index < 0) return `there is no mesh named "${target.mesh}". Available: ${names.slice(0, 30).join(', ')}${names.length > 30 ? '…' : ''}.`;
+      const mesh = engine.meshes[index];
+      const ref = engine.meshRefs[index];
+      const meshKey = ref.meshKey;
       if (!target.facing) {
         const g = mesh.geometry as THREE.BufferGeometry;
         const tris = (g.getIndex()?.count ?? g.getAttribute('position').count) / 3;
-        return [{ meshKey, triangles: Array.from({ length: tris }, (_, i) => i) }];
+        return [{ object: ref.object, meshKey, triangles: Array.from({ length: tris }, (_, i) => i) }];
       }
       let dirArr: [number, number, number];
       try {
@@ -128,8 +147,8 @@ export function targetResolver(engine: Engine): ApplyContext {
       const cos = Math.cos((Math.min(89, Math.max(1, target.tolerance ?? 25)) * Math.PI) / 180);
       const triangles: number[] = [];
       atRest(engine, () => triangleNormals(mesh, (t, n) => n.dot(dir) >= cos && triangles.push(t)));
-      if (!triangles.length) return `no faces of "${names[meshKey]}" point ${typeof target.facing === 'string' ? target.facing : JSON.stringify(target.facing)} (within ${target.tolerance ?? 25}°).`;
-      return [{ meshKey, triangles }];
+      if (!triangles.length) return `no faces of "${names[index]}" point ${typeof target.facing === 'string' ? target.facing : JSON.stringify(target.facing)} (within ${target.tolerance ?? 25}°).`;
+      return [{ object: ref.object, meshKey, triangles }];
     },
   };
 }

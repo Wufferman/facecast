@@ -1,5 +1,5 @@
 import type { Doc, Surface, SurfacePart } from './types';
-import { emptyDoc, DEFAULT_MATERIAL } from './core/docDefaults';
+import { emptyDoc, DEFAULT_MATERIAL, setMainSource } from './core/docDefaults';
 import { DEFAULT_UV } from './core/uv';
 import { floodFill } from './core/meshGraph';
 import { uid } from './core/ids';
@@ -9,14 +9,14 @@ import type { Engine } from './three/engine';
 export function sampleDoc(id: 'handheld' | 'watch' | 'speaker'): Doc {
   const doc = emptyDoc();
   doc.name = id === 'handheld' ? 'Handheld demo' : id === 'watch' ? 'Watch demo' : 'Speaker demo';
-  doc.model = { kind: 'sample', id };
+  setMainSource(doc, { kind: 'sample', id });
   return doc;
 }
 
 function partsByName(engine: Engine, name: string, seed = 0, tolerance = 5, mode: 'seed' | 'smooth' = 'seed'): SurfacePart[] {
-  const meshKey = engine.meshes.findIndex((m) => m.name === name);
+  const meshKey = engine.main?.meshes.findIndex((m) => m.name === name) ?? -1;
   if (meshKey < 0) return [];
-  const g = engine.graph(meshKey);
+  const g = engine.graph({ meshKey });
   if (!g) return [];
   return [{ meshKey, triangles: floodFill(g, seed, tolerance, mode) }];
 }

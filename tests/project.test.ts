@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { deserializeProject, serializeProject } from '../src/core/project';
-import { emptyDoc, migrateDoc } from '../src/core/docDefaults';
+import { emptyDoc, migrateDoc, setMainSource } from '../src/core/docDefaults';
 import type { Doc } from '../src/types';
 
 function sampleDoc(): Doc {
   const doc = emptyDoc();
   doc.name = 'Test';
-  doc.model = { kind: 'file', assetId: 'm1', name: 'thing.stl', format: 'stl' };
+  setMainSource(doc, { kind: 'file', assetId: 'm1', name: 'thing.stl', format: 'stl' });
   doc.assets = [
     { id: 'm1', name: 'thing.stl', mime: 'model/stl', size: 4 },
     { id: 'img', name: 'a.png', mime: 'image/png', size: 3 },
@@ -59,5 +59,21 @@ describe('project round trip keeps newer fields', () => {
     const out = deserializeProject(serializeProject(doc, [{ id: 'm1', data: new Uint8Array([1]) }]));
     expect(out.doc.surfaces[0].layers[0].span).toEqual({ start: 1, end: 3, fadeIn: 0.2, fadeOut: 0.4 });
     expect(out.doc.scenes).toEqual(doc.scenes);
+  });
+});
+
+describe('multiple objects', () => {
+  it('migrates single-model projects into one object called main', () => {
+    const doc = migrateDoc({ model: { kind: 'sample', id: 'watch' }, scene: { upAxis: 'z' } as never });
+    expect(doc.objects).toHaveLength(1);
+    expect(doc.objects[0]).toMatchObject({ id: 'main', name: 'Watch', upAxis: 'z', position: [0, 0, 0], scale: 1, parent: null });
+    expect(doc.model).toEqual({ kind: 'sample', id: 'watch' });
+  });
+  it('keeps several objects with transforms and tracks', () => {
+    const doc = emptyDoc();
+    setMainSource(doc, { kind: 'sample', id: 'handheld' });
+    doc.objects.push({ ...doc.objects[0], id: 'o2', name: 'Speaker', source: { kind: 'sample', id: 'speaker' }, position: [2.4, 0, 0], parent: 'main', tracks: { px: [{ id: 'k', t: 0, v: 3, ease: 'easeOut' }] } });
+    const out = deserializeProject(serializeProject(doc, []));
+    expect(out.doc.objects.map((o) => [o.id, o.position[0], o.parent, o.tracks.px?.length ?? 0])).toEqual([['main', 0, null, 0], ['o2', 2.4, 'main', 1]]);
   });
 });

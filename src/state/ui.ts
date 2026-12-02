@@ -20,6 +20,7 @@ interface UIState {
   cameraFollow: boolean;
   selectedCameraKey: string | null;
   selectedScene: string | null;
+  selectedObjectId: string | null;
   exportOpen: ExportTab | null;
   helpOpen: boolean;
   aiOpen: boolean;
@@ -46,6 +47,7 @@ export const useUI = create<UIState>((set, get) => ({
   cameraFollow: true,
   selectedCameraKey: null,
   selectedScene: null,
+  selectedObjectId: null,
   exportOpen: null,
   helpOpen: false,
   aiOpen: false,

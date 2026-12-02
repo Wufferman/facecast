@@ -10,7 +10,8 @@ import { EASES } from '../core/easing';
 import { Icon } from './icons';
 
 interface KeyRef {
-  kind: 'camera' | 'surface' | 'layer';
+  kind: 'camera' | 'surface' | 'layer' | 'object';
+  objectId?: string;
   surfaceId?: string;
   layerId?: string;
   track?: string;
@@ -72,6 +73,10 @@ function moveKey(ref: KeyRef, t: number) {
       d.cameraKeys.sort((a, b) => a.t - b.t);
       return;
     }
+    if (ref.kind === 'object') {
+      fix(d.objects.find((o) => o.id === ref.objectId)?.tracks[ref.track!]);
+      return;
+    }
     const s = d.surfaces.find((x) => x.id === ref.surfaceId);
     if (!s) return;
     if (ref.kind === 'surface') fix(s.tracks[ref.track!]);
@@ -83,6 +88,13 @@ function deleteKey(ref: KeyRef) {
   useDoc.getState().mutate((d: Doc) => {
     if (ref.kind === 'camera') {
       d.cameraKeys = d.cameraKeys.filter((k) => k.id !== ref.id);
+      return;
+    }
+    if (ref.kind === 'object') {
+      const tracks = d.objects.find((o) => o.id === ref.objectId)?.tracks;
+      if (!tracks?.[ref.track!]) return;
+      tracks[ref.track!] = tracks[ref.track!].filter((k) => k.id !== ref.id);
+      if (!tracks[ref.track!].length) delete tracks[ref.track!];
       return;
     }
     const s = d.surfaces.find((x) => x.id === ref.surfaceId);
@@ -307,6 +319,17 @@ export function Timeline() {
     cls: 'camera',
     keys: doc.cameraKeys.map((k) => ({ kind: 'camera' as const, id: k.id, t: k.t })),
   });
+  // Objects (only worth a row when there are several or they are animated).
+  for (const o of doc.objects) {
+    if (doc.objects.length < 2 && !Object.keys(o.tracks).length) continue;
+    rows.push({
+      id: `obj-${o.id}`,
+      label: `▣ ${o.name}`,
+      cls: 'object',
+      keys: Object.entries(o.tracks).flatMap(([track, ks]) => ks.map((k) => ({ kind: 'object' as const, objectId: o.id, track, id: k.id, t: k.t }))),
+      onClick: () => useUI.getState().set({ selectedObjectId: o.id }),
+    });
+  }
   for (const s of doc.surfaces) {
     rows.push({
       id: s.id,

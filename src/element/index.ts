@@ -569,11 +569,11 @@ export class FacecastViewerElement extends HTMLElement {
         doc.scene.background = 'transparent';
         doc.scene.bloom.enabled = false;
       }
-      if (doc.model?.kind === 'file' && doc.model.format === 'step') throw new Error('STEP models are not supported in <facecast-viewer>; open the project in the editor and export a GLB-based project instead.');
+      if (doc.objects.some((o) => o.source.kind === 'file' && o.source.format === 'step')) throw new Error('STEP models are not supported in <facecast-viewer>; open the project in the editor and export a GLB-based project instead.');
       this.setAssets(blobs);
       this.initGL();
       const engine = this.engine!;
-      await engine.loadSource(doc.model, doc.scene.upAxis);
+      await engine.syncObjects(doc);
       if (token !== this.loadToken) return;
       this.doc = doc;
       engine.syncSurfaces(doc);
@@ -725,7 +725,7 @@ export class FacecastViewerElement extends HTMLElement {
     if (softness !== null) this.stage.key.shadow.radius = 2 + 18 * Math.min(1, Math.max(0, parseNumber(softness, 0.5)));
     const tone = (this.getAttribute('tone-mapping') ?? 'aces').toLowerCase();
     this.postfx.setToneMode(tone === 'agx' ? ToneMappingMode.AGX : tone === 'neutral' || tone === 'commerce' ? ToneMappingMode.NEUTRAL : ToneMappingMode.ACES_FILMIC);
-    if (this.engine.mixer) this.doc!.animation.clip = this.getAttribute('animation-name') ?? this.doc!.animation.clip ?? this.engine.clips[0]?.name ?? null;
+    if (this.engine.clipNames.length) this.doc!.animation.clip = this.getAttribute('animation-name') ?? this.doc!.animation.clip ?? this.engine.clipNames[0] ?? null;
     void this.applySkybox();
   }
 

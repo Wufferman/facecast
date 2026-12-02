@@ -6,7 +6,7 @@ import { createAsset, getAssetBlob, putAsset, clearAssets } from './state/assets
 import { engine } from './three/engine';
 import { formatFromName } from './three/loaders';
 import { demoSurfaces, sampleDoc } from './demo';
-import { emptyDoc } from './core/docDefaults';
+import { emptyDoc, makeObject, setMainSource } from './core/docDefaults';
 import type { AssetBytes } from './core/project';
 
 /** Kept in sync with core/project.ts; the zip code itself is loaded on demand. */
@@ -22,7 +22,7 @@ export async function loadSample(id: SampleId, withDemo = true) {
   useUI.getState().set({ selection: [], selectedSurfaceId: null, selectedLayerId: null, cameraFollow: true });
   try {
     useUI.getState().set({ loading: 'Loading sample…' });
-    await engine.loadSource(doc.model, doc.scene.upAxis);
+    await engine.syncObjects(doc);
     if (withDemo) doc.surfaces = demoSurfaces(engine, id);
   } finally {
     useUI.getState().set({ loading: null });
@@ -70,7 +70,7 @@ export async function openFile(file: File) {
     const meta = createAsset(file, name);
     const prev = useDoc.getState().doc;
     const doc: Doc = { ...emptyDoc(), name: name.replace(/\.[^.]+$/, ''), scene: prev.scene, timeline: prev.timeline };
-    doc.model = { kind: 'file', assetId: meta.id, name, format };
+    setMainSource(doc, { kind: 'file', assetId: meta.id, name, format }, prev.objects[0]?.upAxis ?? 'y');
     doc.assets = [meta];
     useUI.getState().set({ selection: [], selectedSurfaceId: null, selectedLayerId: null });
     // Keep the new blob, drop assets of the previous project.
@@ -229,4 +229,60 @@ export async function loadProjectFile(file: File) {
 
 export function slug(s: string) {
   return s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'facecast';
+}
+
+// ------------------------------------------------------------------ objects
+
+/** Position for a new object: just to the right of everything that is already there. */
+function nextObjectPosition(): [number, number, number] {
+  const box = engine.sceneBox();
+  if (box.isEmpty()) return [0, 0, 0];
+  return [Math.round((box.max.x + 1.15) * 100) / 100, 0, 0];
+}
+
+function addObject(source: import('./types').ModelSource, name?: string) {
+  const store = useDoc.getState();
+  const id = uid('o');
+  store.mutate((d) => {
+    let n = name ?? (source.kind === 'sample' ? source.id[0].toUpperCase() + source.id.slice(1) : source.name.replace(/\.[^.]+$/, ''));
+    const base = n;
+    for (let i = 2; d.objects.some((o) => o.name === n); i++) n = `${base} ${i}`;
+    d.objects.push(makeObject(source, { id, name: n, position: d.objects.length ? nextObjectPosition() : [0, 0, 0] }));
+    d.model = d.objects[0].source;
+  });
+  useUI.getState().set({ selectedObjectId: id });
+  return id;
+}
+
+export function addObjectFile(file: File) {
+  const format = formatFromName(file.name);
+  if (!format) {
+    toast(`Unsupported 3D file: ${file.name}`, 'error');
+    return;
+  }
+  const meta = createAsset(file, file.name);
+  useDoc.getState().mutate((d) => void d.assets.push(meta));
+  addObject({ kind: 'file', assetId: meta.id, name: file.name, format });
+  toast(`Added ${file.name}. Move it in the Objects panel or keyframe its position.`, 'success');
+}
+
+export function addSampleObject(id: SampleId) {
+  addObject({ kind: 'sample', id });
+}
+
+/** Removes an object, the faces that belonged to it, and Surfaces left without faces. */
+export function removeObject(id: string) {
+  const store = useDoc.getState();
+  const mainId = store.doc.objects[0]?.id;
+  store.mutate((d) => {
+    d.objects = d.objects.filter((o) => o.id !== id).map((o) => (o.parent === id ? { ...o, parent: null } : o));
+    d.surfaces = d.surfaces
+      .map((s) => ({ ...s, parts: s.parts.filter((p) => (p.object ?? mainId) !== id) }))
+      .filter((s) => s.parts.length > 0);
+    // The first object is the main one; faces without an object id belong to it.
+    const newMain = d.objects[0]?.id;
+    if (newMain !== mainId) d.surfaces.forEach((s) => s.parts.forEach((p) => (p.object = p.object ?? mainId)));
+    d.model = d.objects[0]?.source ?? null;
+  });
+  useUI.getState().set({ selectedObjectId: null, selection: [] });
 }
