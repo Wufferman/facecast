@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 async function openApp(page: Page) {
   const errors: string[] = [];
@@ -58,7 +59,7 @@ test('select a face, create a Surface, assign a blink and render frames', async 
   expect(errors).toEqual([]);
 });
 
-test('exports a self-contained HTML viewer that runs', async ({ page, context }) => {
+test('exports a self-contained HTML viewer that runs', async ({ page, context }, testInfo) => {
   await openApp(page);
   await page.getByTestId('export-open').click();
   await page.getByTestId('tab-3d').click();
@@ -67,11 +68,15 @@ test('exports a self-contained HTML viewer that runs', async ({ page, context })
   const file = await download;
   const html = readFileSync((await file.path())!, 'utf8');
   expect(html).toContain('FacecastViewer.mount');
+  const htmlPath = testInfo.outputPath('viewer.html');
+  writeFileSync(htmlPath, html);
+  // Close the editor so the two WebGL pages don't compete on slow software renderers.
+  await page.close();
   const viewer = await context.newPage();
   const errors: string[] = [];
   viewer.on('pageerror', (e) => errors.push(e.message));
-  await viewer.setContent(html);
-  await expect(viewer.locator('.fc-bar button')).toBeVisible();
+  await viewer.goto(pathToFileURL(htmlPath).href, { waitUntil: 'domcontentloaded' });
+  await expect(viewer.locator('.fc-bar button')).toBeVisible({ timeout: 120_000 });
   expect(errors).toEqual([]);
 });
 
