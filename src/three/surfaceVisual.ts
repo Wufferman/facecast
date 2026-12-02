@@ -31,14 +31,16 @@ export class SurfaceVisual {
 
   private lastSurface: Surface | null = null;
   private lastTime = NaN;
+  private lastRes = 0;
 
   update(surface: Surface, t: number, duration: number, playing: boolean) {
-    // Nothing changed and no media that may still be decoding or seeking: keep the last frame.
-    const hasMedia = surface.layers.some((l) => !!l.assetId);
-    if (surface === this.lastSurface && t === this.lastTime && !hasMedia) return;
+    // Nothing changed: keep the last frame and skip the texture upload.
+    // (Media sources call invalidate() when a frame finishes loading or seeking.)
+    const res = Math.min(this.maxTextureSize, Math.max(64, surface.resolution));
+    if (surface === this.lastSurface && t === this.lastTime && res === this.lastRes) return;
     this.lastSurface = surface;
     this.lastTime = t;
-    const res = Math.min(this.maxTextureSize, Math.max(64, surface.resolution));
+    this.lastRes = res;
     const { width, height } = canvasSize(this.aspect, res);
     if (width !== this.compositor.canvas.width || height !== this.compositor.canvas.height) {
       this.compositor.resize(width, height);

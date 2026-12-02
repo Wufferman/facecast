@@ -52,6 +52,7 @@ kbd {
 .app {
   display: grid;
   grid-template-rows: 46px 1fr auto;
+  grid-template-columns: minmax(0, 1fr);
   height: 100%;
 }
 
@@ -542,6 +543,7 @@ textarea:focus {
 
 /* ---------- timeline */
 .timeline {
+  min-width: 0;
   background: var(--panel);
   border-top: 1px solid var(--line);
   display: flex;
@@ -820,22 +822,63 @@ textarea:focus {
   }
 }
 @media (max-width: 820px) {
-  .main {
-    grid-template-columns: 1fr;
-    grid-template-rows: 50vh auto auto;
-    overflow-y: auto;
+  .topbar {
+    overflow-x: auto;
+    gap: 8px;
+    scrollbar-width: none;
   }
-  .center {
-    order: -1;
-  }
-  .panel {
-    overflow: visible;
-  }
-  .timeline {
-    height: 160px;
+  .topbar > * {
+    flex: none;
   }
   .doc-name {
     display: none;
+  }
+  .main {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    min-height: 0;
+  }
+  .center {
+    order: -1;
+    flex: none;
+    height: 52vh;
+  }
+  .panel {
+    flex: none;
+    overflow: visible;
+    border: none !important;
+    border-top: 1px solid var(--line) !important;
+  }
+  .timeline {
+    height: 150px;
+  }
+  .tl-bar {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .tl-bar > * {
+    flex: none;
+  }
+  .tl-body {
+    grid-template-columns: 104px 1fr;
+  }
+  .hud-selection {
+    top: 8px;
+    white-space: nowrap;
+  }
+  .hud-selection kbd {
+    display: none;
+  }
+  .toasts {
+    bottom: 160px;
+    width: calc(100% - 24px);
+  }
+  .modal {
+    padding: 14px;
+  }
+  .field {
+    grid-template-columns: 110px 1fr auto;
   }
 }
 svg {

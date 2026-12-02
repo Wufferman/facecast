@@ -12,6 +12,7 @@ import { SurfaceVisual } from '../three/surfaceVisual';
 import { MediaRegistry } from '../content/media';
 import { evaluateCamera, normalizeTime } from '../core/timeline';
 import type { ViewerPayload } from '../export/html';
+import { PROFILES, detectLowEnd } from '../three/qualityProfiles';
 
 function base64ToBuffer(b64: string): ArrayBuffer {
   const bin = atob(b64.trim());
@@ -26,7 +27,8 @@ export async function mount(canvas: HTMLCanvasElement) {
   const { doc, aspects, assets, options } = payload;
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true, preserveDrawingBuffer: false });
-  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+  const profile = detectLowEnd() ? PROFILES.low : PROFILES.high;
+  renderer.setPixelRatio(Math.min(profile.maxDpr, window.devicePixelRatio));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(35, 1, 0.05, 100);
@@ -34,6 +36,8 @@ export async function mount(canvas: HTMLCanvasElement) {
   stage.apply(doc.scene);
   const postfx = new PostFX(renderer, scene, camera);
   postfx.apply(doc.scene);
+  postfx.setQuality(profile.msaa, profile.bloomScale);
+  stage.setShadowMapSize(profile.shadowMapSize);
 
   const gltf = await new GLTFLoader().parseAsync(base64ToBuffer(modelB64), '');
   const root = gltf.scene;
@@ -75,7 +79,9 @@ export async function mount(canvas: HTMLCanvasElement) {
   controls.enabled = options.controls;
   const box = new THREE.Box3().setFromObject(root);
   const h = box.max.y - box.min.y;
-  const dist = 1.12 / Math.sin((17.5 * Math.PI) / 180);
+  const vHalf = (17.5 * Math.PI) / 180;
+  const hHalf = Math.atan(Math.tan(vHalf) * Math.min(1, (canvas.clientWidth || window.innerWidth) / (canvas.clientHeight || window.innerHeight)));
+  const dist = 1.12 / Math.sin(Math.min(vHalf, hHalf));
   const dir = new THREE.Vector3(0.4, 0.42, 1).normalize().multiplyScalar(dist);
   const firstShot = evaluateCamera(doc.cameraKeys, doc.shots, 0);
   if (firstShot) {
@@ -126,15 +132,37 @@ export async function mount(canvas: HTMLCanvasElement) {
   }
   document.getElementById('facecast-loading')?.remove();
 
+  // Render on demand: only when playing, while the camera moves, or after a resize/media load.
+  let pending = 3;
+  const invalidate = () => (pending = Math.max(pending, 2));
+  controls.addEventListener('change', invalidate);
+  window.addEventListener('resize', invalidate);
+  btn.addEventListener('click', invalidate);
+  stage.onChange = invalidate;
+  media.onUpdate = () => {
+    for (const v of visuals.values()) v.invalidate();
+    invalidate();
+  };
+  for (const v of visuals.values()) v.maxTextureSize = profile.surfaceRes;
+  let shadowKey = '';
   const timer = new THREE.Timer();
   renderer.setAnimationLoop((ts) => {
     timer.update(ts);
     const dt = Math.min(0.1, timer.getDelta());
+    controls.update();
+    if (!playing && pending <= 0) return;
+    pending = Math.max(0, pending - 1);
     if (playing) time = normalizeTime(time + dt, doc.timeline.duration, doc.timeline.loop);
     const tt = doc.animation.turntable;
     pivot.rotation.y = tt.enabled ? (Math.PI * 2 * tt.revolutions * time) / Math.max(0.01, doc.timeline.duration) : 0;
     if (mixer && clip) mixer.setTime((time * doc.animation.clipSpeed) % Math.max(0.001, clip.duration));
-    for (const s of doc.surfaces) visuals.get(s.id)?.update(s, time, doc.timeline.duration, playing);
+    const key = `${pivot.rotation.y}|${mixer && clip ? time : 0}`;
+    if (key !== shadowKey) {
+      shadowKey = key;
+      renderer.shadowMap.needsUpdate = true;
+    }
+    const surfaceT = playing ? Math.floor(time * profile.surfaceFps) / profile.surfaceFps : time;
+    for (const s of doc.surfaces) visuals.get(s.id)?.update(s, surfaceT, doc.timeline.duration, playing);
     if (follow) {
       const pose = evaluateCamera(doc.cameraKeys, doc.shots, time);
       if (pose) {
@@ -146,7 +174,6 @@ export async function mount(canvas: HTMLCanvasElement) {
         }
       }
     }
-    controls.update();
     postfx.render(dt);
   });
 }

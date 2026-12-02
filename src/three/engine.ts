@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
 import type { Doc, ModelSource, SceneSettings, Surface, SurfacePart } from '../types';
 import { buildTriangleGraph, type TriangleGraph } from '../core/meshGraph';
 import { evaluateCamera, type CameraPose } from '../core/timeline';
@@ -11,11 +10,21 @@ import { collectMeshes, loadModel } from './loaders';
 import { createSample } from './samples';
 import type { Stage } from './stage';
 import type { PostFX } from './postfx';
+import { PROFILES, type QualityProfile } from './qualityProfiles';
 
-// BVH-accelerated raycasting: picking stays fast on multi-million-triangle CAD meshes.
-THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
-THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
-THREE.Mesh.prototype.raycast = acceleratedRaycast;
+/**
+ * BVH-accelerated raycasting keeps picking fast on multi-million-triangle CAD
+ * meshes. The library is only downloaded when a large mesh is loaded.
+ */
+let bvhReady: Promise<void> | null = null;
+function loadBvh(): Promise<void> {
+  bvhReady ??= import('three-mesh-bvh').then(({ acceleratedRaycast, computeBoundsTree, disposeBoundsTree }) => {
+    THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
+    THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
+    THREE.Mesh.prototype.raycast = acceleratedRaycast;
+  });
+  return bvhReady;
+}
 
 interface SurfaceEntry {
   visual: SurfaceVisual;
@@ -44,7 +53,7 @@ function disposeObject(o: THREE.Object3D) {
   o.traverse((c) => {
     const m = c as THREE.Mesh;
     if (m.isMesh) {
-      if (m.geometry?.boundsTree) m.geometry.disposeBoundsTree();
+      if (m.geometry?.boundsTree) m.geometry.disposeBoundsTree?.();
       m.geometry?.dispose();
       const mats = Array.isArray(m.material) ? m.material : [m.material];
       for (const mat of mats) {
@@ -97,8 +106,17 @@ export class Engine {
   /** True while an offline export owns the renderer. */
   exporting = false;
   listeners = new Set<() => void>();
+  /** Live preview quality (exports always use full quality). */
+  profile: QualityProfile = PROFILES.high;
+  /** Frames left to render even if nothing else changed (render-on-demand). */
+  private pendingFrames = 2;
+  private shadowKey = '';
 
   constructor() {
+    this.media.onUpdate = () => {
+      for (const e of this.surfaces.values()) e.visual.invalidate();
+      this.invalidate();
+    };
     this.pivot.name = 'facecast-pivot';
     this.pivot.add(this.normalizer);
     this.normalizer.add(this.up);
@@ -171,15 +189,22 @@ export class Engine {
         }
       });
       this.meshes = collectMeshes(object);
-      for (const m of this.meshes) {
+      const big = this.meshes.filter((m) => {
         const g = m.geometry as THREE.BufferGeometry;
         const tris = (g.getIndex()?.count ?? g.getAttribute('position').count) / 3;
-        if (tris > 2000 && !(m as THREE.SkinnedMesh).isSkinnedMesh && !g.boundsTree) g.computeBoundsTree();
+        return tris > 2000 && !(m as THREE.SkinnedMesh).isSkinnedMesh;
+      });
+      if (big.length) {
+        void loadBvh().then(() => {
+          for (const m of big) if (!m.geometry.boundsTree) m.geometry.computeBoundsTree();
+        });
       }
       if (clips.length) this.mixer = new THREE.AnimationMixer(object);
     }
     this.setUpAxis(upAxis);
     this.modelVersion++;
+    this.shadowKey = '';
+    this.invalidate();
     this.emit();
   }
 
@@ -237,7 +262,11 @@ export class Engine {
 
   defaultPose(fov = 35): CameraPose {
     const target: [number, number, number] = [0, this.height / 2, 0];
-    const dist = 1.12 / Math.sin(((fov / 2) * Math.PI) / 180);
+    // Fit the unit sphere in both directions: narrow portrait viewports need more distance.
+    const aspect = this.camera?.aspect ?? 1;
+    const vHalf = ((fov / 2) * Math.PI) / 180;
+    const hHalf = Math.atan(Math.tan(vHalf) * Math.min(1, aspect));
+    const dist = 1.12 / Math.sin(Math.min(vHalf, hHalf));
     const dir = new THREE.Vector3(0.4, 0.42, 1).normalize().multiplyScalar(dist);
     return { position: [dir.x, target[1] + dir.y, dir.z], target, fov };
   }
@@ -277,6 +306,7 @@ export class Engine {
   }
 
   syncSurfaces(doc: Doc) {
+    this.invalidate();
     const seen = new Set<string>();
     const layerIds = new Set<string>();
     for (const s of doc.surfaces) {
@@ -336,7 +366,20 @@ export class Engine {
     this.highlights = [];
   }
 
+  /** Asks the live loop to render again (render-on-demand). */
+  invalidate(frames = 2) {
+    this.pendingFrames = Math.max(this.pendingFrames, frames);
+  }
+
+  /** True once per pending frame; the live loop skips rendering otherwise. */
+  consumeFrame(): boolean {
+    if (this.pendingFrames <= 0) return false;
+    this.pendingFrames--;
+    return true;
+  }
+
   setSelection(parts: SurfacePart[]) {
+    this.invalidate();
     this.clearHighlights();
     for (const p of parts) {
       const mesh = this.meshes[p.meshKey];
@@ -351,6 +394,7 @@ export class Engine {
   }
 
   setHighlightVisible(v: boolean) {
+    this.invalidate();
     for (const h of this.highlights) h.visible = v;
   }
 
@@ -360,11 +404,34 @@ export class Engine {
     this.stage?.apply(s);
     this.postfx?.apply(s);
     if (s.upAxis !== this.upAxis && this.model) this.setUpAxis(s.upAxis);
+    this.shadowKey = '';
+    this.invalidate();
+  }
+
+  /** Applies a preview quality profile to the renderer pipeline. */
+  setProfile(p: QualityProfile) {
+    this.profile = p;
+    if (!this.exporting) {
+      this.postfx?.setQuality(p.msaa, p.bloomScale);
+      this.stage?.setShadowMapSize(p.shadowMapSize);
+    }
+    for (const e of this.surfaces.values()) e.visual.invalidate();
+    this.invalidate();
+  }
+
+  /** Full quality for offline rendering; restores the preview profile afterwards. */
+  setExportQuality(on: boolean) {
+    const p = on ? PROFILES.high : this.profile;
+    this.postfx?.setQuality(p.msaa, p.bloomScale);
+    this.stage?.setShadowMapSize(p.shadowMapSize);
+    this.shadowKey = '';
+    this.invalidate();
   }
 
   /** Puts every animated thing at time t. Deterministic apart from live video playback. */
-  applyTime(doc: Doc, t: number, opts: { playing: boolean; followCamera: boolean }) {
+  applyTime(doc: Doc, t: number, opts: { playing: boolean; followCamera: boolean; full?: boolean }) {
     const { duration } = doc.timeline;
+    const full = opts.full || this.exporting;
     const tt = doc.animation.turntable;
     this.pivot.rotation.y = tt.enabled ? (Math.PI * 2 * tt.revolutions * t) / Math.max(0.01, duration) : 0;
     if (this.mixer) {
@@ -376,7 +443,21 @@ export class Engine {
         this.mixer.setTime((t * doc.animation.clipSpeed) % Math.max(0.001, clip.duration));
       }
     }
-    for (const s of doc.surfaces) this.surfaces.get(s.id)?.visual.update(s, t, duration, opts.playing);
+    // The shadow map only needs re-rendering when the model moves.
+    const shadowKey = `${this.pivot.rotation.y}|${this.mixer && doc.animation.clip ? t : 0}|${this.modelVersion}`;
+    if (shadowKey !== this.shadowKey && this.gl) {
+      this.shadowKey = shadowKey;
+      this.gl.shadowMap.needsUpdate = true;
+    }
+    // Live preview: cap surface texture size and redraw rate to the quality profile.
+    const surfaceT = full || !opts.playing ? t : Math.floor(t * this.profile.surfaceFps) / this.profile.surfaceFps;
+    const maxRes = full ? PROFILES.high.surfaceRes : this.profile.surfaceRes;
+    for (const s of doc.surfaces) {
+      const visual = this.surfaces.get(s.id)?.visual;
+      if (!visual) continue;
+      visual.maxTextureSize = maxRes;
+      visual.update(s, surfaceT, duration, opts.playing);
+    }
     if (opts.followCamera) {
       const pose = evaluateCamera(doc.cameraKeys, doc.shots, t);
       if (pose) this.applyPose(pose);

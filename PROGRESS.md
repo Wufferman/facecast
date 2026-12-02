@@ -27,15 +27,16 @@
   project round trip).
 - **README** with hero GIF and still rendered by the app, plus an editor screenshot.
 
+- **Performance pass:** quality profiles, render on demand, on-demand shadows, lower
+  DPR while orbiting, lazy BVH/zip, fixed narrow-screen layout and portrait framing.
+
 ## Verified manually (headless Chromium, software WebGL)
 - MP4 (H.264) export decodes at the right size and duration; GIF has 45 frames; GLB and
   HTML viewer open; Lottie, GIF and MP4 layers render; STEP rounded cube imports;
   glTF clip plays with a Surface following the animated node; 389k-triangle STL picks.
 
-## Blocked
-- Pushing to GitHub and repository settings (Pages source, topics) need the Claude
-  GitHub App on `Wufferman/facecast`. Everything is committed locally on
-  `claude/dreamy-johnson-tf56y8`.
+## Published
+- Live at https://wufferman.github.io/facecast/, deployed from `main` by GitHub Actions.
 
 ## Next (roadmap ideas)
 - Per-layer transforms and masks, audio-reactive generators, STEP in a worker,

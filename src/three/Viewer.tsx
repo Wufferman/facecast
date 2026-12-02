@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -11,7 +11,8 @@ import { useUI } from '../state/ui';
 import { usePlayhead } from '../state/playhead';
 import { combineSelection, floodFill } from '../core/meshGraph';
 import { normalizeTime } from '../core/timeline';
-import type { SurfacePart } from '../types';
+import type { Doc, SurfacePart } from '../types';
+import { useQuality } from './quality';
 
 /** Creates the stage + post-processing for this renderer and keeps them in sync with the document. */
 function SceneSetup() {
@@ -32,6 +33,8 @@ function SceneSetup() {
     engine.camera = camera;
     engine.stage = stage;
     engine.postfx = postfx;
+    stage.onChange = () => engine.invalidate();
+    engine.setProfile(useQuality.getState().profile);
     const doc = useDoc.getState().doc;
     engine.applyScene(doc.scene);
     return () => {
@@ -44,13 +47,18 @@ function SceneSetup() {
 
   useEffect(() => {
     if (!engine.exporting) engine.postfx?.setSize(size.width, size.height);
+    engine.invalidate();
   }, [size, dpr]);
+
+  const profile = useQuality((s) => s.profile);
+  useEffect(() => engine.setProfile(profile), [profile]);
 
   return null;
 }
 
 /** Advances the playhead, applies the document at the current time and renders. */
 function Driver() {
+  const last = useRef({ t: -1, doc: null as Doc | null, follow: false }).current;
   useFrame((_, delta) => {
     if (engine.exporting) return;
     const doc = useDoc.getState().doc;
@@ -66,13 +74,22 @@ function Driver() {
       } else t = normalizeTime(next, duration, loop);
       ph.setTime(t);
     }
-    engine.applyTime(doc, t, { playing: ph.playing, followCamera: ui.cameraFollow && doc.cameraKeys.length > 0 });
+    const follow = ui.cameraFollow && doc.cameraKeys.length > 0;
+    // Render on demand: skip the frame when nothing moved.
+    const changed = ph.playing || t !== last.t || doc !== last.doc || follow !== last.follow;
+    const pending = engine.consumeFrame();
+    if (!changed && !pending) return;
+    last.t = t;
+    last.doc = doc;
+    last.follow = follow;
+    engine.applyTime(doc, t, { playing: ph.playing, followCamera: follow });
     engine.render();
   }, 1);
   return null;
 }
 
 function Controls() {
+  const setDpr = useThree((s) => s.setDpr);
   const controls = useThree((s) => s.controls) as unknown as THREE.EventDispatcher<{ start: object }> & { target: THREE.Vector3; update(): void; enabled: boolean } | null;
   useEffect(() => {
     if (!controls) return;
@@ -82,9 +99,32 @@ function Controls() {
       // Orbiting by hand takes the camera off the camera track until play is pressed.
       if (useUI.getState().cameraFollow && useDoc.getState().doc.cameraKeys.length) useUI.getState().set({ cameraFollow: false });
     };
-    controls.addEventListener('start', onStart);
-    return () => controls.removeEventListener('start', onStart);
-  }, [controls]);
+    // Damped orbiting keeps emitting 'change' until the camera settles.
+    const onChange = () => engine.invalidate();
+    // Render at a lower pixel ratio while the camera is being dragged.
+    let restore: ReturnType<typeof setTimeout> | undefined;
+    const onDragStart = () => {
+      clearTimeout(restore);
+      const p = useQuality.getState().profile;
+      if (p.interactionDpr < Math.min(window.devicePixelRatio, p.maxDpr)) setDpr(p.interactionDpr);
+    };
+    const onDragEnd = () => {
+      clearTimeout(restore);
+      restore = setTimeout(() => setDpr([1, useQuality.getState().profile.maxDpr]), 250);
+    };
+    const ev = controls as unknown as THREE.EventDispatcher<{ start: object; end: object; change: object }>;
+    ev.addEventListener('start', onStart);
+    ev.addEventListener('start', onDragStart);
+    ev.addEventListener('end', onDragEnd);
+    ev.addEventListener('change', onChange);
+    return () => {
+      clearTimeout(restore);
+      ev.removeEventListener('start', onStart);
+      ev.removeEventListener('start', onDragStart);
+      ev.removeEventListener('end', onDragEnd);
+      ev.removeEventListener('change', onChange);
+    };
+  }, [controls, setDpr]);
   return <OrbitControls makeDefault enableDamping dampingFactor={0.12} minDistance={0.3} maxDistance={20} />;
 }
 
@@ -125,12 +165,13 @@ function ModelPrimitive() {
 
 export function Viewer() {
   const background = useDoc((s) => s.doc.scene.background);
+  const maxDpr = useQuality((s) => s.profile.maxDpr);
   return (
     <div className={`viewport ${background === 'transparent' ? 'checker' : ''}`} data-testid="viewport">
       <Canvas
         flat
         shadows="variance"
-        dpr={[1, 2]}
+        dpr={[1, maxDpr]}
         gl={{ preserveDrawingBuffer: true, antialias: false, alpha: true, powerPreference: 'high-performance' }}
         camera={{ fov: 35, near: 0.05, far: 100, position: [1.2, 1.2, 3.6] }}
         onPointerMissed={(e) => {

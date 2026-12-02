@@ -51,6 +51,9 @@ export class Stage {
     scene.add(this.group);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.VSMShadowMap;
+    // The shadow only changes when the model moves; the engine requests updates.
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     this.buildEnvironment();
   }
 
@@ -63,6 +66,17 @@ export class Stage {
     this.envTexture = this.studioTexture;
     this.scene.environment = this.envTexture;
   }
+
+  setShadowMapSize(size: number) {
+    if (this.key.shadow.mapSize.x === size) return;
+    this.key.shadow.mapSize.set(size, size);
+    this.key.shadow.map?.dispose();
+    this.key.shadow.map = null;
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  /** Called when an asynchronously loaded environment is ready. */
+  onChange: () => void = () => undefined;
 
   /** Switches between the built-in studio and a custom equirectangular HDR/EXR. */
   setHdri(assetId: string | null) {
@@ -96,6 +110,7 @@ export class Stage {
       this.hdriTexture = env;
       this.envTexture = env;
       this.scene.environment = env;
+      this.onChange();
     })().catch((e) => {
       console.warn('Could not load HDRI', e);
       this.envTexture = this.studioTexture;

@@ -47,6 +47,7 @@ export async function renderFrames(job: FrameJob, onFrame: (canvas: HTMLCanvasEl
   try {
     // Let the live loop see the flag before we take over.
     await new Promise((r) => requestAnimationFrame(() => r(null)));
+    engine.setExportQuality(true);
     gl.setPixelRatio(1);
     gl.setSize(job.width, job.height, false);
     camera.aspect = job.width / job.height;
@@ -76,6 +77,7 @@ export async function renderFrames(job: FrameJob, onFrame: (canvas: HTMLCanvasEl
     if (!followCamera || !useUI.getState().cameraFollow) engine.applyPose(prevPose);
     engine.setHighlightVisible(true);
     engine.exporting = false;
+    engine.setExportQuality(false);
   }
 }
 

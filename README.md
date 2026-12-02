@@ -73,6 +73,7 @@ Everything runs locally in the browser. Nothing is uploaded.
 
 **Workflow**
 - Undo and redo, keyboard shortcuts, first-run guide.
+- Mobile-friendly: preview quality adapts to the device (Auto / High / Low), the editor only renders when something changes, and exports always render at full quality.
 - Autosave to IndexedDB, plus portable **`.facecast` project files**.
 
 ## Quick start

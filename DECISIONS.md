@@ -107,3 +107,25 @@ Choices made while building facecast, and why. Newest last.
 - **STEP import** works through occt-import-js. The 7.6 MB WASM is only fetched when a
   STEP file is opened. Tessellation runs on the main thread, so large assemblies freeze
   the UI briefly; moving it to a worker is on the roadmap.
+
+## Performance pass (mobile)
+- **Not a Rust/WASM rewrite.** The cost is GPU fill rate, post-processing, shadow
+  rendering and canvas→texture uploads, which WebAssembly would not change. Measured in
+  software WebGL: 450–540 ms per frame before; after this pass ~78–103 ms while playing
+  and zero renders when idle.
+- **Preview quality profiles** (`src/three/qualityProfiles.ts`): *High* and *Low*, with
+  *Auto* choosing Low on touch devices, small screens, ≤4 cores or ≤4 GB memory. Low caps
+  the pixel ratio at 1.25, disables MSAA, renders bloom at half resolution, uses a 1024 px
+  shadow map, 512 px Surface textures and redraws Surfaces at 30 fps. Exports always
+  switch to full quality for the duration of the render.
+- **Render on demand.** The live loop only renders when playing, scrubbing, the document
+  or selection changed, the camera moves (including damping), the viewport resizes, or a
+  media source reports new pixels (load/seek). Idle editors cost nothing.
+- **Shadow map updates on demand** (`shadowMap.autoUpdate = false`): only when the model
+  moves (turntable, animation clip, model or axis change). VSM shadow blur was the
+  single largest per-frame cost.
+- **Lower pixel ratio while dragging** the camera, restored 250 ms after release.
+- **Lazy-loaded three-mesh-bvh and fflate:** only fetched for large meshes and for
+  project save/load.
+- The exported HTML viewer applies the same profile detection, render-on-demand and
+  shadow logic.

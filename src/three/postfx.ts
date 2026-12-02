@@ -42,6 +42,13 @@ export class PostFX {
     this.renderer.toneMappingExposure = s.exposure;
   }
 
+  /** Preview vs. export quality: MSAA samples and bloom resolution. */
+  setQuality(msaa: number, bloomScale: number) {
+    if (this.composer.multisampling !== msaa) this.composer.multisampling = msaa;
+    const res = (this.bloom as unknown as { resolution?: { scale: number } }).resolution;
+    if (res && res.scale !== bloomScale) res.scale = bloomScale;
+  }
+
   setCamera(camera: THREE.Camera) {
     this.composer.setMainCamera(camera);
   }

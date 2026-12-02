@@ -5,6 +5,7 @@ import { createSurfaceFromSelection, setHdri } from '../actions';
 import { engine } from '../three/engine';
 import { useEffect, useRef, useState } from 'react';
 import type { BackgroundMode } from '../types';
+import { detectLowEnd, useQuality, type QualityMode } from '../three/quality';
 
 function useModelVersion() {
   const [v, setV] = useState(engine.modelVersion);
@@ -138,6 +139,9 @@ function SceneSection() {
   const mutate = useDoc((s) => s.mutate);
   const m = (fn: (s: typeof scene) => void) => mutate((d) => fn(d.scene));
   const hdriRef = useRef<HTMLInputElement>(null);
+  const qualityMode = useQuality((s) => s.mode);
+  const setQualityMode = useQuality((s) => s.setMode);
+  const autoLow = detectLowEnd();
   const hdriName = useDoc((s) => s.doc.assets.find((a) => a.id === s.doc.scene.hdri)?.name ?? null);
   return (
     <Section title="Scene & lighting" defaultOpen={false}>
@@ -191,6 +195,17 @@ function SceneSection() {
       </Field>
       <Field label="Exposure">
         <NumberInput value={scene.exposure} min={0.2} max={3} step={0.05} onChange={(v) => m((s) => void (s.exposure = v))} />
+      </Field>
+      <Field label="Preview quality" title="Only affects the editor preview. Exports always render at full quality.">
+        <Segmented<QualityMode>
+          value={qualityMode}
+          onChange={setQualityMode}
+          options={[
+            { value: 'auto', label: `Auto (${autoLow ? 'low' : 'high'})`, title: 'Low on phones, tablets and low-power machines' },
+            { value: 'high', label: 'High' },
+            { value: 'low', label: 'Low' },
+          ]}
+        />
       </Field>
       <Field label="Ground shadow">
         <Toggle value={scene.shadow} onChange={(v) => m((s) => void (s.shadow = v))} />

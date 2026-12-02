@@ -4,6 +4,8 @@ import { defineConfig } from 'vite';
 // Output goes to public/ so both the dev server and the production build serve it.
 export default defineConfig({
   publicDir: false,
+  // The runtime is a plain browser script: no Node globals.
+  define: { 'process.env.NODE_ENV': JSON.stringify('production') },
   build: {
     outDir: 'public',
     emptyOutDir: false,

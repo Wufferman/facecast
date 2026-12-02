@@ -7,6 +7,8 @@ export interface AssetResolver {
 }
 
 export interface MediaSource {
+  /** Called when new pixels become available without the timeline moving (load, seek). */
+  onUpdate?: () => void;
   readonly ready: boolean;
   readonly width: number;
   readonly height: number;
@@ -35,9 +37,13 @@ export function mediaTime(t: number, mediaDuration: number, layer: Layer): numbe
 class ImageSource implements MediaSource {
   img = new Image();
   ready = false;
+  onUpdate?: () => void;
   constructor(url: string) {
     this.img.crossOrigin = 'anonymous';
-    this.img.onload = () => (this.ready = true);
+    this.img.onload = () => {
+      this.ready = true;
+      this.onUpdate?.();
+    };
     this.img.src = url;
   }
   get width() {
@@ -61,6 +67,7 @@ class ImageSource implements MediaSource {
 class VideoSource implements MediaSource {
   video = document.createElement('video');
   ready = false;
+  onUpdate?: () => void;
   constructor(url: string) {
     const v = this.video;
     v.muted = true;
@@ -68,7 +75,11 @@ class VideoSource implements MediaSource {
     v.crossOrigin = 'anonymous';
     v.preload = 'auto';
     v.loop = false;
-    v.addEventListener('loadeddata', () => (this.ready = true));
+    v.addEventListener('loadeddata', () => {
+      this.ready = true;
+      this.onUpdate?.();
+    });
+    v.addEventListener('seeked', () => this.onUpdate?.());
     v.src = url;
     v.load();
   }
@@ -135,8 +146,11 @@ class GifSource implements MediaSource {
   ready = false;
   current: HTMLCanvasElement | null = null;
   loading: Promise<void>;
+  onUpdate?: () => void;
   constructor(url: string) {
-    this.loading = this.load(url).catch((e) => console.warn('GIF decode failed', e));
+    this.loading = this.load(url)
+      .then(() => this.onUpdate?.())
+      .catch((e) => console.warn('GIF decode failed', e));
   }
   async load(url: string) {
     const { parseGIF, decompressFrames } = await import('gifuct-js');
@@ -208,8 +222,11 @@ class LottieSource implements MediaSource {
   ready = false;
   loading: Promise<void>;
   lastFrame = -1;
+  onUpdate?: () => void;
   constructor(url: string) {
-    this.loading = this.load(url).catch((e) => console.warn('Lottie load failed', e));
+    this.loading = this.load(url)
+      .then(() => this.onUpdate?.())
+      .catch((e) => console.warn('Lottie load failed', e));
   }
   async load(url: string) {
     const data = await (await fetch(url)).json();
@@ -256,6 +273,8 @@ class LottieSource implements MediaSource {
 /** Owns one media source per (layer, asset) pair. */
 export class MediaRegistry {
   private sources = new Map<string, { assetId: string; source: MediaSource }>();
+  /** Fired when any source has new pixels outside of normal timeline playback. */
+  onUpdate: () => void = () => undefined;
   constructor(public assets: AssetResolver) {}
 
   get(layer: Layer): MediaSource | null {
@@ -279,6 +298,7 @@ export class MediaRegistry {
       default:
         source = new ImageSource(url);
     }
+    source.onUpdate = () => this.onUpdate();
     this.sources.set(layer.id, { assetId: layer.assetId, source });
     return source;
   }

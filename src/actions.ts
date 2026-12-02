@@ -7,7 +7,10 @@ import { engine } from './three/engine';
 import { formatFromName } from './three/loaders';
 import { demoSurfaces, sampleDoc } from './demo';
 import { emptyDoc } from './core/docDefaults';
-import { deserializeProject, serializeProject, PROJECT_EXT, type AssetBytes } from './core/project';
+import type { AssetBytes } from './core/project';
+
+/** Kept in sync with core/project.ts; the zip code itself is loaded on demand. */
+const PROJECT_EXT = '.facecast';
 import { PRESETS, presetMaterial } from './presets';
 import { uid } from './core/ids';
 import { downloadBlob } from './export/download';
@@ -191,6 +194,7 @@ export async function projectBytes(): Promise<Uint8Array> {
     const blob = getAssetBlob(a.id);
     if (blob) assets.push({ id: a.id, data: new Uint8Array(await blob.arrayBuffer()) });
   }
+  const { serializeProject } = await import('./core/project');
   return serializeProject(doc, assets);
 }
 
@@ -202,6 +206,7 @@ export async function saveProject() {
 }
 
 export async function loadProjectBytes(bytes: Uint8Array) {
+  const { deserializeProject } = await import('./core/project');
   const { doc, assets } = deserializeProject(bytes);
   clearAssets();
   for (const a of assets) {
