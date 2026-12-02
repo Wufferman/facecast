@@ -1398,3 +1398,26 @@ body.popout #popout-root {
 .menu.camera-move .hint {
   margin: 0 0 4px;
 }
+
+/* Local agent (MCP) connection */
+.agent-btn .agent-dot,
+.agent-status .agent-dot { width: 8px; height: 8px; border-radius: 50%; background: #5b6273; display: inline-block; flex: none; }
+.agent-btn.connected .agent-dot,
+.agent-status.connected .agent-dot { background: #3ddc97; box-shadow: 0 0 6px #3ddc97; }
+.agent-btn.connecting .agent-dot,
+.agent-status.connecting .agent-dot { background: #ffb020; }
+.agent-btn.error .agent-dot,
+.agent-status.error .agent-dot { background: #ff5d5d; }
+.agent-btn.connected { border-color: #3ddc9766; }
+.agent-dialog { width: min(640px, calc(100vw - 32px)); }
+.agent-status { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line, #262b37); border-radius: 8px; margin-bottom: 12px; }
+.agent-status > div { flex: 1; min-width: 0; }
+.agent-snippet { position: relative; }
+.agent-snippet pre { margin: 4px 0 8px; padding: 8px 34px 8px 10px; background: #0b0d12; border-radius: 6px; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+.agent-snippet .icon-btn { position: absolute; top: 4px; right: 4px; }
+.agent-dialog .row .grow { flex: 1; min-width: 0; }
+.agent-log h3 { font-size: 13px; margin: 12px 0 6px; }
+.agent-log ul { list-style: none; margin: 0; padding: 0; max-height: 180px; overflow: auto; font-size: 12px; }
+.agent-log li { padding: 3px 0; border-bottom: 1px solid #ffffff0d; }
+.agent-log li.err code { color: #ff8a8a; }
+.agent-manual { margin-top: 8px; } .agent-manual summary { cursor: pointer; color: var(--muted, #8b93a7); }

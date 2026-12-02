@@ -130,7 +130,7 @@ Other scripts:
 
 ## Let an AI design the effects
 
-**AI setup** (top bar) writes a prompt you can paste into any AI chat (ChatGPT, Claude, Gemini…):
+**AI setup** (top bar) writes a prompt you can paste into any AI chat assistant:
 
 1. Describe what you want, e.g. *"show an incoming call from 2 to 5 s and make the LED blink red during it"*.
 2. Copy the prompt. It contains:
@@ -143,6 +143,40 @@ Other scripts:
 The exchange format is `facecast-setup` JSON. Existing Surfaces keep their faces (`"target": "existing"`).
 New ones can target a whole part (`{ "mesh": "LED" }`) or the faces of a part pointing one way
 (`{ "mesh": "Body", "facing": "back" }`).
+
+### Or let a local agent work in the editor (MCP)
+
+An AI agent on your computer can also work **directly in the open editor**, through a small
+[MCP](https://modelcontextprotocol.io) server: [`mcp/facecast-mcp.mjs`](mcp/facecast-mcp.mjs). It is one file with no
+dependencies (Node.js 18+); the editor also offers it as a download under **Agent** in the top bar.
+
+1. Install it in your agent:
+   - **One click:** *Agent → Download facecast.mcpb* builds an MCP Bundle for the editor you are using. Open the file, or drop it
+     into the extension settings of a desktop chat app that installs MCP Bundles. The app supplies Node.js.
+   - **By hand:** register a stdio MCP server that runs `node /path/to/facecast-mcp.mjs`:
+     ```json
+     { "mcpServers": { "facecast": { "command": "node", "args": ["/path/to/facecast-mcp.mjs"] } } }
+     ```
+2. Ask the agent to open facecast. Its `open_editor` tool opens the editor in your browser with a
+   one-time pairing link, and the **Agent** button turns green.
+3. Ask for changes, for example *"put a charging animation on the screen, slide the phone into the dock and
+   film it with an orbit"*. Every change appears live and is one undo step.
+
+| Tool | What the agent can do |
+| --- | --- |
+| `get_scene`, `get_setup_reference` | Read the project as `facecast-setup` JSON, the model's parts, the selection and the format reference |
+| `apply_setup` | Change surfaces, layers, scenes, timeline and look (partial setups keep the rest) |
+| `set_object`, `animate_insertion`, `add_sample` | Place and key objects, animate one into another, add sample models |
+| `camera_move`, `set_playhead` | Film camera moves (optionally as clips) and play |
+| `render_frame` | Look at any frame as an image, to check its own work |
+| `import_file`, `save_project`, `export_html` | Bring in models, audio, images and fonts from disk; save `.facecast` or a single-file HTML player |
+| `undo` | Undo or redo |
+
+**How it connects.** The server listens on `127.0.0.1` only, and the editor tab polls it for commands. Every request needs
+the random token from the pairing link, which is new each time the server starts, and must come from the editor's
+origin (or localhost). Some browsers ask before a website may reach your own computer: allow it. Options:
+`--url <editor>` uses another copy of the editor (e.g. `npm run dev` at `http://localhost:5173/`), and `--port`
+changes the first port tried (default 47621).
 
 ## Embed on any website: `<facecast-viewer>`
 
@@ -254,7 +288,7 @@ Viewers start muted; the sound button appears when the audio has loaded (`sound-
 </facecast-viewer>
 ```
 
-Not supported compared with model-viewer: Scene Viewer AR (needs a public GLB URL), variants, scene-graph
+Not supported compared with model-viewer: AR through a separate system AR app (it needs a public GLB URL), variants, scene-graph
 material editing and STEP models. Each element uses its own WebGL context, so keep it to about a dozen per page.
 
 ## Supported formats
@@ -319,6 +353,8 @@ src/
   viewer/      Standalone runtime inlined into exported HTML files
   state/       Zustand stores: undoable document, UI, playhead, asset blobs, autosave
   ui/          Panels, inspector, timeline, export dialog
+  agent/       Connection to a local agent: polling bridge and the commands it can run
+mcp/           facecast-mcp.mjs: zero-dependency MCP server (stdio) that relays to the editor
 ```
 
 - **The document is plain JSON** (`src/types.ts`): Surfaces reference triangles by

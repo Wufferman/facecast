@@ -8,6 +8,7 @@ import { IconButton } from './controls';
 import { Icon } from './icons';
 import { loadSample, openFiles, saveProject, newProject, EXAMPLE_PROJECTS, openExampleProject } from '../actions';
 import { SAMPLES } from '../three/samples';
+import { AgentButton } from './AgentPanel';
 import { TextInput } from './controls';
 import { useQuality } from '../three/quality';
 
@@ -105,6 +106,7 @@ export function TopBar() {
         <button className="btn" onClick={() => set({ aiOpen: true })} title="Let an AI agent design the effects: copy a prompt, paste the answer back" data-testid="ai-open">
           <Icon name="wand" /> AI setup
         </button>
+        <AgentButton />
         <WindowsMenu />
         <IconButton icon="help" title="Help & shortcuts" onClick={() => set({ helpOpen: true })} />
         <a className="icon-btn" href="https://github.com/Wufferman/facecast" target="_blank" rel="noreferrer" title="Source on GitHub" aria-label="GitHub">

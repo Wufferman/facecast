@@ -159,7 +159,7 @@ Choices made while building facecast, and why. Newest last.
 - **STEP is excluded** from the embed (the OpenCascade WASM is 7.6 MB); a stub throws a clear error.
 - **AR:** WebXR `immersive-ar` with hit-test placement keeps Surfaces live; iOS Quick Look gets a USDZ of
   the current frame with Surfaces baked. Real-world size comes from model units (meters) or `ar-height`;
-  procedural samples default to 15 cm tall. Scene Viewer is not supported because it needs a public URL.
+  procedural samples default to 15 cm tall. AR through a separate system AR app is not supported because it needs a public URL.
   AR could not be tested in the build environment and is marked experimental.
 - Each element owns a WebGL renderer (simpler than model-viewer's shared renderer), renders only when
   visible and when something changes, and uses the same quality profiles as the editor.
@@ -372,3 +372,24 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
 - Clips reuse scenes (named time ranges) instead of a new concept; the movie and GIF
   exports can render one clip, a custom range, or every clip as separate files, with the
   soundtrack cut to the same range.
+
+## Local agents (MCP)
+
+- **A zero-dependency MCP server in one file** (`mcp/facecast-mcp.mjs`). MCP over stdio is newline-delimited
+  JSON-RPC with a handful of methods (`initialize`, `tools/list`, `tools/call`, `ping`), so it is written by hand. The
+  file runs with plain `node`, needs no install and can be downloaded from the editor.
+- **The editor is the client of the bridge, not the other way round.** A web page can't accept connections, so the
+  tab long-polls `http://127.0.0.1:<port>/next` and posts results back. Plain HTTP with CORS and the
+  Private-Network preflight header works better with browsers' local-network protections than WebSockets, and
+  needs no WebSocket library on the server.
+- **Pairing**: the server makes a random token per run. `open_editor` opens the editor with `#agent=<port>:<token>`.
+  The fragment never reaches a web server's logs, and the editor removes it from the address bar right away and keeps it in
+  sessionStorage so a reload reconnects. Requests without the token, or from other origins, are refused. One tab
+  at a time: a newer tab takes over.
+- **Commands reuse the editor's own actions** (`applySetup`, `setObjectTransform`, `animateInsertion`,
+  `createCameraMove`, `renderStill`, `projectBytes`…), so an agent's edit is exactly a user's edit: live, undoable,
+  autosaved. The command code is a lazy chunk that only loads once an agent connects.
+- **`render_frame` returns an image** so the agent can check its work instead of editing blind.
+- **MCP Bundle (.mcpb) built in the browser.** The editor fetches the published server file and zips it with a
+  `manifest.json` (fflate, already a dependency). The bundle's `editor_url` defaults to the editor it came from, so a
+  self-hosted or local copy produces a bundle for itself. The installing app can change it in its settings.

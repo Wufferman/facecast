@@ -1,0 +1,79 @@
+/**
+ * Builds an MCP Bundle (.mcpb): a zip with manifest.json and the facecast MCP server, which
+ * desktop apps that support bundles install in one step (open or drop the file). The bundle
+ * points at the editor it was downloaded from; the app can change that in its settings.
+ */
+import { zipSync, strToU8 } from 'fflate';
+
+const SERVER_FILE = 'facecast-mcp.mjs';
+
+/** Tool names and short descriptions shown by the installing app (mcp/facecast-mcp.mjs has the full schemas). */
+export const BUNDLE_TOOLS: { name: string; description: string }[] = [
+  { name: 'open_editor', description: 'Open the facecast editor in the browser and connect to it' },
+  { name: 'get_scene', description: 'Read the project, its model parts and the selection' },
+  { name: 'get_setup_reference', description: 'Reference for the facecast-setup format' },
+  { name: 'apply_setup', description: 'Change surfaces, layers, scenes, timeline and look' },
+  { name: 'render_frame', description: 'Render a frame as an image' },
+  { name: 'set_playhead', description: 'Move the playhead, play or pause' },
+  { name: 'set_object', description: 'Place or keyframe a 3D object' },
+  { name: 'add_sample', description: 'Add a built-in sample model' },
+  { name: 'animate_insertion', description: 'Animate an object into or out of another' },
+  { name: 'camera_move', description: 'Film a camera move, optionally as a clip' },
+  { name: 'import_file', description: 'Open a model, audio, image or font file from disk' },
+  { name: 'save_project', description: 'Save the project as a .facecast file' },
+  { name: 'export_html', description: 'Export a single-file HTML player' },
+  { name: 'undo', description: 'Undo or redo the last change' },
+];
+
+export function bundleManifest(editorUrl: string, version: string) {
+  return {
+    manifest_version: '0.2',
+    name: 'facecast',
+    display_name: 'facecast',
+    version,
+    description: 'Lets the assistant work directly in the facecast editor: live visuals on 3D models, object and camera animation, rendered previews.',
+    long_description:
+      'facecast puts live, animated content on the faces of 3D models (screens, LEDs, light rings) and animates objects and the camera. With this extension the assistant opens the editor in your browser, reads the project, applies changes you see live (each one undoable), renders frames to check its work, imports files and saves projects.',
+    author: { name: 'facecast contributors', url: 'https://github.com/Wufferman/facecast' },
+    homepage: editorUrl,
+    repository: { type: 'git', url: 'https://github.com/Wufferman/facecast' },
+    license: 'MIT',
+    keywords: ['3d', 'animation', 'motion graphics', 'product visuals'],
+    server: {
+      type: 'node',
+      entry_point: `server/${SERVER_FILE}`,
+      mcp_config: {
+        command: 'node',
+        args: [`\${__dirname}/server/${SERVER_FILE}`, '--url', '${user_config.editor_url}'],
+      },
+    },
+    tools: BUNDLE_TOOLS,
+    user_config: {
+      editor_url: {
+        type: 'string',
+        title: 'Editor address',
+        description: 'The facecast editor to open, e.g. a local copy at http://localhost:5173/',
+        default: editorUrl,
+        required: false,
+      },
+    },
+    compatibility: { platforms: ['darwin', 'win32', 'linux'], runtimes: { node: '>=18.0.0' } },
+  };
+}
+
+export function buildBundle(server: string, editorUrl: string, version: string): Uint8Array {
+  return zipSync({
+    'manifest.json': strToU8(JSON.stringify(bundleManifest(editorUrl, version), null, 2)),
+    [`server/${SERVER_FILE}`]: strToU8(server),
+  });
+}
+
+/** Fetches the server published next to the app and bundles it for this editor. */
+export async function downloadBundle(): Promise<Blob> {
+  const base = new URL(import.meta.env.BASE_URL, location.href).href;
+  const res = await fetch(`${base}${SERVER_FILE}`);
+  if (!res.ok) throw new Error(`Could not load ${SERVER_FILE} (HTTP ${res.status})`);
+  const server = await res.text();
+  const version = /const VERSION = '([^']+)'/.exec(server)?.[1] ?? '0.1.0';
+  return new Blob([buildBundle(server, base, version) as BlobPart], { type: 'application/zip' });
+}

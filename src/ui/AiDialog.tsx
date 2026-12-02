@@ -99,7 +99,7 @@ export default function AiDialog() {
           </button>
         </header>
         <p className="muted">
-          Let an AI agent (ChatGPT, Claude, Gemini…) design the effects for you. facecast writes a prompt with instructions, a reference of everything it can do, a
+          Let an AI chat assistant design the effects for you. facecast writes a prompt with instructions, a reference of everything it can do, a
           description of your model's parts and the current setup. The AI answers with a new setup as JSON, which you paste back here.
         </p>
 

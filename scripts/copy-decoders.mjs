@@ -17,3 +17,6 @@ for (const [dir, list] of Object.entries(files)) {
   for (const f of list) cpSync(join(libs, f), join(out, dir, f.split('/').pop()));
 }
 console.log('decoders copied to public/decoders');
+
+// The local-agent MCP server is served next to the app so the editor can offer it as a download.
+cpSync(join(root, 'mcp/facecast-mcp.mjs'), join(root, 'public/facecast-mcp.mjs'));

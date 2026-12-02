@@ -249,7 +249,7 @@ export function HelpDialog() {
             <b>Animate.</b> Use ◆ buttons to keyframe properties, and “Add camera key” to save camera shots on the timeline.
           </li>
           <li>
-            <b>Or let an AI do it:</b> “AI setup” in the top bar writes a prompt for ChatGPT, Claude or any other AI chat; paste its answer back to apply it.
+            <b>Or let an AI do it:</b> “AI setup” in the top bar writes a prompt for any AI chat assistant; paste its answer back to apply it.
           </li>
           <li>
             <b>Export</b> a movie (MP4/WebM/PNG sequence), stills, GIF loops, GLB or a self-contained HTML viewer.

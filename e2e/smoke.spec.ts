@@ -1,5 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 async function openApp(page: Page) {
@@ -613,5 +616,137 @@ test('the docking example opens in the editor and plays its clips and sound in t
   await expect(page.locator('#dock-log')).toContainText('Soundtrack loaded');
   const scenes = await page.evaluate(() => (document.getElementById('dock') as any).scenes.map((s: any) => s.name));
   expect(scenes).toEqual(['Docking', 'Charging', 'Showcase']);
+  expect(errors).toEqual([]);
+});
+
+/** Talks MCP (JSON-RPC over stdio) to mcp/facecast-mcp.mjs, like an agent's MCP client. */
+function startMcp(editorUrl: string) {
+  const proc = spawn(process.execPath, ['mcp/facecast-mcp.mjs', '--url', editorUrl, '--port', '47690'], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const pending = new Map<number, (m: any) => void>();
+  let buf = '';
+  let id = 0;
+  proc.stdout.setEncoding('utf8');
+  proc.stdout.on('data', (c: string) => {
+    buf += c;
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const msg = JSON.parse(buf.slice(0, nl));
+      buf = buf.slice(nl + 1);
+      pending.get(msg.id)?.(msg);
+      pending.delete(msg.id);
+    }
+  });
+  const rpc = (method: string, params: unknown = {}) =>
+    new Promise<any>((resolve) => {
+      const i = ++id;
+      pending.set(i, resolve);
+      proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: i, method, params }) + '\n');
+    });
+  const tool = async (name: string, args: unknown = {}) => (await rpc('tools/call', { name, arguments: args })).result;
+  return { proc, rpc, tool };
+}
+
+test('a local agent drives the editor through the facecast MCP server', async ({ page, baseURL }) => {
+  const errors = await openApp(page);
+  const mcp = startMcp(baseURL!);
+  try {
+    const init = await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    expect(init.result.serverInfo.name).toBe('facecast');
+    const tools = (await mcp.rpc('tools/list')).result.tools.map((t: any) => t.name);
+    expect(tools).toEqual(expect.arrayContaining(['open_editor', 'get_scene', 'apply_setup', 'render_frame', 'camera_move', 'import_file', 'save_project']));
+
+    // Without an editor, tools explain how to connect.
+    const notYet = await mcp.tool('open_editor', { launch: false, wait_seconds: 0.2 });
+    const link = /(http\S+#agent=\d+:\S+)/.exec(notYet.content[0].text)![1];
+    expect(link.startsWith(baseURL!)).toBe(true);
+
+    // The pairing link connects this tab (and is removed from the address bar).
+    await page.goto(link);
+    await expect(page.getByTestId('agent-open')).toContainText('Agent connected');
+    expect(page.url()).not.toContain('agent=');
+    await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+
+    const scene = JSON.parse((await mcp.tool('get_scene')).content[0].text);
+    expect(scene.setup.format).toBe('facecast-setup');
+    expect(scene.model.meshes.length).toBeGreaterThan(3);
+    const reference = (await mcp.tool('get_setup_reference')).content[0].text;
+    expect(reference).toContain('Generators');
+
+    // A partial setup keeps the surfaces; the change is one undo step.
+    const surfaces = scene.setup.surfaces.length;
+    const applied = JSON.parse((await mcp.tool('apply_setup', { setup: { scene: { color: '#123456' }, timeline: { duration: 7 } } })).content[0].text);
+    expect(applied.applied).toBe(true);
+    let doc = await page.evaluate(() => (window as any).__facecast.doc());
+    expect(doc.scene.color).toBe('#123456');
+    expect(doc.timeline.duration).toBe(7);
+    expect(doc.surfaces.length).toBe(surfaces);
+    const bad = await mcp.tool('apply_setup', { setup: { surfaces: [{ name: 'X', target: { mesh: 'Nope' }, layers: [] }] } });
+    expect(JSON.parse(bad.content[0].text).errors.length).toBeGreaterThan(0);
+
+    // Objects, insertion and camera moves.
+    await mcp.tool('add_sample', { sample: 'dock' });
+    const objects = await page.evaluate(() => (window as any).__facecast.doc().objects.map((o: any) => o.name));
+    expect(objects).toEqual(['Handheld', 'Dock']);
+    await mcp.tool('set_object', { object: 'Dock', position: [0, 0, 0.8] });
+    await mcp.tool('animate_insertion', { object: 'Dock', direction: 'right', distance: 1.5, start: 0.5, duration: 1.5, style: 'straight' });
+    const move = JSON.parse((await mcp.tool('camera_move', { kind: 'orbit', start: 2, duration: 3, focus: 'all', amount: 0.2, clip: 'Spin' })).content[0].text);
+    expect(move.added).toBeGreaterThan(1);
+    expect(move.scenes.map((s: any) => s.name)).toContain('Spin');
+    doc = await page.evaluate(() => (window as any).__facecast.doc());
+    expect(doc.objects[1].tracks.px.length).toBeGreaterThanOrEqual(2);
+
+    // The agent can look at its work.
+    const frame = await mcp.tool('render_frame', { time: 1, width: 320, height: 200 });
+    expect(frame.content[0].type).toBe('image');
+    expect(Buffer.from(frame.content[0].data, 'base64').subarray(1, 4).toString()).toBe('PNG');
+
+    // Files from disk in, projects out.
+    const dir = mkdtempSync(join(tmpdir(), 'facecast-mcp-'));
+    const glb = fileURLToPath(new URL('../public/samples/handheld-draco.glb', import.meta.url));
+    const imported = JSON.parse((await mcp.tool('import_file', { path: glb })).content[0].text);
+    expect(imported.objects.length).toBe(3);
+    const saved = await mcp.tool('save_project', { path: join(dir, 'agent.facecast') });
+    expect(saved.isError).toBeFalsy();
+    expect(readFileSync(join(dir, 'agent.facecast')).subarray(0, 2).toString()).toBe('PK');
+
+    // Undo goes back one agent step.
+    await mcp.tool('undo');
+    doc = await page.evaluate(() => (window as any).__facecast.doc());
+    expect(doc.objects.length).toBe(2);
+    expect(existsSync(join(dir, 'agent.facecast'))).toBe(true);
+
+    await page.getByTestId('agent-open').click();
+    await expect(page.getByTestId('agent-log')).toContainText('camera_move');
+    expect(errors).toEqual([]);
+  } finally {
+    mcp.proc.kill();
+  }
+});
+
+test('the Agent dialog builds a one-click MCP bundle (.mcpb) for this editor', async ({ page, baseURL }) => {
+  const errors = await openApp(page);
+  await page.getByTestId('agent-open').click();
+  const download = page.waitForEvent('download');
+  await page.getByTestId('agent-mcpb').click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('facecast.mcpb');
+  const path = await file.path();
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const zip = unzipSync(readFileSync(path));
+  const manifest = JSON.parse(strFromU8(zip['manifest.json']));
+  expect(manifest.server.type).toBe('node');
+  expect(strFromU8(zip[manifest.server.entry_point])).toBe(readFileSync('mcp/facecast-mcp.mjs', 'utf8'));
+  expect(manifest.user_config.editor_url.default).toBe(baseURL);
+  expect(manifest.server.mcp_config.args).toContain('${user_config.editor_url}');
+  // The bundle lists exactly the server's tools.
+  const mcp = startMcp(baseURL!);
+  try {
+    await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    const tools = (await mcp.rpc('tools/list')).result.tools.map((t: any) => t.name);
+    expect(manifest.tools.map((t: any) => t.name)).toEqual(tools);
+  } finally {
+    mcp.proc.kill();
+  }
+  writeFileSync(join(tmpdir(), 'facecast-test.mcpb'), readFileSync(path));
   expect(errors).toEqual([]);
 });

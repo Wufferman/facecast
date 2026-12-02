@@ -1,3 +1,4 @@
+import { useAgent } from './agent/bridge';
 import { lazy, Suspense, useEffect } from 'react';
 import { TopBar } from './ui/TopBar';
 import { LeftPanel } from './ui/LeftPanel';
@@ -31,7 +32,8 @@ export function App() {
       const restored = !fresh && (await restoreAutosave());
       if (!restored) await loadSample('handheld', true);
       stop = startAutosave();
-      if (!fresh && !localStorage.getItem('facecast.onboarded')) {
+      // Not when an agent opened the editor: the person is working through the agent.
+      if (!fresh && useAgent.getState().status === 'off' && !localStorage.getItem('facecast.onboarded')) {
         useUI.getState().set({ helpOpen: true });
         localStorage.setItem('facecast.onboarded', '1');
       }

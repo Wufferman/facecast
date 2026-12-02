@@ -52,7 +52,8 @@
 - **Insertion animations**, a floor grid with snapping, auto-key and motion paths.
 - **Camera moves and clips** (orbit, push, crane, reveal, close-up, follow…), rendered per clip.
 - **Docking example** (`public/samples/dock.facecast`, `docs/examples/dock.gif`), with a new charging dock sample model. It uses moves, camera clips and sound and is built by `scripts/examples/dock.mjs`. Example projects open from *Samples → Example projects*.
-- **Tests:** 102 unit tests and 17 Playwright tests.
+- **Local agents (MCP):** `mcp/facecast-mcp.mjs` lets any MCP client read and edit the open project. Its 14 tools cover setups, objects, insertion, camera moves, rendered frames, files from disk, saving and HTML export. The editor shows an **Agent** button with the connection status and the agent's activity, and builds a one-click **MCP Bundle (.mcpb)** for desktop chat apps.
+- **Tests:** 102 unit tests and 19 Playwright tests.
 
 ## Verified manually (headless Chromium, software WebGL)
 - MP4 (H.264) export decodes at the right size and duration; GIF has 45 frames; GLB and

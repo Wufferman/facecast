@@ -27,6 +27,7 @@ const paths: Record<string, string> = {
   cursor: 'M5 3l14 8-6 1.5L16 20l-3 1.3-3-7.5L5 18z',
   wand: 'M3 19L15 7l2 2L5 21zM17 2l1 2 2 1-2 1-1 2-1-2-2-1 2-1zM20 9l.7 1.3L22 11l-1.3.7L20 13l-.7-1.3L18 11l1.3-.7z',
   image: 'M3 5h18v14H3zm2 2v8l4-4 3 3 4-5 3 4V7zm3 1a2 2 0 110 4 2 2 0 010-4z',
+  plug: 'M8 2h2v5h4V2h2v5h2v4a6 6 0 01-5 5.9V22h-2v-5.1A6 6 0 016 11V7h2z',
 };
 
 export function Icon({ name, size = 16 }: { name: keyof typeof paths | string; size?: number }) {

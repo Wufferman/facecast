@@ -1,0 +1,157 @@
+import { useEffect, useState } from 'react';
+import { connectAgent, disconnectAgent, parsePairing, useAgent } from '../agent/bridge';
+import { useUI } from '../state/ui';
+import { Icon } from './icons';
+import { downloadBlob } from '../export/download';
+
+const SERVER_FILE = 'facecast-mcp.mjs';
+
+async function copy(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    useUI.getState().toast('Copied', 'success');
+  } catch {
+    useUI.getState().toast('Could not copy — select the text instead', 'error');
+  }
+}
+
+function Snippet({ text, testId }: { text: string; testId?: string }) {
+  return (
+    <div className="agent-snippet">
+      <pre data-testid={testId}>{text}</pre>
+      <button className="icon-btn" title="Copy" aria-label="Copy" onClick={() => copy(text)}>
+        <Icon name="copy" size={14} />
+      </button>
+    </div>
+  );
+}
+
+/** Top-bar button: shows whether a local agent is connected and opens the connection panel. */
+export function AgentButton() {
+  const status = useAgent((s) => s.status);
+  const [open, setOpen] = useState(false);
+  const label = status === 'connected' ? 'Agent connected' : status === 'connecting' ? 'Connecting…' : 'Agent';
+  return (
+    <>
+      <button className={`btn agent-btn ${status}`} onClick={() => setOpen(true)} title="Let a local AI agent (an MCP client) work directly in this editor" data-testid="agent-open">
+        <span className="agent-dot" aria-hidden /> <Icon name="plug" /> {label}
+      </button>
+      {open && <AgentDialog onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+async function saveBundle() {
+  try {
+    const { downloadBundle } = await import('../agent/mcpb');
+    downloadBlob(await downloadBundle(), 'facecast.mcpb');
+  } catch (e) {
+    useUI.getState().toast(`Could not build the bundle: ${(e as Error).message}`, 'error');
+  }
+}
+
+function AgentDialog({ onClose }: { onClose: () => void }) {
+  const { status, message, port, log } = useAgent();
+  const [link, setLink] = useState('');
+  const serverUrl = new URL(`${import.meta.env.BASE_URL}${SERVER_FILE}`, location.href).href;
+  const path = `/path/to/${SERVER_FILE}`;
+  const config = JSON.stringify({ mcpServers: { facecast: { command: 'node', args: [path] } } }, null, 2);
+  const pairing = parsePairing(link);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal agent-dialog" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Connect an agent" data-testid="agent-dialog">
+        <header>
+          <h2>
+            <Icon name="plug" size={18} /> Connect a local agent
+          </h2>
+          <button className="icon-btn" onClick={onClose} aria-label="Close">
+            <Icon name="x" />
+          </button>
+        </header>
+
+        <div className={`agent-status ${status}`} data-testid="agent-status">
+          <span className="agent-dot" aria-hidden />
+          <div>
+            <b>{status === 'connected' ? `Connected (port ${port})` : status === 'connecting' ? 'Connecting…' : status === 'error' ? 'Not connected' : 'No agent connected'}</b>
+            {message && <div className="muted small">{message}</div>}
+          </div>
+          {status !== 'off' && (
+            <button className="btn" onClick={() => disconnectAgent(status === 'error' ? '' : 'Disconnected.')} data-testid="agent-disconnect">
+              {status === 'error' ? 'Dismiss' : 'Disconnect'}
+            </button>
+          )}
+        </div>
+
+        {status !== 'connected' && (
+          <>
+            <p className="muted">
+              An AI agent on your computer (any app that supports MCP servers, such as a coding agent or a desktop chat app) can read this project, change
+              effects, move objects, film camera moves, look at rendered frames, add files from your disk and save. You see every change live; each one is a
+              single undo step.
+            </p>
+            <section className="ai-step agent-easy">
+              <h3>
+                <span className="step-no">1</span> Install facecast in your agent
+              </h3>
+              <p className="small">
+                <b>One click:</b> download the bundle and open it, or drop it into your desktop chat app's extension settings. It works in apps that install MCP
+                Bundles (.mcpb), and the app supplies Node.js.
+              </p>
+              <div className="row">
+                <button className="btn primary" onClick={() => void saveBundle()} data-testid="agent-mcpb">
+                  <Icon name="download" /> Download facecast.mcpb
+                </button>
+              </div>
+              <details className="agent-manual">
+                <summary className="small">Or set it up by hand</summary>
+                <p className="small">
+                  Download the server, <a href={serverUrl} download={SERVER_FILE}>{SERVER_FILE}</a> (one file, Node.js 18 or newer), or use{' '}
+                  <code>mcp/{SERVER_FILE}</code> from a clone of the repository. Register it as an MCP server (stdio) that runs:
+                </p>
+                <Snippet text={`node ${path}`} />
+                <p className="small">In an MCP configuration file that looks like this:</p>
+                <Snippet text={config} testId="agent-config" />
+                <p className="small muted">
+                  It uses this editor ({location.origin}) by default; pass <code>--url</code> to use another copy, such as <code>npm run dev</code>.
+                </p>
+              </details>
+            </section>
+            <section className="ai-step">
+              <h3>
+                <span className="step-no">2</span> Ask the agent to open facecast
+              </h3>
+              <p className="small">
+                It calls <code>open_editor</code>, which opens the editor with a one-time pairing link and connects. If your browser asks to allow access to devices on
+                your local network, allow it: the agent runs on this computer. You can also paste the link here:
+              </p>
+              <div className="row">
+                <input className="grow" placeholder="https://…#agent=47621:…" value={link} onChange={(e) => setLink(e.target.value)} data-testid="agent-link" />
+                <button className="btn primary" disabled={!pairing} onClick={() => pairing && void connectAgent(pairing.port, pairing.token)} data-testid="agent-connect">
+                  Connect
+                </button>
+              </div>
+            </section>
+          </>
+        )}
+
+        {log.length > 0 && (
+          <section className="agent-log">
+            <h3>Agent activity</h3>
+            <ul data-testid="agent-log">
+              {log.map((e, i) => (
+                <li key={i} className={e.ok ? '' : 'err'}>
+                  <span className="muted small">{new Date(e.at).toLocaleTimeString()}</span> <code>{e.method}</code> {e.note && <span className="small">{e.note}</span>}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}
