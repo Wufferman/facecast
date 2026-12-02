@@ -50,3 +50,14 @@ describe('project serialization', () => {
     expect(doc.timeline.fps).toBe(30);
   });
 });
+
+describe('project round trip keeps newer fields', () => {
+  it('preserves layer clips and scenes', () => {
+    const doc = sampleDoc();
+    doc.surfaces[0].layers[0].span = { start: 1, end: 3, fadeIn: 0.2, fadeOut: 0.4 };
+    doc.scenes = [{ id: 'x', name: 'Call', start: 1, end: 3, loop: false, next: null }];
+    const out = deserializeProject(serializeProject(doc, [{ id: 'm1', data: new Uint8Array([1]) }]));
+    expect(out.doc.surfaces[0].layers[0].span).toEqual({ start: 1, end: 3, fadeIn: 0.2, fadeOut: 0.4 });
+    expect(out.doc.scenes).toEqual(doc.scenes);
+  });
+});

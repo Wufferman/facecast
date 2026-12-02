@@ -1016,3 +1016,67 @@ pre.snippet {
 .tl-resize:hover {
   background: linear-gradient(transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px);
 }
+
+/* Scenes row */
+.tl-label.scenes {
+  color: #ffd166;
+}
+.tl-scene {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  border-radius: 4px;
+  background: #ffd16626;
+  border: 1px solid #ffd16688;
+  color: #ffe6a6;
+  font-size: 10.5px;
+  line-height: 16px;
+  overflow: hidden;
+  cursor: grab;
+}
+.tl-scene.active {
+  background: #ffd16655;
+}
+.tl-scene.picked {
+  border-color: #fff;
+}
+.tl-scene-name {
+  padding: 0 8px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.tl-scene .tl-span-handle::after {
+  background: #ffd166;
+}
+.tl-scene-editor {
+  border-color: #7a6324;
+  background: #2a220c;
+}
+.tl-scene-editor input:not([type]) {
+  width: 120px;
+}
+
+.hud-scenes {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: calc(100% - 24px);
+}
+.hud-scenes button {
+  border: 1px solid #ffffff2a;
+  background: #0b0f18cc;
+  backdrop-filter: blur(6px);
+  color: #e6e9f0;
+  border-radius: 16px;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+.hud-scenes button.on {
+  background: #ffd166;
+  border-color: #ffd166;
+  color: #1a1405;
+  font-weight: 600;
+}

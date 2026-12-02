@@ -16,7 +16,7 @@ import { setDecoderBase, setLoaderRenderer } from '../three/loaders';
 import { autoProfile, PROFILES } from '../three/qualityProfiles';
 import { deserializeProject } from '../core/project';
 import { emptyDoc, migrateDoc } from '../core/docDefaults';
-import { evaluateCamera, type CameraPose } from '../core/timeline';
+import { advancePlayback, evaluateCamera, findScene, type CameraPose } from '../core/timeline';
 import { bakeGlb } from '../export/bake';
 import type { Doc, SceneSettings } from '../types';
 import { parseDuration, parseFov, parseNumber, parseOrbit, parseVector, parseLength, deg, type Length } from './parse';
@@ -48,6 +48,10 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .ar-btn { position: absolute; right: 12px; bottom: 12px; display: none; border: none; border-radius: 18px; padding: 8px 14px;
   background: #fff; color: #222; font: 600 13px system-ui, sans-serif; box-shadow: 0 2px 8px rgba(0,0,0,.25); cursor: pointer; }
 .ar-btn.show { display: block; }
+.scenes { position: absolute; left: 12px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 6px; max-width: calc(100% - 120px); }
+.scenes button { border: 1px solid rgba(255,255,255,.25); background: rgba(10,14,22,.7); color: #fff; border-radius: 16px;
+  padding: 5px 12px; font: 13px system-ui, sans-serif; cursor: pointer; backdrop-filter: blur(6px); }
+.scenes button[data-active] { background: #fff; color: #111; }
 .xr-overlay { position: fixed; inset: 0; display: none; pointer-events: none; }
 .xr-overlay.active { display: block; }
 .xr-overlay button { pointer-events: auto; position: absolute; top: 16px; right: 16px; border: none; border-radius: 50%;
@@ -92,7 +96,7 @@ export class FacecastViewerElement extends HTMLElement {
       'camera-orbit', 'camera-target', 'field-of-view', 'min-camera-orbit', 'max-camera-orbit', 'min-field-of-view',
       'max-field-of-view', 'interpolation-decay', 'autoplay', 'animation-name', 'camera-animation', 'environment-image',
       'skybox-image', 'exposure', 'shadow-intensity', 'shadow-softness', 'tone-mapping', 'bloom', 'background',
-      'ar', 'ar-modes', 'ar-height', 'quality', 'touch-action',
+      'ar', 'ar-modes', 'ar-height', 'quality', 'touch-action', 'scene', 'scene-buttons',
     ];
   }
 
@@ -136,6 +140,8 @@ export class FacecastViewerElement extends HTMLElement {
   private resizeObserver: ResizeObserver | null = null;
   private intersectionObserver: IntersectionObserver | null = null;
   private presentingAR = false;
+  private sceneId: string | null = null;
+  private sceneBar: HTMLDivElement;
   private canAR = false;
   private dirty = true;
 
@@ -149,6 +155,7 @@ export class FacecastViewerElement extends HTMLElement {
   <div class="poster" part="default-poster"><slot name="poster"></slot></div>
   <div class="progress" part="default-progress-bar"><slot name="progress-bar"><div class="bar" part="default-progress-mask"></div></slot></div>
   <div class="prompt" part="default-interaction-prompt"><slot name="interaction-prompt">${HAND}</slot></div>
+  <div class="scenes" part="scene-buttons"></div>
   <slot name="ar-button"><button class="ar-btn" part="default-ar-button" type="button" aria-label="View in your space">View in AR</button></slot>
   <slot></slot>
   <div class="xr-overlay"><button type="button" aria-label="Exit AR">✕</button><div class="hint">Point at the floor, then tap to place</div></div>
@@ -162,6 +169,11 @@ export class FacecastViewerElement extends HTMLElement {
     this.arButton = $('.ar-btn');
     this.hotspotLayer = $('.hotspots');
     this.xrOverlay = $('.xr-overlay');
+    this.sceneBar = $('.scenes');
+    this.sceneBar.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('button');
+      if (b) this.playScene(b.dataset.scene || null);
+    });
     this.root.querySelector('slot:not([name])')!.addEventListener('slotchange', () => this.syncHotspots());
     this.root.querySelector('slot[name="ar-button"]')!.addEventListener('click', () => void this.activateAR());
     this.xrOverlay.querySelector('button')!.addEventListener('click', () => void this.renderer?.xr.getSession()?.end());
@@ -170,7 +182,19 @@ export class FacecastViewerElement extends HTMLElement {
 
   // ------------------------------------------------------------------ lifecycle
 
+  /** Buttons anywhere on the page: [data-scene] inside this element, or [data-scene][data-for="<this id>"]. */
+  private onDocumentClick = (e: Event) => {
+    const t = (e.target as Element | null)?.closest?.('[data-scene]');
+    if (!t) return;
+    const target = t.getAttribute('data-for');
+    const mine = target ? !!this.id && target.replace(/^#/, '') === this.id : this.contains(t);
+    if (!mine) return;
+    const name = t.getAttribute('data-scene');
+    this.playScene(name === '' || name === 'all' ? null : name);
+  };
+
   connectedCallback() {
+    document.addEventListener('click', this.onDocumentClick);
     this.updateAria();
     this.updatePoster();
     this.resizeObserver = new ResizeObserver(() => this.resize());
@@ -192,6 +216,7 @@ export class FacecastViewerElement extends HTMLElement {
   }
 
   disconnectedCallback() {
+    document.removeEventListener('click', this.onDocumentClick);
     this.resizeObserver?.disconnect();
     this.intersectionObserver?.disconnect();
     this.visible = false;
@@ -213,6 +238,12 @@ export class FacecastViewerElement extends HTMLElement {
         break;
       case 'reveal':
         if (value !== 'manual' && this.doc) this.dismissPoster();
+        break;
+      case 'scene':
+        if (this.doc) this.playScene(value);
+        break;
+      case 'scene-buttons':
+        this.renderSceneButtons();
         break;
       case 'autoplay':
         if (value !== null) this.play();
@@ -274,6 +305,77 @@ export class FacecastViewerElement extends HTMLElement {
   }
   static get version() {
     return VERSION;
+  }
+
+  /** Named scenes of the project (timeline sections that buttons can activate). */
+  get scenes(): { id: string; name: string; start: number; end: number; loop: boolean; next: string | null }[] {
+    return (this.doc?.scenes ?? []).map((s) => ({ ...s, next: findScene(this.doc!.scenes, s.next)?.name ?? null }));
+  }
+
+  /** Name of the active scene, or null when the whole timeline plays. */
+  get activeScene(): string | null {
+    return findScene(this.doc?.scenes ?? [], this.sceneId)?.name ?? null;
+  }
+  set activeScene(name: string | null) {
+    this.playScene(name);
+  }
+
+  /** Jumps to a scene (by name or id) and plays it; null plays the whole timeline from where it is. */
+  playScene(name: string | null) {
+    if (!this.doc) return;
+    const sc = name ? findScene(this.doc.scenes, name) : undefined;
+    if (name && !sc) {
+      console.warn(`<facecast-viewer>: no scene named "${name}"`);
+      return;
+    }
+    this.setActiveScene(sc?.id ?? null);
+    if (sc) this.time = Math.max(0, sc.start);
+    if (!this.playing) {
+      this.playing = true;
+      this.dispatch('play');
+    }
+    this.dirty = true;
+    this.updateLoop();
+  }
+
+  private setActiveScene(id: string | null) {
+    if (id === this.sceneId) return;
+    this.sceneId = id;
+    const name = this.activeScene;
+    this.markSceneTriggers();
+    this.dispatch('scene-change', { scene: name });
+  }
+
+  /** Marks buttons for the active scene with data-active / aria-pressed so pages can style them. */
+  private markSceneTriggers() {
+    const name = (this.activeScene ?? '').toLowerCase();
+    const triggers = [
+      ...this.querySelectorAll('[data-scene]'),
+      ...(this.id ? document.querySelectorAll(`[data-scene][data-for="${CSS.escape(this.id)}"], [data-scene][data-for="#${CSS.escape(this.id)}"]`) : []),
+      ...this.sceneBar.querySelectorAll('button'),
+    ];
+    for (const el of triggers) {
+      const s = (el.getAttribute('data-scene') ?? '').toLowerCase();
+      const on = s === name || (!name && (s === '' || s === 'all'));
+      el.toggleAttribute('data-active', on);
+      el.setAttribute('aria-pressed', String(on));
+    }
+  }
+
+  private renderSceneButtons() {
+    this.sceneBar.textContent = '';
+    if (!this.hasAttribute('scene-buttons') || !this.doc?.scenes.length) return;
+    const mk = (label: string, scene: string) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.dataset.scene = scene;
+      b.setAttribute('part', 'scene-button');
+      this.sceneBar.appendChild(b);
+    };
+    mk('All', '');
+    for (const s of this.doc.scenes) mk(s.name, s.name);
+    this.markSceneTriggers();
   }
 
   play(options?: { repetitions?: number }) {
@@ -482,7 +584,12 @@ export class FacecastViewerElement extends HTMLElement {
       this.loadedAt = performance.now();
       this.interacted = false;
       this.dirty = true;
+      this.sceneId = null;
       if (this.hasAttribute('autoplay')) this.playing = true;
+      this.renderSceneButtons();
+      const initial = this.getAttribute('scene');
+      if (initial) this.playScene(initial);
+      else this.markSceneTriggers();
       if (this.getAttribute('reveal') !== 'manual') this.dismissPoster();
       void this.updateAR();
       this.updateLoop();
@@ -763,18 +870,14 @@ export class FacecastViewerElement extends HTMLElement {
     const engine = this.engine;
     if (!doc || !engine) return;
     if (this.playing) {
-      let t = this.time + dt;
-      if (t >= doc.timeline.duration) {
-        if (doc.timeline.loop) t %= Math.max(0.001, doc.timeline.duration);
-        else {
-          t = doc.timeline.duration;
-          this.playing = false;
-          this.dispatch('finished');
-        }
-      }
-      this.time = t;
+      const r = advancePlayback({ t: this.time, playing: true, scene: this.sceneId }, dt, doc.timeline, doc.scenes);
+      this.time = r.t;
+      this.playing = r.playing;
+      if (r.sceneChanged) this.setActiveScene(r.scene);
+      if (r.ended) this.dispatch('finished', { scene: this.activeScene });
     }
-    const follow = this.cameraAnimated() && !this.interacted && this.playing;
+    // Follow the project's camera keys until the user takes over (also when scrubbing while paused).
+    const follow = this.cameraAnimated() && !this.interacted;
     engine.applyTime(doc, this.time, { playing: this.playing, followCamera: follow && !this.presentingAR });
     if (forceApply) this.dirty = false;
   }
@@ -818,7 +921,7 @@ export class FacecastViewerElement extends HTMLElement {
 
   private renderFrame() {
     if (!this.doc || !this.engine) return;
-    this.engine.applyTime(this.doc, this.time, { playing: false, followCamera: false });
+    this.engine.applyTime(this.doc, this.time, { playing: false, followCamera: this.cameraAnimated() && !this.interacted });
     this.postfx?.render();
   }
 

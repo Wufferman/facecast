@@ -40,6 +40,7 @@ export function emptyDoc(): Doc {
     timeline: { ...DEFAULT_TIMELINE },
     shots: [],
     cameraKeys: [],
+    scenes: [],
     animation: structuredClone(DEFAULT_ANIMATION),
     scene: structuredClone(DEFAULT_SCENE),
     assets: [],
@@ -58,6 +59,7 @@ function fillLayer(l: Partial<Layer>): Layer {
     assetId: l.assetId,
     params: l.params ?? {},
     tracks: l.tracks ?? {},
+    span: l.span ?? null,
   };
 }
 
@@ -96,6 +98,7 @@ export function migrateDoc(input: Partial<Doc>): Doc {
     },
     shots: input.shots ?? [],
     cameraKeys: input.cameraKeys ?? [],
+    scenes: input.scenes ?? [],
     assets: input.assets ?? [],
   };
 }

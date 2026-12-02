@@ -1,4 +1,4 @@
-import type { CameraKey, CameraShot, Keyframe, KeyValue, Tracks, Vec3 } from '../types';
+import type { CameraKey, CameraShot, Keyframe, KeyValue, Scene, Tracks, Vec3 } from '../types';
 import { ease } from './easing';
 import { isHexColor, lerpColor } from './color';
 
@@ -124,4 +124,51 @@ export function evaluateCamera(keys: CameraKey[], shots: CameraShot[], t: number
     }
   }
   return pose(last);
+}
+
+export interface PlaybackState {
+  t: number;
+  playing: boolean;
+  /** Active scene id, or null when the whole timeline plays. */
+  scene: string | null;
+}
+
+/** Finds a scene by id or (case-insensitive) name. */
+export function findScene(scenes: Scene[], idOrName: string | null | undefined): Scene | undefined {
+  if (!idOrName) return undefined;
+  const key = idOrName.trim().toLowerCase();
+  return scenes.find((s) => s.id === idOrName) ?? scenes.find((s) => s.name.trim().toLowerCase() === key);
+}
+
+/**
+ * Advances playback by dt. Inside a scene, time loops within it, hands over to the
+ * scene's `next`, or stops at its end. Without a scene the whole timeline plays
+ * (looping or stopping per the timeline setting).
+ */
+export function advancePlayback(
+  state: PlaybackState,
+  dt: number,
+  timeline: { duration: number; loop: boolean },
+  scenes: Scene[],
+): PlaybackState & { ended: boolean; sceneChanged: boolean } {
+  if (!state.playing) return { ...state, ended: false, sceneChanged: false };
+  const scene = findScene(scenes, state.scene);
+  let t = state.t + dt;
+  if (!scene) {
+    const { duration, loop } = timeline;
+    if (t < duration) return { t, playing: true, scene: null, ended: false, sceneChanged: false };
+    if (loop) return { t: normalizeTime(t, duration, true), playing: true, scene: null, ended: false, sceneChanged: false };
+    return { t: duration, playing: false, scene: null, ended: true, sceneChanged: false };
+  }
+  const start = Math.max(0, scene.start);
+  const end = Math.max(start + 1e-3, Math.min(scene.end, timeline.duration));
+  if (t < start) t = start;
+  if (t < end) return { t, playing: true, scene: scene.id, ended: false, sceneChanged: false };
+  if (scene.loop) return { t: start + ((t - start) % (end - start)), playing: true, scene: scene.id, ended: false, sceneChanged: false };
+  const next = findScene(scenes, scene.next);
+  if (next && next.id !== scene.id) {
+    const over = Math.min(t - end, Math.max(0, next.end - next.start));
+    return { t: Math.max(0, next.start) + over, playing: true, scene: next.id, ended: false, sceneChanged: true };
+  }
+  return { t: end, playing: false, scene: scene.id, ended: true, sceneChanged: false };
 }

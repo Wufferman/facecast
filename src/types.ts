@@ -177,6 +177,20 @@ export interface AssetMeta {
   size: number;
 }
 
+/**
+ * A named section of the timeline that viewers can activate (e.g. with a button):
+ * "Idle", "Incoming call", "Charging"…
+ */
+export interface Scene {
+  id: string;
+  name: string;
+  start: number;
+  end: number;
+  /** Loop inside the scene; otherwise continue with `next` or stop at the end. */
+  loop: boolean;
+  next: string | null;
+}
+
 export interface Doc {
   version: 1;
   name: string;
@@ -185,6 +199,8 @@ export interface Doc {
   timeline: TimelineSettings;
   shots: CameraShot[];
   cameraKeys: CameraKey[];
+  /** Named, activatable sections of the timeline. */
+  scenes: Scene[];
   animation: AnimationSettings;
   scene: SceneSettings;
   assets: AssetMeta[];

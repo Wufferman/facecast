@@ -11,7 +11,7 @@ import { getAssetUrl } from '../state/assets';
 import { useUI } from '../state/ui';
 import { usePlayhead } from '../state/playhead';
 import { combineSelection, floodFill } from '../core/meshGraph';
-import { normalizeTime } from '../core/timeline';
+import { advancePlayback } from '../core/timeline';
 import type { Doc, SurfacePart } from '../types';
 import { useQuality } from './quality';
 
@@ -107,13 +107,9 @@ function Driver() {
     const ui = useUI.getState();
     let t = ph.time;
     if (ph.playing) {
-      const { duration, loop } = doc.timeline;
-      const next = t + Math.min(delta, 0.1);
-      if (!loop && next >= duration) {
-        t = duration;
-        ph.pause();
-      } else t = normalizeTime(next, duration, loop);
-      ph.setTime(t);
+      const r = advancePlayback({ t, playing: true, scene: ph.scene }, Math.min(delta, 0.1), doc.timeline, doc.scenes);
+      t = r.t;
+      usePlayhead.setState({ time: t, playing: r.playing, scene: r.scene });
     }
     const follow = ui.cameraFollow && doc.cameraKeys.length > 0;
     // Render on demand: skip the frame when nothing moved.

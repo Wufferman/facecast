@@ -4,7 +4,8 @@ import { usePlayhead } from '../state/playhead';
 import { useUI } from '../state/ui';
 import { IconButton, Select } from './controls';
 import { addCameraKey, gotoShot } from '../actions';
-import type { Doc, EaseName, Keyframe, Layer, LayerSpan } from '../types';
+import type { Doc, EaseName, Keyframe, Layer, LayerSpan, Scene } from '../types';
+import { uid } from '../core/ids';
 import { EASES } from '../core/easing';
 import { Icon } from './icons';
 
@@ -90,6 +91,25 @@ export function Timeline() {
   const selectedLayerId = useUI((s) => s.selectedLayerId);
   const selectedCameraKey = useUI((s) => s.selectedCameraKey);
   const camKey = doc.cameraKeys.find((k) => k.id === selectedCameraKey);
+  const selectedScene = useUI((s) => s.selectedScene);
+  const activeScene = usePlayhead((s) => s.scene);
+  const scene = doc.scenes.find((s) => s.id === selectedScene);
+  const addScene = () => {
+    const t = usePlayhead.getState().time;
+    const start = Math.min(t, Math.max(0, duration - 0.5));
+    const id = uid('sc');
+    mutate((d) => {
+      let n = d.scenes.length + 1;
+      while (d.scenes.some((s) => s.name === `Scene ${n}`)) n++;
+      d.scenes.push({ id, name: `Scene ${n}`, start, end: Math.min(duration, start + 2), loop: true, next: null });
+    });
+    useUI.getState().set({ selectedScene: id });
+  };
+  const updateScene = (fn: (s: Scene) => void) =>
+    mutate((d) => {
+      const sc = d.scenes.find((x) => x.id === selectedScene);
+      if (sc) fn(sc);
+    });
   const lanesRef = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(() => {
     try {
@@ -128,7 +148,11 @@ export function Timeline() {
 
   const scrub = (e: RPointerEvent) => {
     if ((e.target as HTMLElement).closest('.tl-key, .tl-span')) return;
-    usePlayhead.setState({ playing: false, time: timeAt(e.clientX) });
+    const t = timeAt(e.clientX);
+    // Scrubbing outside the active scene leaves it, so playback then covers the whole timeline.
+    const ph = usePlayhead.getState();
+    const active = ph.scene ? doc.scenes.find((s) => s.id === ph.scene) : undefined;
+    usePlayhead.setState({ playing: false, time: t, scene: active && t >= active.start && t <= active.end ? active.id : null });
     const move = (ev: PointerEvent) => usePlayhead.setState({ time: timeAt(ev.clientX) });
     const up = () => {
       window.removeEventListener('pointermove', move);
@@ -230,7 +254,42 @@ export function Timeline() {
     );
   };
 
-  const rows: { id: string; label: string; cls?: string; keys: KeyRef[]; onClick?: () => void; span?: { surfaceId: string; layer: Layer } }[] = [];
+  /** Drag a scene bar: move it or trim either edge. */
+  const dragScene = (e: RPointerEvent, scene: Scene, mode: 'move' | 'start' | 'end') => {
+    e.stopPropagation();
+    e.preventDefault();
+    useUI.getState().set({ selectedScene: scene.id });
+    const s0 = { start: scene.start, end: scene.end };
+    const t0 = timeAt(e.clientX);
+    const minLen = 1 / fps;
+    let moved = false;
+    const move = (ev: PointerEvent) => {
+      const dt = timeAt(ev.clientX) - t0;
+      if (!moved && Math.abs(dt) < 1e-6) return;
+      moved = true;
+      let { start, end } = s0;
+      if (mode === 'move') {
+        const len = end - start;
+        start = Math.min(duration - len, Math.max(0, start + dt));
+        end = start + len;
+      } else if (mode === 'start') start = Math.min(end - minLen, Math.max(0, start + dt));
+      else end = Math.max(start + minLen, Math.min(duration, end + dt));
+      mutate((d) => {
+        const sc = d.scenes.find((x) => x.id === scene.id);
+        if (sc) Object.assign(sc, { start, end });
+      });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      if (!moved && mode === 'move') usePlayhead.setState({ time: scene.start, playing: false, scene: scene.id });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  const rows: { id: string; label: string; cls?: string; keys: KeyRef[]; onClick?: () => void; span?: { surfaceId: string; layer: Layer }; scenes?: boolean }[] = [];
+  rows.push({ id: 'scenes', label: 'Scenes', cls: 'scenes', keys: [], scenes: true });
   rows.push({
     id: 'camera',
     label: 'Camera',
@@ -285,6 +344,46 @@ export function Timeline() {
           <Select value={String(fps)} onChange={(v) => mutate((d) => void (d.timeline.fps = Number(v)))} options={['24', '25', '30', '50', '60'].map((v) => ({ value: v, label: v }))} />
         </label>
         <div className="grow" />
+        {scene && (
+          <div className="tl-camkey tl-scene-editor" data-testid="scene-editor">
+            <input
+              key={scene.id}
+              defaultValue={scene.name}
+              title="Scene name (used by data-scene buttons in <facecast-viewer>)"
+              onBlur={(e) => e.target.value.trim() && updateScene((s) => void (s.name = e.target.value.trim()))}
+              onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+              data-testid="scene-name"
+            />
+            <label className="tl-setting" title="Loop inside the scene">
+              <input type="checkbox" checked={scene.loop} onChange={(e) => updateScene((s) => void (s.loop = e.target.checked))} /> Loop
+            </label>
+            {!scene.loop && (
+              <select value={scene.next ?? ''} title="What plays when this scene ends" onChange={(e) => updateScene((s) => void (s.next = e.target.value || null))}>
+                <option value="">then stop</option>
+                {doc.scenes
+                  .filter((s) => s.id !== scene.id)
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      then {s.name}
+                    </option>
+                  ))}
+              </select>
+            )}
+            <IconButton icon="play" title="Play this scene" onClick={() => usePlayhead.getState().playScene(scene.id, scene.start)} />
+            <IconButton
+              icon="trash"
+              title="Delete scene"
+              onClick={() => {
+                mutate((d) => {
+                  d.scenes = d.scenes.filter((s) => s.id !== scene.id).map((s) => (s.next === scene.id ? { ...s, next: null } : s));
+                });
+                useUI.getState().set({ selectedScene: null });
+                if (usePlayhead.getState().scene === scene.id) usePlayhead.setState({ scene: null });
+              }}
+            />
+            <IconButton icon="x" title="Close" onClick={() => useUI.getState().set({ selectedScene: null })} />
+          </div>
+        )}
         {camKey && (
           <div className="tl-camkey" data-testid="camera-key-editor">
             <span className="muted">Camera key {camKey.t.toFixed(2)}s</span>
@@ -321,6 +420,9 @@ export function Timeline() {
             <IconButton icon="x" title="Close" onClick={() => useUI.getState().set({ selectedCameraKey: null })} />
           </div>
         )}
+        <button className="btn" onClick={addScene} title="Add a named scene at the playhead. Viewers can activate scenes with buttons." data-testid="add-scene">
+          <Icon name="plus" /> Scene
+        </button>
         <button className="btn" onClick={addCameraKey} title="Save the current view as a camera shot at the playhead" data-testid="add-camera-key">
           <Icon name="camera" /> Add camera key
         </button>
@@ -354,6 +456,24 @@ export function Timeline() {
           {rows.map((r) => (
             <div key={r.id} className={`tl-lane ${r.cls ?? ''}`}>
               {r.span && spanBar(r.span.surfaceId, r.span.layer)}
+              {r.scenes &&
+                doc.scenes.map((sc) => (
+                  <div
+                    key={sc.id}
+                    className={`tl-scene ${sc.id === selectedScene ? 'picked' : ''} ${sc.id === activeScene ? 'active' : ''}`}
+                    style={{ left: `${(Math.max(0, sc.start) / duration) * 100}%`, width: `${((Math.min(duration, sc.end) - Math.max(0, sc.start)) / duration) * 100}%` }}
+                    title={`${sc.name}: ${sc.start.toFixed(2)}s – ${sc.end.toFixed(2)}s${sc.loop ? ' (loops)' : ''} · click to select, drag to move, drag edges to trim`}
+                    onPointerDown={(e) => dragScene(e, sc, 'move')}
+                    data-testid={`scene-${sc.name}`}
+                  >
+                    <span className="tl-scene-name">
+                      {sc.loop ? '↻ ' : ''}
+                      {sc.name}
+                    </span>
+                    <span className="tl-span-handle start" onPointerDown={(e) => dragScene(e, sc, 'start')} />
+                    <span className="tl-span-handle end" onPointerDown={(e) => dragScene(e, sc, 'end')} />
+                  </div>
+                ))}
               {r.keys.map((k) => key(k, r.cls?.split(' ')[0]))}
             </div>
           ))}

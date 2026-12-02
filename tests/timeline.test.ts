@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateCamera, evaluateParams, evaluateTrack, frameTimes, interpolatePose, normalizeTime } from '../src/core/timeline';
+import { advancePlayback, evaluateCamera, evaluateParams, evaluateTrack, findScene, frameTimes, interpolatePose, normalizeTime } from '../src/core/timeline';
 import { ease } from '../src/core/easing';
 import type { CameraKey, CameraShot, Keyframe } from '../src/types';
 
@@ -91,5 +91,41 @@ describe('camera interpolation', () => {
       0.5,
     );
     expect(p.position[2]).toBeLessThan(0);
+  });
+});
+
+describe('scenes', () => {
+  const tl = { duration: 6, loop: true };
+  const scenes = [
+    { id: 'a', name: 'Idle', start: 0, end: 2, loop: true, next: null },
+    { id: 'b', name: 'Call', start: 2, end: 4, loop: false, next: 'c' },
+    { id: 'c', name: 'Charging', start: 4, end: 6, loop: false, next: null },
+  ];
+  it('finds scenes by id or name', () => {
+    expect(findScene(scenes, 'call')?.id).toBe('b');
+    expect(findScene(scenes, 'c')?.name).toBe('Charging');
+    expect(findScene(scenes, 'nope')).toBeUndefined();
+  });
+  it('loops inside a looping scene', () => {
+    const r = advancePlayback({ t: 1.9, playing: true, scene: 'a' }, 0.3, tl, scenes);
+    expect(r.t).toBeCloseTo(0.2);
+    expect(r.scene).toBe('a');
+  });
+  it('hands over to the next scene', () => {
+    const r = advancePlayback({ t: 3.9, playing: true, scene: 'b' }, 0.2, tl, scenes);
+    expect(r.scene).toBe('c');
+    expect(r.t).toBeCloseTo(4.1);
+    expect(r.sceneChanged).toBe(true);
+  });
+  it('stops at the end of a final scene', () => {
+    const r = advancePlayback({ t: 5.95, playing: true, scene: 'c' }, 0.2, tl, scenes);
+    expect(r).toMatchObject({ t: 6, playing: false, ended: true });
+  });
+  it('jumps into the scene when outside of it', () => {
+    expect(advancePlayback({ t: 0.5, playing: true, scene: 'c' }, 0.1, tl, scenes).t).toBe(4);
+  });
+  it('plays the whole timeline without a scene', () => {
+    expect(advancePlayback({ t: 5.9, playing: true, scene: null }, 0.2, tl, scenes).t).toBeCloseTo(0.1);
+    expect(advancePlayback({ t: 5.9, playing: true, scene: null }, 0.2, { duration: 6, loop: false }, scenes)).toMatchObject({ t: 6, playing: false, ended: true });
   });
 });

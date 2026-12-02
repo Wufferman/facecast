@@ -19,6 +19,7 @@ interface UIState {
   selectedLayerId: string | null;
   cameraFollow: boolean;
   selectedCameraKey: string | null;
+  selectedScene: string | null;
   exportOpen: ExportTab | null;
   helpOpen: boolean;
   loading: string | null;
@@ -42,6 +43,7 @@ export const useUI = create<UIState>((set, get) => ({
   selectedLayerId: null,
   cameraFollow: true,
   selectedCameraKey: null,
+  selectedScene: null,
   exportOpen: null,
   helpOpen: false,
   loading: null,

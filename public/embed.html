@@ -20,6 +20,7 @@
   .demo { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
   @media (max-width: 760px) { .demo { grid-template-columns: 1fr; } }
   facecast-viewer { width: 100%; height: 420px; border-radius: 12px; border: 1px solid var(--line); background: #11141b; }
+  .scene-btn[data-active] { background: #ffd166; color: #1a1405; border-color: #ffd166; }
   .hotspot-btn { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #fff; background: var(--accent); box-shadow: 0 2px 8px #0008; transform: translate(-50%, -50%); cursor: pointer; padding: 0; }
   .hotspot-btn:not([data-visible]) { opacity: .3; }
   .hotspot-btn .note { position: absolute; left: 28px; top: -6px; white-space: nowrap; background: #000c; color: #fff; padding: 4px 8px; border-radius: 6px; font-size: 12px; }
@@ -38,7 +39,7 @@
   <pre>&lt;script src="https://wufferman.github.io/facecast/facecast-viewer.min.js"&gt;&lt;/script&gt;
 &lt;facecast-viewer src="my-device.facecast" camera-controls autoplay&gt;&lt;/facecast-viewer&gt;</pre>
 
-  <h2>A facecast project, playing</h2>
+  <h2 id="example-project">A facecast project, playing</h2>
   <div class="demo">
     <facecast-viewer id="main" src="./samples/handheld.facecast" camera-controls autoplay ar alt="Handheld device with an animated app screen and a blinking LED">
       <button class="hotspot-btn" slot="hotspot-led" data-position="0.26 0.63 0.05" data-normal="0 0 1"><span class="note">Status LED</span></button>
@@ -60,7 +61,44 @@
   &lt;button slot="hotspot-led" data-position="0.26 0.63 0.05" data-normal="0 0 1"&gt;Status LED&lt;/button&gt;
 &lt;/facecast-viewer&gt;</pre>
 
-  <h2>Staging: auto-rotate, fixed orbit, transparent background</h2>
+  <h2 id="example-scenes">Scenes: activate them with your own buttons</h2>
+  <div class="demo">
+    <facecast-viewer id="phone" src="./samples/timed.facecast" scene="Idle" autoplay camera-controls interaction-prompt="none" alt="A phone that can be switched between idle, incoming call and charging">
+    </facecast-viewer>
+    <div>
+      <p>The project defines three scenes on its timeline: <b>Idle</b> loops, <b>Incoming call</b> plays once and returns to Idle, <b>Charging</b> loops. Any button with <code>data-scene</code> activates one. These buttons are ordinary page HTML:</p>
+      <div class="row">
+        <button class="ctl scene-btn" data-scene="Idle" data-for="phone">Idle</button>
+        <button class="ctl scene-btn" data-scene="Incoming call" data-for="phone">📞 Incoming call</button>
+        <button class="ctl scene-btn" data-scene="Charging" data-for="phone">⚡ Charging</button>
+      </div>
+      <p id="scene-log" style="color: var(--muted); font-size: 13px"></p>
+    </div>
+  </div>
+<pre>&lt;facecast-viewer id="phone" src="phone.facecast" scene="Idle" autoplay&gt;&lt;/facecast-viewer&gt;
+
+&lt;button data-scene="Incoming call" data-for="phone"&gt;Incoming call&lt;/button&gt;
+&lt;button data-scene="Charging" data-for="phone"&gt;Charging&lt;/button&gt;
+
+&lt;!-- or from script --&gt;
+&lt;script&gt;
+  phone.playScene('Charging');
+  phone.addEventListener('scene-change', (e) =&gt; console.log(e.detail.scene));
+&lt;/script&gt;</pre>
+  <p>Buttons inside the element work without <code>data-for</code>; add the <code>scene-buttons</code> attribute for a built-in button row. The active button gets <code>data-active</code> and <code>aria-pressed="true"</code> for styling.</p>
+
+  <h2 id="example-timed">Timed effects: when each effect starts and ends</h2>
+  <div class="demo">
+    <facecast-viewer id="timed" src="./samples/timed.facecast" autoplay scene-buttons camera-controls interaction-prompt="none" alt="Incoming call overlay fades in at 1.5 s and out at 4.5 s"></facecast-viewer>
+    <div>
+      <p>Each layer has a clip on the editor timeline. Here the incoming-call overlay fades in at 1.5&nbsp;s and out at 4.5&nbsp;s, the LED only blinks during the call and the home button glows afterwards. This one shows the built-in <code>scene-buttons</code> row; <b>All</b> plays the whole timeline.</p>
+      <pre>&lt;facecast-viewer src="timed.facecast" autoplay scene-buttons&gt;
+&lt;/facecast-viewer&gt;</pre>
+      <p id="timed-clock" style="color: var(--muted); font-size: 13px"></p>
+    </div>
+  </div>
+
+  <h2 id="example-staging">Staging: auto-rotate, fixed orbit, transparent background</h2>
   <div class="demo">
     <facecast-viewer src="./samples/speaker.facecast" autoplay auto-rotate auto-rotate-delay="0" rotation-per-second="20deg" camera-animation="none" camera-orbit="30deg 65deg 105%" background="transparent" shadow-intensity="1.5" style="background: radial-gradient(#2a3550, #0e1015)"></facecast-viewer>
     <pre>&lt;facecast-viewer src="speaker.facecast" autoplay
@@ -70,7 +108,7 @@
 &lt;/facecast-viewer&gt;</pre>
   </div>
 
-  <h2>A plain GLB (Draco-compressed)</h2>
+  <h2 id="example-glb">A plain GLB (Draco-compressed)</h2>
   <div class="demo">
     <facecast-viewer src="./samples/handheld-draco.glb" camera-controls tone-mapping="neutral" exposure="1.1" loading="lazy"></facecast-viewer>
     <pre>&lt;facecast-viewer src="model.glb" camera-controls
@@ -88,6 +126,8 @@
     <tr><td><code>reveal</code></td><td><code>auto</code> | <code>manual</code></td><td>Manual keeps the poster until <code>dismissPoster()</code>.</td></tr>
     <tr><td><code>autoplay</code></td><td>boolean</td><td>Play the project's timeline (Surfaces, camera keys, turntable, glTF animation).</td></tr>
     <tr><td><code>animation-name</code></td><td>name</td><td>glTF animation clip to play.</td></tr>
+    <tr><td><code>scene</code></td><td>scene name</td><td>Scene to play (changes when you set it). Buttons with <code>data-scene="Name"</code> (inside the element, or anywhere with <code>data-for="viewer-id"</code>) activate scenes.</td></tr>
+    <tr><td><code>scene-buttons</code></td><td>boolean</td><td>Show a built-in row of scene buttons (<code>::part(scene-buttons)</code>, <code>::part(scene-button)</code>).</td></tr>
     <tr><td><code>camera-animation</code></td><td><code>auto</code> | <code>none</code></td><td>Follow the project's camera keys while playing (until the user drags).</td></tr>
     <tr><td><code>camera-controls</code></td><td>boolean</td><td>Orbit, zoom and pan with mouse/touch. <code>disable-zoom</code>, <code>disable-pan</code> turn parts off.</td></tr>
     <tr><td><code>camera-orbit</code></td><td><code>θ φ r</code>, e.g. <code>0deg 75deg 105%</code></td><td>Camera position; changes animate (<code>interpolation-decay</code>, ms).</td></tr>
@@ -110,12 +150,13 @@
   <table>
     <tr><th>Name</th><th>Description</th></tr>
     <tr><td><code>play()</code>, <code>pause()</code>, <code>paused</code>, <code>currentTime</code>, <code>duration</code></td><td>Timeline control.</td></tr>
+    <tr><td><code>scenes</code>, <code>activeScene</code>, <code>playScene(name)</code></td><td>Scenes; <code>playScene(null)</code> plays the whole timeline.</td></tr>
     <tr><td><code>loaded</code>, <code>modelIsVisible</code>, <code>availableAnimations</code>, <code>project</code></td><td>State; <code>project</code> is the facecast document.</td></tr>
     <tr><td><code>getCameraOrbit()</code>, <code>getCameraTarget()</code>, <code>getFieldOfView()</code>, <code>jumpCameraToGoal()</code>, <code>resetTurntableRotation()</code>, <code>updateFraming()</code></td><td>Camera.</td></tr>
     <tr><td><code>toBlob(options)</code>, <code>toDataURL(type, quality)</code>, <code>exportScene()</code></td><td>Screenshot, or a GLB of the current frame with Surfaces baked in.</td></tr>
     <tr><td><code>positionAndNormalFromPoint(x, y)</code></td><td>Model-space hit test, handy for placing hotspots.</td></tr>
     <tr><td><code>dismissPoster()</code>, <code>showPoster()</code>, <code>activateAR()</code>, <code>canActivateAR</code></td><td>Poster and AR.</td></tr>
-    <tr><td>Events</td><td><code>load</code>, <code>error</code>, <code>progress</code>, <code>model-visibility</code>, <code>camera-change</code>, <code>play</code>, <code>pause</code>, <code>finished</code>, <code>poster-dismissed</code>, <code>ar-status</code></td></tr>
+    <tr><td>Events</td><td><code>load</code>, <code>error</code>, <code>progress</code>, <code>model-visibility</code>, <code>camera-change</code>, <code>play</code>, <code>pause</code>, <code>finished</code>, <code>scene-change</code>, <code>poster-dismissed</code>, <code>ar-status</code></td></tr>
     <tr><td>Slots</td><td><code>poster</code>, <code>progress-bar</code>, <code>interaction-prompt</code>, <code>ar-button</code>, <code>hotspot-*</code> (with <code>data-position</code>, <code>data-normal</code>)</td></tr>
     <tr><td>CSS</td><td><code>--poster-color</code>, <code>--progress-bar-color</code>, <code>--progress-bar-height</code>; parts <code>default-poster</code>, <code>default-progress-bar</code>, <code>default-ar-button</code>, <code>default-interaction-prompt</code></td></tr>
   </table>
@@ -123,6 +164,10 @@
 </main>
 <script>
   const main = document.getElementById('main');
+  const timed = document.getElementById('timed');
+  const clock = document.getElementById('timed-clock');
+  setInterval(() => { if (timed.loaded) clock.textContent = `t = ${timed.currentTime.toFixed(1)} s · scene: ${timed.activeScene ?? 'whole timeline'}`; }, 100);
+  document.getElementById('phone').addEventListener('scene-change', (e) => (document.getElementById('scene-log').textContent = `scene-change → ${e.detail.scene ?? 'whole timeline'}`));
   const log = document.getElementById('log');
   for (const ev of ['load', 'play', 'pause', 'ar-status', 'error']) main.addEventListener(ev, (e) => (log.textContent = `event: ${ev} ${e.detail && Object.keys(e.detail).length ? JSON.stringify(e.detail, (k, v) => (v instanceof Error ? v.message : v)) : ''}`));
 </script>

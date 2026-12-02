@@ -10,7 +10,7 @@ import { Stage } from '../three/stage';
 import { PostFX } from '../three/postfx';
 import { SurfaceVisual } from '../three/surfaceVisual';
 import { MediaRegistry } from '../content/media';
-import { evaluateCamera, normalizeTime } from '../core/timeline';
+import { advancePlayback, evaluateCamera } from '../core/timeline';
 import type { ViewerPayload } from '../export/html';
 import { autoProfile } from '../three/qualityProfiles';
 
@@ -120,6 +120,28 @@ export async function mount(canvas: HTMLCanvasElement) {
   };
   label();
   bar.appendChild(btn);
+  // Scene buttons: each activates a named section of the timeline.
+  let sceneId: string | null = null;
+  const sceneButtons: HTMLButtonElement[] = [];
+  const markScenes = () => sceneButtons.forEach((b) => b.classList.toggle('on', (b.dataset.scene || null) === sceneId));
+  if (doc.scenes.length) {
+    for (const sc of [{ id: '', name: 'All', start: -1 }, ...doc.scenes]) {
+      const b = document.createElement('button');
+      b.textContent = sc.name;
+      b.dataset.scene = sc.id;
+      b.onclick = () => {
+        sceneId = sc.id || null;
+        if (sc.start >= 0) time = sc.start;
+        playing = true;
+        label();
+        markScenes();
+        pending = Math.max(pending, 2);
+      };
+      sceneButtons.push(b);
+      bar.appendChild(b);
+    }
+    markScenes();
+  }
   document.body.appendChild(bar);
   if (options.branding) {
     const a = document.createElement('a');
@@ -152,7 +174,18 @@ export async function mount(canvas: HTMLCanvasElement) {
     controls.update();
     if (!playing && pending <= 0) return;
     pending = Math.max(0, pending - 1);
-    if (playing) time = normalizeTime(time + dt, doc.timeline.duration, doc.timeline.loop);
+    if (playing) {
+      const r = advancePlayback({ t: time, playing, scene: sceneId }, dt, doc.timeline, doc.scenes);
+      time = r.t;
+      if (r.sceneChanged) {
+        sceneId = r.scene;
+        markScenes();
+      }
+      if (!r.playing) {
+        playing = false;
+        label();
+      }
+    }
     const tt = doc.animation.turntable;
     pivot.rotation.y = tt.enabled ? (Math.PI * 2 * tt.revolutions * time) / Math.max(0.01, doc.timeline.duration) : 0;
     if (mixer && clip) mixer.setTime((time * doc.animation.clipSpeed) % Math.max(0.001, clip.duration));

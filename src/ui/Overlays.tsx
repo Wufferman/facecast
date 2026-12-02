@@ -62,6 +62,25 @@ export function DropZone() {
   );
 }
 
+/** Scene buttons over the viewport: try scenes the way viewers will activate them. */
+function SceneButtons() {
+  const scenes = useDoc((s) => s.doc.scenes);
+  const active = usePlayhead((s) => s.scene);
+  if (!scenes.length) return null;
+  return (
+    <div className="hud-scenes" data-testid="scene-buttons">
+      <button className={active === null ? 'on' : ''} onClick={() => usePlayhead.setState({ scene: null, playing: true })}>
+        Whole timeline
+      </button>
+      {scenes.map((s) => (
+        <button key={s.id} className={active === s.id ? 'on' : ''} onClick={() => usePlayhead.getState().playScene(s.id, s.start)}>
+          {s.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function ViewportHUD() {
   const loading = useUI((s) => s.loading);
   const hover = useUI((s) => s.hoverInfo);
@@ -71,6 +90,7 @@ export function ViewportHUD() {
   const count = selection.reduce((n, p) => n + p.triangles.length, 0);
   return (
     <>
+      <SceneButtons />
       {count > 0 && (
         <div className="hud-selection">
           <span>
