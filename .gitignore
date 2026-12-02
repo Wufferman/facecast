@@ -1,6 +1,7 @@
 node_modules
 dist
-public/facecast-viewer.js
+public/facecast-runtime.js
+public/facecast-viewer.min.js
 playwright-report
 test-results
 *.local

@@ -24,6 +24,11 @@ const defaultMaterial = () => new THREE.MeshPhysicalMaterial({ color: '#c8ccd2',
 
 /** Sets the renderer used to pick a GPU texture format for KTX2 textures. */
 let ktx2Renderer: THREE.WebGLRenderer | null = null;
+let decoderBase: string | null = null;
+/** Overrides where Draco/Basis decoders are fetched from (the web component serves them next to its script). */
+export function setDecoderBase(url: string) {
+  decoderBase = url.endsWith('/') ? url : `${url}/`;
+}
 export function setLoaderRenderer(r: THREE.WebGLRenderer) {
   ktx2Renderer = r;
 }
@@ -40,7 +45,7 @@ async function gltfLoader() {
     import('three/examples/jsm/loaders/KTX2Loader.js'),
     import('three/examples/jsm/libs/meshopt_decoder.module.js'),
   ]);
-  const base = `${import.meta.env.BASE_URL}decoders/`;
+  const base = decoderBase ?? `${import.meta.env.BASE_URL}decoders/`;
   const loader = new GLTFLoader();
   loader.setDRACOLoader(new DRACOLoader().setDecoderPath(`${base}draco/`));
   const ktx2 = new KTX2Loader().setTranscoderPath(`${base}basis/`);

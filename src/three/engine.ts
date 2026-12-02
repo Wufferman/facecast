@@ -4,6 +4,14 @@ import { buildTriangleGraph, type TriangleGraph } from '../core/meshGraph';
 import { evaluateCamera, type CameraPose } from '../core/timeline';
 import { MediaRegistry } from '../content/media';
 import { assetResolver, getAssetBlob } from '../state/assets';
+
+/** Where the engine gets asset bytes (model files) and URLs (media). */
+export interface AssetSource {
+  blob(id: string): Blob | undefined;
+  url(id: string): string | undefined;
+}
+
+const globalAssets: AssetSource = { blob: getAssetBlob, url: (id) => assetResolver.url(id) };
 import { SurfaceVisual } from './surfaceVisual';
 import { buildHighlightGeometry, buildSurfaceGeometry } from './overlay';
 import { collectMeshes, loadModel } from './loaders';
@@ -78,7 +86,7 @@ export class Engine {
   clips: THREE.AnimationClip[] = [];
   mixer: THREE.AnimationMixer | null = null;
   height = 1;
-  media = new MediaRegistry(assetResolver);
+  media: MediaRegistry;
   private graphs = new Map<number, TriangleGraph>();
   private surfaces = new Map<string, SurfaceEntry>();
   private highlights: THREE.Mesh[] = [];
@@ -116,7 +124,8 @@ export class Engine {
   /** True while the user drags the camera (interaction DPR is active). */
   dragging = false;
 
-  constructor() {
+  constructor(private assets: AssetSource = globalAssets) {
+    this.media = new MediaRegistry({ url: (id) => this.assets.url(id) });
     this.media.onUpdate = () => {
       for (const e of this.surfaces.values()) e.visual.invalidate();
       this.invalidate();
@@ -153,7 +162,7 @@ export class Engine {
     let clips: THREE.AnimationClip[] = [];
     if (source?.kind === 'sample') object = createSample(source.id);
     else if (source?.kind === 'file') {
-      const blob = getAssetBlob(source.assetId);
+      const blob = this.assets.blob(source.assetId);
       if (!blob) throw new Error(`Model data missing for ${source.name}`);
       const loaded = await loadModel(await blob.arrayBuffer(), source.format);
       object = loaded.object;

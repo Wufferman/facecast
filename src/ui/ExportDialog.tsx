@@ -257,6 +257,23 @@ function ThreeDTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
           <Icon name="cube" /> Export GLB
         </button>
       </div>
+      <h3>Embed on a website</h3>
+      <p className="muted small">
+        Save the project, upload the .facecast file next to your page and use the <code>&lt;facecast-viewer&gt;</code> web component — like model-viewer, with live Surfaces.{' '}
+        <a href={`${import.meta.env.BASE_URL}embed.html`} target="_blank" rel="noreferrer">
+          All attributes and examples
+        </a>
+      </p>
+      <pre className="snippet">{`<script src="${new URL(`${import.meta.env.BASE_URL}facecast-viewer.min.js`, location.href).href}"></script>
+<facecast-viewer src="${slug(doc.name)}.facecast" camera-controls autoplay ar></facecast-viewer>`}</pre>
+      <div className="export-actions">
+        <button className="btn" onClick={() => navigator.clipboard?.writeText((document.querySelector('.snippet') as HTMLElement).innerText)}>
+          Copy snippet
+        </button>
+        <button className="btn primary" onClick={saveProject}>
+          <Icon name="download" /> Save .facecast
+        </button>
+      </div>
       <h3>Interactive HTML viewer</h3>
       <p className="muted small">One self-contained .html file: model, live animated surfaces, camera moves and assets. Open it in a browser or embed it with an iframe.</p>
       <Field label="Autoplay">

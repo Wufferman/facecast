@@ -543,12 +543,13 @@ textarea:focus {
 
 /* ---------- timeline */
 .timeline {
+  position: relative;
   min-width: 0;
   background: var(--panel);
   border-top: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  height: 190px;
+  height: 220px;
 }
 .tl-bar {
   display: flex;
@@ -943,4 +944,75 @@ svg {
   border: 1px solid #4b3a7a;
   background: #1b1630;
   border-radius: 6px;
+}
+
+pre.snippet {
+  background: #0f1218;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font: 11px/1.5 var(--mono);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* Layer clips on the timeline */
+.tl-span {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #3d8bff10 0, #3d8bff2e var(--fade-in, 0%), #3d8bff2e var(--fade-out, 100%), #3d8bff10 100%);
+  border: 1px dashed #3d8bff44;
+  cursor: grab;
+}
+.tl-span.set {
+  border: 1px solid #3d8bffaa;
+  background: linear-gradient(90deg, #3d8bff22 0, #3d8bff66 var(--fade-in, 0%), #3d8bff66 var(--fade-out, 100%), #3d8bff22 100%);
+}
+.tl-lane.layer.selected .tl-span {
+  border-color: #9cc3ff;
+}
+.tl-span:active {
+  cursor: grabbing;
+}
+.tl-span-handle {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 8px;
+  cursor: ew-resize;
+}
+.tl-span-handle.start {
+  left: -4px;
+}
+.tl-span-handle.end {
+  right: -4px;
+}
+.tl-span-handle::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: #9cc3ff;
+  opacity: 0.7;
+}
+.tl-lane .tl-key {
+  z-index: 1;
+}
+
+.tl-resize {
+  position: absolute;
+  top: -4px;
+  left: 0;
+  right: 0;
+  height: 8px;
+  cursor: ns-resize;
+  z-index: 5;
+}
+.tl-resize:hover {
+  background: linear-gradient(transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px);
 }

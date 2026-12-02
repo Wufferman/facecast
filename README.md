@@ -67,6 +67,7 @@ Everything runs locally in the browser. Nothing is uploaded.
 
 **Timeline**
 - Play, pause, scrub, loop, duration and frame rate.
+- **Clips:** drag a layer's bar in the timeline (or type times in the inspector) to choose when an effect starts and ends, with optional fade in/out. The effect's own animation starts when its clip begins.
 - Keyframes (◆) on layer visibility, opacity, surface emissive strength and any numeric, colour or on/off generator parameter, with linear, ease-in, ease-out, ease-in-out and step easing.
 - **Camera shots**: save views as camera keys. facecast interpolates between them by orbiting around the target.
 - Turntable spin and playback of glTF animation clips.
@@ -106,6 +107,34 @@ Other scripts:
 | `npm test` | Unit tests (Vitest): flood fill, UV projection, timeline, project files |
 | `npm run e2e` | Playwright smoke tests against the production build |
 | `npm run lint` / `npm run typecheck` | ESLint / TypeScript |
+
+## Embed on any website: `<facecast-viewer>`
+
+`facecast-viewer.min.js` is a drop-in web component in the spirit of `<model-viewer>`. Point it at a
+`.facecast` project and it rebuilds the live preview: model, animated Surfaces, timeline, camera moves
+and glow. It also plays plain `.glb` / `.gltf` files (Draco, Meshopt and KTX2 included).
+
+```html
+<script src="https://wufferman.github.io/facecast/facecast-viewer.min.js"></script>
+<facecast-viewer src="my-device.facecast" camera-controls autoplay ar>
+  <button slot="hotspot-led" data-position="0.26 0.63 0.05" data-normal="0 0 1">Status LED</button>
+</facecast-viewer>
+```
+
+It supports model-viewer's familiar API:
+- **Camera:** `camera-controls`, `camera-orbit`, `camera-target`, `field-of-view` and their min/max limits, `auto-rotate`, `interaction-prompt`.
+- **Loading:** `poster`, `loading`, `reveal`, a progress bar.
+- **Look:** `environment-image`, `skybox-image`, `exposure`, `tone-mapping`, `shadow-intensity` / `shadow-softness`.
+- **Annotations:** hotspots.
+- **AR:** WebXR on Android, where the Surfaces keep animating, and Quick Look on iOS. Experimental.
+- **JS API:** `play()`, `pause()`, `currentTime`, `toBlob()`, `exportScene()`, `positionAndNormalFromPoint()` and more, plus events, slots, CSS custom properties and parts.
+
+facecast extras: `autoplay` plays the project timeline, plus `camera-animation`, `bloom`, `background` and `quality`.
+See the **[live examples and full reference](https://wufferman.github.io/facecast/embed.html)**. In the editor,
+Export → 3D & web gives you a ready-made snippet.
+
+Not supported compared with model-viewer: Scene Viewer AR (needs a public GLB URL), variants, scene-graph
+material editing and STEP models. Each element uses its own WebGL context, so keep it to about a dozen per page.
 
 ## Supported formats
 

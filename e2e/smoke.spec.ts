@@ -105,3 +105,41 @@ test('imports a Draco-compressed GLB', async ({ page }) => {
   expect(await page.evaluate(() => (window as any).__facecast.engine.clips.map((c: any) => c.name))).toEqual(['Spin']);
   expect(errors).toEqual([]);
 });
+
+test('<facecast-viewer> web component plays a .facecast project', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('./embed.html');
+  await page.waitForFunction(() => (document.getElementById('main') as any)?.loaded === true, null, { timeout: 60_000 });
+  const state = await page.evaluate(async () => {
+    const el = document.getElementById('main') as any;
+    const png = await el.toBlob();
+    el.pause();
+    el.currentTime = 1.5;
+    return { duration: el.duration, paused: el.paused, time: el.currentTime, png: png.size, surfaces: el.project.surfaces.length };
+  });
+  expect(state.duration).toBeGreaterThan(0);
+  expect(state.paused).toBe(true);
+  expect(state.time).toBeCloseTo(1.5);
+  expect(state.png).toBeGreaterThan(1000);
+  expect(state.surfaces).toBe(3);
+  await expect(page.locator('#main [slot="hotspot-led"]')).toHaveAttribute('data-visible', '');
+  expect(errors).toEqual([]);
+});
+
+test('sets when an effect starts and ends by dragging its timeline clip', async ({ page }) => {
+  await openApp(page);
+  const layerId = await page.evaluate(() => (window as any).__facecast.doc().surfaces[1].layers[0].id);
+  const lanes = (await page.locator('.tl-lanes').boundingBox())!;
+  const bar = page.getByTestId(`span-${layerId}`);
+  const b = (await bar.boundingBox())!;
+  const x = (t: number) => lanes.x + (t / 6) * lanes.width;
+  await page.mouse.move(b.x + 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x(2), b.y + b.height / 2, { steps: 5 });
+  await page.mouse.up();
+  const span = await page.evaluate(() => (window as any).__facecast.doc().surfaces[1].layers[0].span);
+  expect(span.start).toBeCloseTo(2, 1);
+  expect(span.end).toBeCloseTo(6, 1);
+  await expect(page.getByTestId('span-start')).toHaveValue(/^2(\.0+)?$/);
+});

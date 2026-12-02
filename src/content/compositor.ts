@@ -25,11 +25,27 @@ export function fitRect(sw: number, sh: number, dw: number, dh: number, fit: Fit
 }
 
 /** Layer visibility and opacity at time t. */
-export function layerState(layer: Layer, t: number) {
-  return {
-    visible: trackOr(layer.tracks, 'visible', t, layer.visible),
-    opacity: Math.min(1, Math.max(0, trackOr(layer.tracks, 'opacity', t, layer.opacity))),
-  };
+/**
+ * Layer visibility and opacity at time t, including its active span and fades.
+ * `localT` is the layer's own clock: time since its span started (or t without a span),
+ * so effects like typewriter text or progress start from the beginning when the clip starts.
+ */
+export function layerState(layer: Layer, t: number, duration = Infinity) {
+  let visible = trackOr(layer.tracks, 'visible', t, layer.visible);
+  let opacity = Math.min(1, Math.max(0, trackOr(layer.tracks, 'opacity', t, layer.opacity)));
+  let localT = t;
+  let localDuration = duration;
+  const s = layer.span;
+  if (s) {
+    const start = Math.max(0, s.start);
+    const end = Math.max(start, Math.min(s.end, duration));
+    if (t < start || t >= end) visible = false;
+    localT = t - start;
+    localDuration = end - start;
+    if (s.fadeIn > 0 && localT < s.fadeIn) opacity *= Math.max(0, localT / s.fadeIn);
+    if (s.fadeOut > 0 && end - t < s.fadeOut) opacity *= Math.max(0, (end - t) / s.fadeOut);
+  }
+  return { visible, opacity, localT, localDuration };
 }
 
 /**
@@ -70,7 +86,7 @@ export class SurfaceCompositor {
     await Promise.all(
       surface.layers.map(async (layer) => {
         const src = this.media.get(layer);
-        if (src) await src.seek(t, layer);
+        if (src) await src.seek(layerState(layer, t).localT, layer);
       }),
     );
   }
@@ -88,7 +104,7 @@ export class SurfaceCompositor {
       ctx.fillRect(0, 0, w, h);
     }
     for (const layer of surface.layers) {
-      const { visible, opacity } = layerState(layer, t);
+      const { visible, opacity, localT, localDuration } = layerState(layer, t, duration);
       if (!visible || opacity <= 0) continue;
       sctx.globalCompositeOperation = 'source-over';
       sctx.globalAlpha = 1;
@@ -98,7 +114,7 @@ export class SurfaceCompositor {
         const params = evaluateParams(layer.params, layer.tracks, t);
         sctx.save();
         try {
-          GENERATORS[layer.kind].draw(sctx, w, h, { t, duration }, params, this.cache(layer.id));
+          GENERATORS[layer.kind].draw(sctx, w, h, { t: localT, duration: localDuration }, params, this.cache(layer.id));
         } catch (e) {
           console.warn('Generator failed', layer.kind, e);
         }
@@ -106,7 +122,7 @@ export class SurfaceCompositor {
       } else {
         const src = this.media.get(layer);
         if (!src) continue;
-        src.update(t, playing, layer);
+        src.update(localT, playing, layer);
         const d = src.drawable;
         if (!d) continue;
         const r = fitRect(src.width, src.height, w, h, layer.fit);

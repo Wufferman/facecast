@@ -1,10 +1,10 @@
-import { useRef, type PointerEvent as RPointerEvent } from 'react';
+import { useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { useDoc } from '../state/store';
 import { usePlayhead } from '../state/playhead';
 import { useUI } from '../state/ui';
 import { IconButton, Select } from './controls';
 import { addCameraKey, gotoShot } from '../actions';
-import type { Doc, EaseName, Keyframe } from '../types';
+import type { Doc, EaseName, Keyframe, Layer, LayerSpan } from '../types';
 import { EASES } from '../core/easing';
 import { Icon } from './icons';
 
@@ -91,6 +91,33 @@ export function Timeline() {
   const selectedCameraKey = useUI((s) => s.selectedCameraKey);
   const camKey = doc.cameraKeys.find((k) => k.id === selectedCameraKey);
   const lanesRef = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(() => {
+    try {
+      return Number(localStorage.getItem('facecast.timelineHeight')) || undefined;
+    } catch {
+      return undefined;
+    }
+  });
+  const startResize = (e: RPointerEvent) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect().height;
+    const move = (ev: PointerEvent) => {
+      const h = Math.round(Math.min(window.innerHeight * 0.7, Math.max(110, startH + startY - ev.clientY)));
+      setHeight(h);
+      try {
+        localStorage.setItem('facecast.timelineHeight', String(h));
+      } catch {
+        // ignore
+      }
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
   const mutate = useDoc((s) => s.mutate);
 
   const timeAt = (clientX: number) => {
@@ -100,7 +127,7 @@ export function Timeline() {
   };
 
   const scrub = (e: RPointerEvent) => {
-    if ((e.target as HTMLElement).closest('.tl-key')) return;
+    if ((e.target as HTMLElement).closest('.tl-key, .tl-span')) return;
     usePlayhead.setState({ playing: false, time: timeAt(e.clientX) });
     const move = (ev: PointerEvent) => usePlayhead.setState({ time: timeAt(ev.clientX) });
     const up = () => {
@@ -149,7 +176,61 @@ export function Timeline() {
     />
   );
 
-  const rows: { id: string; label: string; cls?: string; keys: KeyRef[]; onClick?: () => void }[] = [];
+  /** Drag a layer's clip: move it, or trim its start/end. Double-click resets to the whole timeline. */
+  const dragSpan = (e: RPointerEvent, surfaceId: string, layer: Layer, mode: 'move' | 'start' | 'end') => {
+    e.stopPropagation();
+    e.preventDefault();
+    useUI.getState().selectSurface(surfaceId, layer.id);
+    const s0: LayerSpan = layer.span ? { ...layer.span } : { start: 0, end: duration, fadeIn: 0, fadeOut: 0 };
+    const t0 = timeAt(e.clientX);
+    const minLen = 1 / fps;
+    const move = (ev: PointerEvent) => {
+      const dt = timeAt(ev.clientX) - t0;
+      const next = { ...s0 };
+      if (mode === 'move') {
+        const len = s0.end - s0.start;
+        next.start = Math.min(duration - len, Math.max(0, s0.start + dt));
+        next.end = next.start + len;
+      } else if (mode === 'start') next.start = Math.min(s0.end - minLen, Math.max(0, s0.start + dt));
+      else next.end = Math.max(s0.start + minLen, Math.min(duration, s0.end + dt));
+      useDoc.getState().updateLayer(surfaceId, layer.id, (l) => void (l.span = next));
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  const spanBar = (surfaceId: string, layer: Layer) => {
+    const s = layer.span;
+    const start = s ? Math.max(0, s.start) : 0;
+    const end = s ? Math.min(duration, s.end) : duration;
+    const len = Math.max(1e-6, end - start);
+    const fadeIn = s ? Math.min(1, s.fadeIn / len) * 100 : 0;
+    const fadeOut = s ? Math.min(1, s.fadeOut / len) * 100 : 0;
+    return (
+      <div
+        className={`tl-span ${s ? 'set' : ''}`}
+        style={{
+          left: `${(start / duration) * 100}%`,
+          width: `${(len / duration) * 100}%`,
+          ['--fade-in' as string]: `${fadeIn}%`,
+          ['--fade-out' as string]: `${100 - fadeOut}%`,
+        }}
+        title={s ? `Active ${start.toFixed(2)}s – ${end.toFixed(2)}s · drag to move, drag edges to trim, double-click for whole timeline` : 'Active for the whole timeline · drag the edges to set when this effect starts and ends'}
+        onPointerDown={(e) => dragSpan(e, surfaceId, layer, 'move')}
+        onDoubleClick={() => useDoc.getState().updateLayer(surfaceId, layer.id, (l) => void (l.span = null))}
+        data-testid={`span-${layer.id}`}
+      >
+        <span className="tl-span-handle start" onPointerDown={(e) => dragSpan(e, surfaceId, layer, 'start')} />
+        <span className="tl-span-handle end" onPointerDown={(e) => dragSpan(e, surfaceId, layer, 'end')} />
+      </div>
+    );
+  };
+
+  const rows: { id: string; label: string; cls?: string; keys: KeyRef[]; onClick?: () => void; span?: { surfaceId: string; layer: Layer } }[] = [];
   rows.push({
     id: 'camera',
     label: 'Camera',
@@ -171,12 +252,14 @@ export function Timeline() {
         cls: `layer ${l.id === selectedLayerId ? 'selected' : ''}`,
         keys: Object.entries(l.tracks).flatMap(([track, ks]) => ks.map((k) => ({ kind: 'layer' as const, surfaceId: s.id, layerId: l.id, track, id: k.id, t: k.t }))),
         onClick: () => useUI.getState().selectSurface(s.id, l.id),
+        span: { surfaceId: s.id, layer: l },
       });
     }
   }
 
   return (
-    <footer className="timeline" data-testid="timeline">
+    <footer className="timeline" data-testid="timeline" style={{ height }}>
+      <div className="tl-resize" title="Drag to resize the timeline" onPointerDown={startResize} />
       <div className="tl-bar">
         <IconButton
           icon={playing ? 'pause' : 'play'}
@@ -270,6 +353,7 @@ export function Timeline() {
           <Ruler duration={duration} />
           {rows.map((r) => (
             <div key={r.id} className={`tl-lane ${r.cls ?? ''}`}>
+              {r.span && spanBar(r.span.surfaceId, r.span.layer)}
               {r.keys.map((k) => key(k, r.cls?.split(' ')[0]))}
             </div>
           ))}

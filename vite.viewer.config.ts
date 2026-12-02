@@ -15,7 +15,7 @@ export default defineConfig({
       entry: 'src/viewer/runtime.ts',
       name: 'FacecastViewer',
       formats: ['iife'],
-      fileName: () => 'facecast-viewer.js',
+      fileName: () => 'facecast-runtime.js',
     },
     rollupOptions: { output: { inlineDynamicImports: true } },
   },

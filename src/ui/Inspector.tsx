@@ -339,6 +339,7 @@ function LayerInspector({ surface, layer }: { surface: Surface; layer: Layer }) 
           </Field>
         )}
       </Section>
+      <TimingSection surface={surface} layer={layer} />
       <Section title={gen ? 'Parameters' : 'Playback'}>
         {error && <pre className="error-box">{error}</pre>}
         {defs.map((def) => (
@@ -355,6 +356,54 @@ function LayerInspector({ surface, layer }: { surface: Surface; layer: Layer }) 
       </Section>
       <KeyframeList surface={surface} layer={layer} />
     </>
+  );
+}
+
+/** When the effect starts and ends on the timeline (also draggable in the timeline). */
+function TimingSection({ surface, layer }: { surface: Surface; layer: Layer }) {
+  const duration = useDoc((s) => s.doc.timeline.duration);
+  const ul = (fn: (l: Layer) => void) => useDoc.getState().updateLayer(surface.id, layer.id, fn);
+  const span = layer.span;
+  const set = (patch: Partial<NonNullable<Layer['span']>>) =>
+    ul((l) => {
+      const cur = l.span ?? { start: 0, end: duration, fadeIn: 0, fadeOut: 0 };
+      const next = { ...cur, ...patch };
+      next.start = Math.max(0, Math.min(next.start, duration));
+      next.end = Math.max(next.start + 0.01, Math.min(next.end, duration));
+      next.fadeIn = Math.max(0, next.fadeIn);
+      next.fadeOut = Math.max(0, next.fadeOut);
+      l.span = next;
+    });
+  return (
+    <Section title="Timing">
+      <Field label="Active">
+        <Segmented
+          value={span ? 'range' : 'all'}
+          onChange={(v) => (v === 'all' ? ul((l) => void (l.span = null)) : set({}))}
+          options={[
+            { value: 'all', label: 'Whole timeline' },
+            { value: 'range', label: 'From – to' },
+          ]}
+        />
+      </Field>
+      {span && (
+        <>
+          <Field label="Starts at (s)">
+            <NumberInput value={span.start} min={0} max={duration} step={0.01} onChange={(v) => set({ start: v })} testId="span-start" />
+          </Field>
+          <Field label="Ends at (s)">
+            <NumberInput value={span.end} min={0} max={duration} step={0.01} onChange={(v) => set({ end: v })} testId="span-end" />
+          </Field>
+          <Field label="Fade in (s)">
+            <NumberInput value={span.fadeIn} min={0} max={Math.max(0.01, span.end - span.start)} step={0.05} onChange={(v) => set({ fadeIn: v })} />
+          </Field>
+          <Field label="Fade out (s)">
+            <NumberInput value={span.fadeOut} min={0} max={Math.max(0.01, span.end - span.start)} step={0.05} onChange={(v) => set({ fadeOut: v })} />
+          </Field>
+        </>
+      )}
+      <p className="hint">The effect's own animation starts when it becomes active. You can also drag its bar in the timeline: drag the middle to move, the edges to trim, double-click for the whole timeline.</p>
+    </Section>
   );
 }
 

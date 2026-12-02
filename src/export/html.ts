@@ -34,7 +34,7 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 let runtimeCache: string | null = null;
 async function loadRuntime(): Promise<string> {
   if (runtimeCache) return runtimeCache;
-  const res = await fetch(`${import.meta.env.BASE_URL}facecast-viewer.js`);
+  const res = await fetch(`${import.meta.env.BASE_URL}facecast-runtime.js`);
   if (!res.ok) throw new Error('Viewer runtime not found (run "npm run build:viewer")');
   runtimeCache = await res.text();
   return runtimeCache;

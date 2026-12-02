@@ -143,3 +143,30 @@ Choices made while building facecast, and why. Newest last.
   (`scripts/copy-decoders.mjs`) and served by the app itself, not a CDN; they are only
   downloaded when a file needs them. Draco and Meshopt are covered by tests; KTX2 is wired
   but untested here (no KTX2 encoder available in the build environment).
+
+## <facecast-viewer> web component
+- **One self-contained classic script** (`vite.element.config.ts` → `public/facecast-viewer.min.js`, ~390 KB
+  gzipped) defining a custom element, so it works with a plain `<script>` tag like model-viewer.
+- **Rebuilds the scene from the project** instead of shipping a pre-baked GLB: the same Engine,
+  compositor, generators, stage and post-processing as the editor, so embeds match the editor preview.
+  The Engine now takes an `AssetSource`, so several elements (and the editor) can each have their own
+  assets.
+- **Attribute names and semantics follow model-viewer** (unitless angles are radians, lengths meters,
+  `%` radius is relative to ideal framing, camera changes animate with `interpolation-decay`).
+  Model-space positions (hotspots, camera-target, hit tests) are in the model file's own units.
+- **Decoders are served next to the script** (`decoders/`); three's default `new URL(..., import.meta.url)`
+  decoder references are stripped at build time because a library build would inline ~2.5 MB of WASM.
+- **STEP is excluded** from the embed (the OpenCascade WASM is 7.6 MB); a stub throws a clear error.
+- **AR:** WebXR `immersive-ar` with hit-test placement keeps Surfaces live; iOS Quick Look gets a USDZ of
+  the current frame with Surfaces baked. Real-world size comes from model units (meters) or `ar-height`;
+  procedural samples default to 15 cm tall. Scene Viewer is not supported because it needs a public URL.
+  AR could not be tested in the build environment and is marked experimental.
+- Each element owns a WebGL renderer (simpler than model-viewer's shared renderer), renders only when
+  visible and when something changes, and uses the same quality profiles as the editor.
+
+## Layer clips (start / end)
+- A layer may have a `span` (start, end, fade in, fade out). Outside it the layer is hidden; inside, the
+  layer's generators and media run on a local clock starting at 0, so typewriter text, progress bars and
+  videos begin when the clip begins. Keyframes stay on the global timeline.
+- Spans are edited by dragging bars in the timeline (move, trim edges, double-click to reset) or with
+  numeric fields in the inspector. The timeline panel is resizable.

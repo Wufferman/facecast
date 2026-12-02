@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>&lt;facecast-viewer&gt; — embed live 3D surfaces</title>
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<script src="./facecast-viewer.min.js"></script>
+<style>
+  :root { color-scheme: dark; --bg: #0e1015; --panel: #151820; --line: #262b37; --muted: #8b93a7; --accent: #3d8bff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: #e6e9f0; font: 15px/1.55 system-ui, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 80px; }
+  h1 { font-size: 30px; margin: 0 0 6px; }
+  h2 { margin: 44px 0 10px; font-size: 20px; }
+  p { color: #c3c9d6; }
+  a { color: #8cb8ff; }
+  code, pre { font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+  pre { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow-x: auto; }
+  .demo { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 760px) { .demo { grid-template-columns: 1fr; } }
+  facecast-viewer { width: 100%; height: 420px; border-radius: 12px; border: 1px solid var(--line); background: #11141b; }
+  .hotspot-btn { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #fff; background: var(--accent); box-shadow: 0 2px 8px #0008; transform: translate(-50%, -50%); cursor: pointer; padding: 0; }
+  .hotspot-btn:not([data-visible]) { opacity: .3; }
+  .hotspot-btn .note { position: absolute; left: 28px; top: -6px; white-space: nowrap; background: #000c; color: #fff; padding: 4px 8px; border-radius: 6px; font-size: 12px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  td, th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  button.ctl { background: var(--panel); color: #e6e9f0; border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  #log { color: var(--muted); font-size: 13px; min-height: 1.5em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>&lt;facecast-viewer&gt;</h1>
+  <p>A drop-in web component for showing a 3D model with <b>live, animated surfaces</b> — screens, LEDs, buttons — straight from a <code>.facecast</code> project made in the <a href="./">facecast editor</a>. It works like <code>&lt;model-viewer&gt;</code> and also plays plain <code>.glb</code> / <code>.gltf</code> files.</p>
+  <pre>&lt;script src="https://wufferman.github.io/facecast/facecast-viewer.min.js"&gt;&lt;/script&gt;
+&lt;facecast-viewer src="my-device.facecast" camera-controls autoplay&gt;&lt;/facecast-viewer&gt;</pre>
+
+  <h2>A facecast project, playing</h2>
+  <div class="demo">
+    <facecast-viewer id="main" src="./samples/handheld.facecast" camera-controls autoplay ar alt="Handheld device with an animated app screen and a blinking LED">
+      <button class="hotspot-btn" slot="hotspot-led" data-position="0.26 0.63 0.05" data-normal="0 0 1"><span class="note">Status LED</span></button>
+      <button class="hotspot-btn" slot="hotspot-button" data-position="0 -0.56 0.06" data-normal="0 0 1"><span class="note">Home button</span></button>
+    </facecast-viewer>
+    <div>
+      <p>The project's timeline, camera moves and every animated Surface play live. Drag to take over the camera; the hotspots follow the model.</p>
+      <div class="row">
+        <button class="ctl" onclick="main.paused ? main.play() : main.pause()">Play / pause</button>
+        <button class="ctl" onclick="main.currentTime = 0">Restart</button>
+        <button class="ctl" onclick="main.setAttribute('camera-orbit', (Math.random()*120-60).toFixed(0)+'deg 70deg 110%')">Random orbit</button>
+        <button class="ctl" onclick="main.toBlob().then(b => open(URL.createObjectURL(b)))">Screenshot</button>
+        <button class="ctl" onclick="main.exportScene().then(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'frame.glb'; a.click(); })">Export GLB</button>
+      </div>
+      <p id="log"></p>
+    </div>
+  </div>
+<pre>&lt;facecast-viewer src="handheld.facecast" camera-controls autoplay ar&gt;
+  &lt;button slot="hotspot-led" data-position="0.26 0.63 0.05" data-normal="0 0 1"&gt;Status LED&lt;/button&gt;
+&lt;/facecast-viewer&gt;</pre>
+
+  <h2>Staging: auto-rotate, fixed orbit, transparent background</h2>
+  <div class="demo">
+    <facecast-viewer src="./samples/speaker.facecast" autoplay auto-rotate auto-rotate-delay="0" rotation-per-second="20deg" camera-animation="none" camera-orbit="30deg 65deg 105%" background="transparent" shadow-intensity="1.5" style="background: radial-gradient(#2a3550, #0e1015)"></facecast-viewer>
+    <pre>&lt;facecast-viewer src="speaker.facecast" autoplay
+  auto-rotate auto-rotate-delay="0" rotation-per-second="20deg"
+  camera-animation="none" camera-orbit="30deg 65deg 105%"
+  background="transparent" shadow-intensity="1.5"&gt;
+&lt;/facecast-viewer&gt;</pre>
+  </div>
+
+  <h2>A plain GLB (Draco-compressed)</h2>
+  <div class="demo">
+    <facecast-viewer src="./samples/handheld-draco.glb" camera-controls tone-mapping="neutral" exposure="1.1" loading="lazy"></facecast-viewer>
+    <pre>&lt;facecast-viewer src="model.glb" camera-controls
+  tone-mapping="neutral" exposure="1.1" loading="lazy"&gt;
+&lt;/facecast-viewer&gt;</pre>
+  </div>
+
+  <h2>Attributes</h2>
+  <table>
+    <tr><th>Attribute</th><th>Values</th><th>What it does</th></tr>
+    <tr><td><code>src</code></td><td>URL</td><td><code>.facecast</code> project, or <code>.glb</code>/<code>.gltf</code> (also <code>.stl</code>, <code>.obj</code>). Draco, Meshopt and KTX2 supported.</td></tr>
+    <tr><td><code>alt</code></td><td>text</td><td>Accessible description.</td></tr>
+    <tr><td><code>poster</code></td><td>URL</td><td>Image shown until the model is ready (<code>--poster-color</code> sets its background).</td></tr>
+    <tr><td><code>loading</code></td><td><code>auto</code> | <code>lazy</code> | <code>eager</code></td><td>Lazy/auto start loading when the element nears the viewport.</td></tr>
+    <tr><td><code>reveal</code></td><td><code>auto</code> | <code>manual</code></td><td>Manual keeps the poster until <code>dismissPoster()</code>.</td></tr>
+    <tr><td><code>autoplay</code></td><td>boolean</td><td>Play the project's timeline (Surfaces, camera keys, turntable, glTF animation).</td></tr>
+    <tr><td><code>animation-name</code></td><td>name</td><td>glTF animation clip to play.</td></tr>
+    <tr><td><code>camera-animation</code></td><td><code>auto</code> | <code>none</code></td><td>Follow the project's camera keys while playing (until the user drags).</td></tr>
+    <tr><td><code>camera-controls</code></td><td>boolean</td><td>Orbit, zoom and pan with mouse/touch. <code>disable-zoom</code>, <code>disable-pan</code> turn parts off.</td></tr>
+    <tr><td><code>camera-orbit</code></td><td><code>θ φ r</code>, e.g. <code>0deg 75deg 105%</code></td><td>Camera position; changes animate (<code>interpolation-decay</code>, ms).</td></tr>
+    <tr><td><code>camera-target</code></td><td><code>x y z</code> (m/cm/mm) | <code>auto</code></td><td>Point the camera looks at, in model units.</td></tr>
+    <tr><td><code>field-of-view</code></td><td><code>30deg</code></td><td>Plus <code>min-field-of-view</code> / <code>max-field-of-view</code>.</td></tr>
+    <tr><td><code>min-camera-orbit</code>, <code>max-camera-orbit</code></td><td><code>θ φ r</code></td><td>Limits for user orbiting; <code>auto</code> for no limit.</td></tr>
+    <tr><td><code>auto-rotate</code></td><td>boolean</td><td>Turntable the camera; <code>auto-rotate-delay</code> (ms after interaction), <code>rotation-per-second</code>.</td></tr>
+    <tr><td><code>interaction-prompt</code></td><td><code>auto</code> | <code>none</code></td><td>Animated hand hint; <code>interaction-prompt-threshold</code> (ms).</td></tr>
+    <tr><td><code>environment-image</code></td><td>URL (.hdr/.exr/.jpg) | <code>neutral</code></td><td>Lighting and reflections.</td></tr>
+    <tr><td><code>skybox-image</code></td><td>URL</td><td>Equirectangular background (also lights the scene if no environment-image).</td></tr>
+    <tr><td><code>exposure</code>, <code>tone-mapping</code></td><td>number; <code>aces</code> | <code>agx</code> | <code>neutral</code> | <code>commerce</code></td><td>Overall brightness and tone curve.</td></tr>
+    <tr><td><code>shadow-intensity</code>, <code>shadow-softness</code></td><td>0–2; 0–1</td><td>Ground shadow strength and blur.</td></tr>
+    <tr><td><code>bloom</code></td><td><code>off</code> | strength</td><td>Glow of emissive Surfaces (facecast extra).</td></tr>
+    <tr><td><code>background</code></td><td><code>project</code> | <code>transparent</code> | CSS color</td><td>Project background by default; transparent shows the page (facecast extra).</td></tr>
+    <tr><td><code>quality</code></td><td><code>auto</code> | <code>high</code> | <code>balanced</code> | <code>low</code></td><td>Rendering quality; auto picks low on phones (facecast extra).</td></tr>
+    <tr><td><code>ar</code>, <code>ar-modes</code>, <code>ar-height</code></td><td><code>webxr quick-look</code>; e.g. <code>15cm</code></td><td>View in your space. WebXR keeps Surfaces animating; Quick Look gets the current frame. Experimental.</td></tr>
+  </table>
+
+  <h2>Properties, methods and events</h2>
+  <table>
+    <tr><th>Name</th><th>Description</th></tr>
+    <tr><td><code>play()</code>, <code>pause()</code>, <code>paused</code>, <code>currentTime</code>, <code>duration</code></td><td>Timeline control.</td></tr>
+    <tr><td><code>loaded</code>, <code>modelIsVisible</code>, <code>availableAnimations</code>, <code>project</code></td><td>State; <code>project</code> is the facecast document.</td></tr>
+    <tr><td><code>getCameraOrbit()</code>, <code>getCameraTarget()</code>, <code>getFieldOfView()</code>, <code>jumpCameraToGoal()</code>, <code>resetTurntableRotation()</code>, <code>updateFraming()</code></td><td>Camera.</td></tr>
+    <tr><td><code>toBlob(options)</code>, <code>toDataURL(type, quality)</code>, <code>exportScene()</code></td><td>Screenshot, or a GLB of the current frame with Surfaces baked in.</td></tr>
+    <tr><td><code>positionAndNormalFromPoint(x, y)</code></td><td>Model-space hit test, handy for placing hotspots.</td></tr>
+    <tr><td><code>dismissPoster()</code>, <code>showPoster()</code>, <code>activateAR()</code>, <code>canActivateAR</code></td><td>Poster and AR.</td></tr>
+    <tr><td>Events</td><td><code>load</code>, <code>error</code>, <code>progress</code>, <code>model-visibility</code>, <code>camera-change</code>, <code>play</code>, <code>pause</code>, <code>finished</code>, <code>poster-dismissed</code>, <code>ar-status</code></td></tr>
+    <tr><td>Slots</td><td><code>poster</code>, <code>progress-bar</code>, <code>interaction-prompt</code>, <code>ar-button</code>, <code>hotspot-*</code> (with <code>data-position</code>, <code>data-normal</code>)</td></tr>
+    <tr><td>CSS</td><td><code>--poster-color</code>, <code>--progress-bar-color</code>, <code>--progress-bar-height</code>; parts <code>default-poster</code>, <code>default-progress-bar</code>, <code>default-ar-button</code>, <code>default-interaction-prompt</code></td></tr>
+  </table>
+  <p>Not supported compared with model-viewer: Scene Viewer AR (needs a public GLB URL), variants, scene-graph material editing and STEP models.</p>
+</main>
+<script>
+  const main = document.getElementById('main');
+  const log = document.getElementById('log');
+  for (const ev of ['load', 'play', 'pause', 'ar-status', 'error']) main.addEventListener(ev, (e) => (log.textContent = `event: ${ev} ${e.detail && Object.keys(e.detail).length ? JSON.stringify(e.detail, (k, v) => (v instanceof Error ? v.message : v)) : ''}`));
+</script>
+</body>
+</html>

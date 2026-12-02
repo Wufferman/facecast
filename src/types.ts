@@ -89,6 +89,15 @@ export type LayerKind = MediaKind | GeneratorKind;
 
 export type ParamValue = number | string | boolean;
 
+/** When a layer is active on the timeline. Without a span it runs for the whole timeline. */
+export interface LayerSpan {
+  start: number;
+  end: number;
+  /** Seconds to fade in after start / out before end. */
+  fadeIn: number;
+  fadeOut: number;
+}
+
 export interface Layer {
   id: string;
   name: string;
@@ -100,6 +109,8 @@ export interface Layer {
   assetId?: string;
   params: Record<string, ParamValue>;
   tracks: Tracks;
+  /** Active time range; null/undefined = the whole timeline. */
+  span?: LayerSpan | null;
 }
 
 export interface Surface {

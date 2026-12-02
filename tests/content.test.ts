@@ -3,7 +3,7 @@ import { blinkIntensity } from '../src/content/generators/light';
 import { resolveValue } from '../src/content/generators/uimock';
 import { series } from '../src/content/generators/data';
 import { mediaTime } from '../src/content/media';
-import { fitRect } from '../src/content/compositor';
+import { fitRect, layerState } from '../src/content/compositor';
 import { hash, noise1 } from '../src/content/random';
 import { defaultParams, GENERATOR_LIST } from '../src/content/generators';
 import { upsertKey, keyAt } from '../src/state/store';
@@ -102,5 +102,32 @@ describe('keyframe editing', () => {
     keys = upsertKey(keys, 1.01, 9, 30);
     expect(keys).toHaveLength(2);
     expect(keyAt(keys, 1, 30)!.v).toBe(9);
+  });
+});
+
+describe('layer spans', () => {
+  const base = { id: 'l', name: 'x', kind: 'blink' as const, visible: true, opacity: 1, blend: 'normal' as const, fit: 'fill' as const, params: {}, tracks: {} };
+  it('runs for the whole timeline without a span', () => {
+    const s = layerState(base, 3, 6);
+    expect(s).toEqual({ visible: true, opacity: 1, localT: 3, localDuration: 6 });
+  });
+  it('is only visible inside the span and has its own clock', () => {
+    const l = { ...base, span: { start: 2, end: 4, fadeIn: 0, fadeOut: 0 } };
+    expect(layerState(l, 1, 6).visible).toBe(false);
+    expect(layerState(l, 4, 6).visible).toBe(false);
+    const s = layerState(l, 2.5, 6);
+    expect(s.visible).toBe(true);
+    expect(s.localT).toBeCloseTo(0.5);
+    expect(s.localDuration).toBe(2);
+  });
+  it('fades in and out', () => {
+    const l = { ...base, span: { start: 0, end: 4, fadeIn: 1, fadeOut: 1 } };
+    expect(layerState(l, 0.5, 6).opacity).toBeCloseTo(0.5);
+    expect(layerState(l, 2, 6).opacity).toBe(1);
+    expect(layerState(l, 3.75, 6).opacity).toBeCloseTo(0.25);
+  });
+  it('clamps the end to the timeline duration', () => {
+    const l = { ...base, span: { start: 1, end: 99, fadeIn: 0, fadeOut: 0 } };
+    expect(layerState(l, 5, 6).localDuration).toBe(5);
   });
 });
