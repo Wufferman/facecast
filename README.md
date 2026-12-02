@@ -44,7 +44,7 @@ Everything runs locally in the browser. Nothing is uploaded.
 - Drag and drop **GLB / GLTF, OBJ, STL and STEP** (STEP through OpenCascade compiled to WebAssembly, loaded only when needed).
 - Orbit, pan and zoom; automatic framing; Y-up / Z-up toggle for CAD files.
 - Studio lighting with a built-in procedural softbox environment, or **your own HDRI** (`.hdr` / `.exr`); a soft ground shadow; solid, gradient or transparent backgrounds.
-- Three **procedural sample devices**, generated in code: a handheld, a smartwatch and a smart speaker, each with ready-made Surfaces.
+- Four **procedural sample models**, generated in code: a handheld, a smartwatch, a smart speaker and a charging dock, each with ready-made Surfaces. **Samples → Example projects** opens finished projects, such as the phone sliding into the dock with camera clips and a soundtrack.
 
 **Selecting faces**
 - Click to select a **surface region**: connected triangles whose normals stay within an adjustable angle tolerance.
@@ -216,6 +216,22 @@ where their clips sit on the timeline.
 ```
 
 Add the `scene-buttons` attribute for a built-in button row, as in the preview above.
+
+#### Objects moving together, camera clips and sound
+
+A phone drops into a charging dock. The insertion helper animated it into the slot, three camera
+moves (follow, close-up, orbit) became the clips *Docking*, *Charging* and *Showcase*, and an
+8-second soundtrack (about 50 kB in the file) drives the dock light. The whole project was built
+by a script, [`scripts/examples/dock.mjs`](scripts/examples/dock.mjs), through the same actions
+and setup format the editor uses.
+
+<a href="https://wufferman.github.io/facecast/embed.html#example-dock"><img src="docs/examples/dock.gif" width="480" alt="A phone drops into a charging dock; the screen fills a charging ring and the dock light glows"></a>
+
+```html
+<facecast-viewer src="dock.facecast" autoplay scene-buttons></facecast-viewer>
+```
+
+Viewers start muted; the sound button appears when the audio has loaded (`sound-ready` event).
 
 #### Staging: auto-rotate on a transparent background
 

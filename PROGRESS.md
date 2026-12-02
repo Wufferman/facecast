@@ -49,7 +49,10 @@
   9. Track-matte masks.
 - **Pop-out windows** for the left panel, Inspector and Timeline (multi-monitor).
 - **Staged loading** in `<facecast-viewer>` and HTML exports: poster, then the interactive model, then audio.
-- **Tests:** 94 unit tests and 14 Playwright tests.
+- **Insertion animations**, a floor grid with snapping, auto-key and motion paths.
+- **Camera moves and clips** (orbit, push, crane, reveal, close-up, follow…), rendered per clip.
+- **Docking example** (`public/samples/dock.facecast`, `docs/examples/dock.gif`), with a new charging dock sample model. It uses moves, camera clips and sound and is built by `scripts/examples/dock.mjs`. Example projects open from *Samples → Example projects*.
+- **Tests:** 102 unit tests and 17 Playwright tests.
 
 ## Verified manually (headless Chromium, software WebGL)
 - MP4 (H.264) export decodes at the right size and duration; GIF has 45 frames; GLB and

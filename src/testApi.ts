@@ -3,6 +3,7 @@ import { useDoc } from './state/store';
 import { useUI } from './state/ui';
 import { usePlayhead } from './state/playhead';
 import { applyPick } from './three/Viewer';
+import * as actions from './actions';
 import { projectBytes, loadProjectBytes } from './actions';
 
 /** Small hook for end-to-end tests and debugging from the console. */
@@ -15,7 +16,18 @@ export function installTestApi() {
     playhead: usePlayhead,
     /** Index of a mesh by name within an object (default: the main object). */
     meshKey: (name: string, object?: string) => (object ? engine.objects.get(object) : engine.main)?.meshes.findIndex((m) => m.name === name) ?? -1,
-    saveBytes: () => projectBytes(),
+    /** Editor actions (adding objects, camera moves, insertion…), for scripted projects. */
+    actions,
+    /** The AI-setup format: docToSetup / applySetup. */
+    setup: () => import('./core/setup'),
+    /** Applies a facecast-setup object like the AI dialog does; returns its errors and warnings. */
+    applySetup: async (setup: unknown) => {
+      const [{ applySetup }, { targetResolver }] = await Promise.all([import('./core/setup'), import('./three/aiSetup')]);
+      const r = applySetup(useDoc.getState().doc, setup as never, targetResolver(engine));
+      if (!r.errors.length) useDoc.getState().mutate((d) => void Object.assign(d, structuredClone(r.doc)));
+      return { errors: r.errors, warnings: r.warnings };
+    },
+    saveBytes: (forViewer = false) => projectBytes({ forViewer }),
     loadBytes: (b: Uint8Array) => loadProjectBytes(b),
     pick: (meshKey: number, face: number, op: 'replace' | 'add' | 'remove' = 'replace', object?: string) => applyPick({ object, meshKey }, face, op),
   };

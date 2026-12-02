@@ -3,7 +3,7 @@
 
 export type Vec3 = [number, number, number];
 
-export type SampleId = 'handheld' | 'watch' | 'speaker';
+export type SampleId = 'handheld' | 'watch' | 'speaker' | 'dock';
 export type ModelFormat = 'glb' | 'gltf' | 'obj' | 'stl' | 'step';
 
 export type ModelSource =

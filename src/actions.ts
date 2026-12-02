@@ -452,6 +452,27 @@ export async function loadProjectBytes(bytes: Uint8Array) {
   usePlayhead.getState().setTime(0);
 }
 
+/** Finished example projects shipped with the app (public/samples). */
+export const EXAMPLE_PROJECTS = [
+  { file: 'dock.facecast', label: 'Phone docking (moves, camera clips, sound)' },
+  { file: 'timed.facecast', label: 'Phone with scenes (call, charging)' },
+  { file: 'speaker.facecast', label: 'Speaker with light ring' },
+];
+
+export async function openExampleProject(file: string) {
+  useUI.getState().set({ loading: 'Opening example…' });
+  try {
+    const res = await fetch(`${import.meta.env.BASE_URL}samples/${file}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    await loadProjectBytes(new Uint8Array(await res.arrayBuffer()));
+    usePlayhead.getState().play();
+  } catch (e) {
+    toast(`Could not open the example: ${(e as Error).message}`, 'error');
+  } finally {
+    useUI.getState().set({ loading: null });
+  }
+}
+
 export async function loadProjectFile(file: File) {
   try {
     await loadProjectBytes(new Uint8Array(await file.arrayBuffer()));

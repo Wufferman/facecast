@@ -592,3 +592,26 @@ test('camera moves film an animation, saved as a clip that renders on its own', 
   expect(file.suggestedFilename()).toMatch(/watch-drop-1280x720\.(mp4|webm)$/);
   expect(errors).toEqual([]);
 });
+
+test('the docking example opens in the editor and plays its clips and sound in the viewer', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.getByTestId('samples').selectOption('project:dock.facecast');
+  await page.waitForFunction(() => (window as any).__facecast.doc().name === 'Dock demo', null, { timeout: 30_000 });
+  const doc = await page.evaluate(() => (window as any).__facecast.doc());
+  expect(doc.objects.map((o: any) => o.name)).toEqual(['Dock', 'Handheld']);
+  expect(Object.keys(doc.objects[1].tracks)).toEqual(expect.arrayContaining(['px', 'py', 'pz', 'rx']));
+  expect(doc.scenes.map((s: any) => s.name)).toEqual(['Docking', 'Charging', 'Showcase']);
+  expect(doc.cameraKeys.length).toBeGreaterThanOrEqual(8);
+  expect(doc.audio?.assetId).toBeTruthy();
+  expect(errors).toEqual([]);
+
+  await page.goto('./embed.html#example-dock');
+  await page.waitForFunction(() => (document.getElementById('dock') as any)?.loaded === true, null, { timeout: 60_000 });
+  await page.waitForFunction(() => (document.getElementById('dock') as any).hasSound === true, null, { timeout: 30_000 });
+  const dock = page.locator('#dock');
+  await expect(dock.locator('.sound-btn')).toBeVisible();
+  await expect(page.locator('#dock-log')).toContainText('Soundtrack loaded');
+  const scenes = await page.evaluate(() => (document.getElementById('dock') as any).scenes.map((s: any) => s.name));
+  expect(scenes).toEqual(['Docking', 'Charging', 'Showcase']);
+  expect(errors).toEqual([]);
+});

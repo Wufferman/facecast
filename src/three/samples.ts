@@ -6,6 +6,7 @@ export const SAMPLES: { id: SampleId; label: string; description: string }[] = [
   { id: 'handheld', label: 'Handheld device', description: 'Rounded device with a display, a round button and a status LED' },
   { id: 'watch', label: 'Smartwatch', description: 'Round watch face, crown and strap' },
   { id: 'speaker', label: 'Smart speaker', description: 'Cylinder speaker with a light ring and a top display' },
+  { id: 'dock', label: 'Charging dock', description: 'Desk dock with a slot that fits the handheld, and a charge light' },
 ];
 
 function roundedRectShape(w: number, h: number, r: number): THREE.Shape {
@@ -134,8 +135,48 @@ function speaker(): THREE.Group {
   return g;
 }
 
+/**
+ * A desk dock with an upright slot sized for the handheld (0.72 × 0.1 with clearance), a
+ * back rest to lean against and a thin charge light on the front lip.
+ */
+function dock(): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'Dock';
+  const body = mat('#d9dce2', 0.55, 0.05, { clearcoat: 0.3 });
+  const dark = mat('#2b2e35', 0.7);
+  const W = 1.0, Dp = 0.56, BASE = 0.12, GAP = 0.14, SLOT_W = 0.84;
+  const base = mesh('Base', slab(W, Dp, BASE, 0.12, 0.03, 16), body);
+  base.rotation.x = -Math.PI / 2;
+  base.position.y = BASE / 2;
+  g.add(base);
+  // Front lip and back rest leave a slot of width GAP between them (centred on z = 0).
+  const lipD = 0.08, lipH = 0.16;
+  const lip = mesh('Front lip', slab(SLOT_W + 0.1, lipH, lipD, 0.04, 0.012, 10), body);
+  lip.position.set(0, BASE + lipH / 2 - 0.005, GAP / 2 + lipD / 2);
+  g.add(lip);
+  const restD = 0.1, restH = 0.46;
+  const rest = mesh('Back rest', slab(SLOT_W + 0.1, restH, restD, 0.05, 0.015, 10), body);
+  rest.position.set(0, BASE + restH / 2 - 0.005, -GAP / 2 - restD / 2);
+  g.add(rest);
+  for (const sx of [-1, 1]) {
+    const side = mesh(sx < 0 ? 'Slot left' : 'Slot right', new THREE.BoxGeometry(0.05, lipH, GAP), body);
+    side.position.set(sx * (SLOT_W / 2 + 0.025), BASE + lipH / 2 - 0.005, 0);
+    g.add(side);
+  }
+  const floor = mesh('Slot pad', new THREE.PlaneGeometry(SLOT_W, GAP), dark);
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = BASE + 0.001;
+  g.add(floor);
+  const light = mesh('Charge light', new THREE.PlaneGeometry(0.5, 0.026), mat('#0d1016', 0.3));
+  light.position.set(0, BASE + lipH * 0.45, GAP / 2 + lipD + 0.0015);
+  g.add(light);
+  return g;
+}
+
 export function createSample(id: SampleId): THREE.Group {
   switch (id) {
+    case 'dock':
+      return dock();
     case 'watch':
       return watch();
     case 'speaker':

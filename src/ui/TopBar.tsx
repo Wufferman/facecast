@@ -6,7 +6,7 @@ import { useDoc, undo, redo } from '../state/store';
 import { useUI } from '../state/ui';
 import { IconButton } from './controls';
 import { Icon } from './icons';
-import { loadSample, openFiles, saveProject, newProject } from '../actions';
+import { loadSample, openFiles, saveProject, newProject, EXAMPLE_PROJECTS, openExampleProject } from '../actions';
 import { SAMPLES } from '../three/samples';
 import { TextInput } from './controls';
 import { useQuality } from '../three/quality';
@@ -54,17 +54,27 @@ export function TopBar() {
           onChange={(e) => {
             const v = e.target.value;
             if (v === 'new') newProject();
+            else if (v.startsWith('project:')) void openExampleProject(v.slice(8));
             else if (v) loadSample(v as never, true);
           }}
           data-testid="samples"
           title="Load a built-in sample"
         >
           <option value="">Samples…</option>
-          {SAMPLES.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.label}
-            </option>
-          ))}
+          <optgroup label="Models">
+            {SAMPLES.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.label}
+              </option>
+            ))}
+          </optgroup>
+          <optgroup label="Example projects">
+            {EXAMPLE_PROJECTS.map((p) => (
+              <option key={p.file} value={`project:${p.file}`}>
+                {p.label}
+              </option>
+            ))}
+          </optgroup>
           <option value="new">Empty project</option>
         </select>
         <button className="btn" onClick={() => saveProject()} title="Save project (.facecast)">

@@ -87,6 +87,24 @@
 &lt;/script&gt;</pre>
   <p>Buttons inside the element work without <code>data-for</code>; add the <code>scene-buttons</code> attribute for a built-in button row. The active button gets <code>data-active</code> and <code>aria-pressed="true"</code> for styling.</p>
 
+  <h2 id="example-dock">Objects moving together: camera clips and sound</h2>
+  <div class="demo">
+    <facecast-viewer id="dock" src="./samples/dock.facecast" autoplay scene-buttons camera-controls interaction-prompt="none" alt="A phone drops into a charging dock; the dock light pulses with the sound and the screen fills a charging ring"></facecast-viewer>
+    <div>
+      <p>Two objects, one project: the phone is animated into the dock's slot with the <b>insertion</b> helper (an angled approach from above, lined up, then pushed in). Three <b>camera moves</b> &mdash; a follow shot, a close-up and a short orbit &mdash; also became the clips <b>Docking</b>, <b>Charging</b> and <b>Showcase</b>, which the scene buttons play.</p>
+      <p>The project carries an 8-second <b>soundtrack</b> (about 50&nbsp;kB, compressed for viewers). It arrives last, so the model is interactive first. Turn it on with the speaker button: the dock light and the lightning bolt follow the bass.</p>
+      <p id="dock-log" style="color: var(--muted); font-size: 13px"></p>
+    </div>
+  </div>
+<pre>&lt;facecast-viewer src="dock.facecast" autoplay scene-buttons&gt;
+&lt;/facecast-viewer&gt;
+
+&lt;script&gt;
+  const v = document.querySelector('facecast-viewer');
+  v.addEventListener('sound-ready', () =&gt; console.log('audio loaded'));
+  v.muted = false; // after a user gesture
+&lt;/script&gt;</pre>
+
   <h2 id="example-timed">Timed effects: when each effect starts and ends</h2>
   <div class="demo">
     <facecast-viewer id="timed" src="./samples/timed.facecast" autoplay scene-buttons camera-controls interaction-prompt="none" alt="Incoming call overlay fades in at 1.5 s and out at 4.5 s"></facecast-viewer>
@@ -156,7 +174,7 @@
     <tr><td><code>toBlob(options)</code>, <code>toDataURL(type, quality)</code>, <code>exportScene()</code></td><td>Screenshot, or a GLB of the current frame with Surfaces baked in.</td></tr>
     <tr><td><code>positionAndNormalFromPoint(x, y)</code></td><td>Model-space hit test, handy for placing hotspots.</td></tr>
     <tr><td><code>dismissPoster()</code>, <code>showPoster()</code>, <code>activateAR()</code>, <code>canActivateAR</code></td><td>Poster and AR.</td></tr>
-    <tr><td>Events</td><td><code>load</code>, <code>error</code>, <code>progress</code>, <code>model-visibility</code>, <code>camera-change</code>, <code>play</code>, <code>pause</code>, <code>finished</code>, <code>scene-change</code>, <code>poster-dismissed</code>, <code>ar-status</code></td></tr>
+    <tr><td>Events</td><td><code>load</code>, <code>error</code>, <code>progress</code>, <code>model-visibility</code>, <code>camera-change</code>, <code>play</code>, <code>pause</code>, <code>finished</code>, <code>scene-change</code>, <code>sound-ready</code>, <code>poster-dismissed</code>, <code>ar-status</code></td></tr>
     <tr><td>Slots</td><td><code>poster</code>, <code>progress-bar</code>, <code>interaction-prompt</code>, <code>ar-button</code>, <code>hotspot-*</code> (with <code>data-position</code>, <code>data-normal</code>)</td></tr>
     <tr><td>CSS</td><td><code>--poster-color</code>, <code>--progress-bar-color</code>, <code>--progress-bar-height</code>; parts <code>default-poster</code>, <code>default-progress-bar</code>, <code>default-ar-button</code>, <code>default-interaction-prompt</code></td></tr>
   </table>
@@ -170,6 +188,17 @@
   document.getElementById('phone').addEventListener('scene-change', (e) => (document.getElementById('scene-log').textContent = `scene-change → ${e.detail.scene ?? 'whole timeline'}`));
   const log = document.getElementById('log');
   for (const ev of ['load', 'play', 'pause', 'ar-status', 'error']) main.addEventListener(ev, (e) => (log.textContent = `event: ${ev} ${e.detail && Object.keys(e.detail).length ? JSON.stringify(e.detail, (k, v) => (v instanceof Error ? v.message : v)) : ''}`));
+</script>
+<script>
+  (function () {
+    const v = document.getElementById('dock');
+    const log = document.getElementById('dock-log');
+    if (!v || !log) return;
+    const show = () => (log.textContent = v.hasSound ? 'Soundtrack loaded — press the speaker button to listen.' : v.loaded ? 'Loaded; the soundtrack is on its way…' : '');
+    v.addEventListener('load', show);
+    v.addEventListener('sound-ready', show);
+    show();
+  })();
 </script>
 </body>
 </html>
