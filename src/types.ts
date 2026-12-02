@@ -183,7 +183,14 @@ export interface Layer {
   span?: LayerSpan | null;
   /** Motion presets, combined (e.g. pop-in + float). */
   motion?: Motion[];
+  /**
+   * Track matte: the layer directly below shapes this one and is not drawn itself.
+   * 'alpha' shows this layer where the matte is opaque; 'invert' where it is transparent.
+   */
+  matte?: MatteMode | null;
 }
+
+export type MatteMode = 'alpha' | 'invert';
 
 export interface Surface {
   id: string;

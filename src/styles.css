@@ -1233,3 +1233,11 @@ pre.snippet {
   font-size: 16px;
   line-height: 1;
 }
+.list.layers li.matte-layer {
+  padding-left: 14px;
+  opacity: 0.8;
+}
+.matte-badge {
+  margin-right: 4px;
+  color: var(--accent);
+}

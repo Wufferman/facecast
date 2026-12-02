@@ -62,6 +62,7 @@ function fillLayer(l: Partial<Layer>): Layer {
     tracks: l.tracks ?? {},
     span: l.span ?? null,
     motion: l.motion ?? [],
+    ...(l.matte === 'alpha' || l.matte === 'invert' ? { matte: l.matte } : {}),
   };
 }
 

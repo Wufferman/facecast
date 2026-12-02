@@ -264,16 +264,24 @@ function LayersSection({ surface }: { surface: Surface }) {
         </>
       )}
       <ul className="list layers" data-testid="layer-list">
-        {layers.map((l) => (
-          <li key={l.id} className={l.id === selectedLayerId ? 'selected' : ''} onClick={() => selectSurface(surface.id, l.id)}>
+        {layers.map((l, i) => {
+          // The list is top-first: the layer listed right after this one sits below it.
+          const isMatte = !!layers[i - 1]?.matte;
+          return (
+          <li key={l.id} className={`${l.id === selectedLayerId ? 'selected' : ''} ${isMatte ? 'matte-layer' : ''}`} onClick={() => selectSurface(surface.id, l.id)}>
             <IconButton icon={l.visible ? 'eye' : 'eyeOff'} title={l.visible ? 'Hide layer' : 'Show layer'} onClick={() => updateLayer(surface.id, l.id, (x) => void (x.visible = !x.visible))} />
-            <span className="grow ellipsis">{l.name}</span>
+            <span className="grow ellipsis">
+              {l.matte && <span className="matte-badge" title={l.matte === 'invert' ? 'Cut out by the layer below' : 'Shaped by the layer below'}>{l.matte === 'invert' ? '◐' : '◑'}</span>}
+              {l.name}
+              {isMatte && <span className="muted small"> · matte</span>}
+            </span>
             <span className="muted small">{isGenerator(l.kind) ? GENERATORS[l.kind].label : l.kind}</span>
             <IconButton icon="up" title="Move up" onClick={() => moveLayer(surface.id, l.id, 1)} />
             <IconButton icon="down" title="Move down" onClick={() => moveLayer(surface.id, l.id, -1)} />
             <IconButton icon="trash" title="Delete layer" onClick={() => removeLayer(surface.id, l.id)} />
           </li>
-        ))}
+          );
+        })}
       </ul>
     </Section>
   );
@@ -329,6 +337,21 @@ function LayerInspector({ surface, layer }: { surface: Surface; layer: Layer }) 
         />
         <Field label="Blend">
           <Select<BlendMode> value={layer.blend} onChange={(v) => ul((l) => void (l.blend = v))} options={BLENDS.map((b) => ({ value: b, label: b[0].toUpperCase() + b.slice(1) }))} />
+        </Field>
+        <Field label="Mask" title="Track matte: the layer directly below shapes this one and is no longer drawn by itself. Animate the layer below (a growing shape, a wipe, text) for reveals and cut-outs.">
+          <Select
+            value={layer.matte ?? ''}
+            onChange={(v) => ul((l) => void (l.matte = v === 'alpha' || v === 'invert' ? v : null))}
+            options={
+              surface.layers.indexOf(layer) > 0
+                ? [
+                    { value: '', label: 'None' },
+                    { value: 'alpha', label: 'Show inside the layer below' },
+                    { value: 'invert', label: 'Cut out by the layer below' },
+                  ]
+                : [{ value: '', label: 'None (needs a layer below)' }]
+            }
+          />
         </Field>
         {!gen && (
           <Field label="Fit">

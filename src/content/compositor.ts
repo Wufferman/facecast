@@ -92,8 +92,98 @@ export class SurfaceCompositor {
     );
   }
 
+  /** Extra canvases for track mattes, created on first use. */
+  private matteA: CanvasRenderingContext2D | null = null;
+  private matteB: CanvasRenderingContext2D | null = null;
+
+  private matteCtx(which: 'A' | 'B'): CanvasRenderingContext2D {
+    const key = which === 'A' ? 'matteA' : 'matteB';
+    let c = this[key];
+    if (!c) {
+      c = document.createElement('canvas').getContext('2d')!;
+      this[key] = c;
+    }
+    if (c.canvas.width !== this.canvas.width || c.canvas.height !== this.canvas.height) {
+      c.canvas.width = this.canvas.width;
+      c.canvas.height = this.canvas.height;
+    }
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.globalCompositeOperation = 'source-over';
+    c.globalAlpha = 1;
+    c.clearRect(0, 0, c.canvas.width, c.canvas.height);
+    return c;
+  }
+
+  /** Draws a layer's content into the scratch canvas. Returns false when there is nothing to draw. */
+  private renderContent(layer: Layer, t: number, localT: number, localDuration: number, playing: boolean): boolean {
+    const { sctx } = this;
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    sctx.globalCompositeOperation = 'source-over';
+    sctx.globalAlpha = 1;
+    sctx.setTransform(1, 0, 0, 1, 0, 0);
+    sctx.clearRect(0, 0, w, h);
+    if (isGenerator(layer.kind)) {
+      const params = evaluateParams(layer.params, layer.tracks, t);
+      sctx.save();
+      try {
+        GENERATORS[layer.kind].draw(sctx, w, h, { t: localT, duration: localDuration }, params, this.cache(layer.id));
+      } catch (e) {
+        console.warn('Generator failed', layer.kind, e);
+      }
+      sctx.restore();
+      return true;
+    }
+    const src = this.media.get(layer);
+    if (!src) return false;
+    src.update(localT, playing, layer);
+    const d = src.drawable;
+    if (!d) return false;
+    const r = fitRect(src.width, src.height, w, h, layer.fit);
+    try {
+      sctx.drawImage(d, r.x, r.y, r.w, r.h);
+    } catch {
+      // Video frames can be unavailable briefly while seeking.
+    }
+    return true;
+  }
+
+  /** Draws the scratch canvas onto target with the layer's opacity and motion. */
+  private stamp(target: CanvasRenderingContext2D, layer: Layer, opacity: number, localT: number, localDuration: number, op: GlobalCompositeOperation) {
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    const mo = evaluateMotion(layer.motion, localT, localDuration);
+    target.globalCompositeOperation = op;
+    if (isIdentity(mo)) {
+      target.globalAlpha = opacity;
+      target.drawImage(this.scratch, 0, 0);
+    } else if (mo.alpha > 0 && mo.reveal > 0) {
+      target.save();
+      target.globalAlpha = opacity * mo.alpha;
+      if (mo.reveal < 1) {
+        target.beginPath();
+        const rw = w * mo.reveal;
+        const rh = h * mo.reveal;
+        if (mo.revealFrom === 'left') target.rect(0, 0, rw, h);
+        else if (mo.revealFrom === 'right') target.rect(w - rw, 0, rw, h);
+        else if (mo.revealFrom === 'top') target.rect(0, 0, w, rh);
+        else target.rect(0, h - rh, w, rh);
+        target.clip();
+      }
+      const px = mo.px * w;
+      const py = mo.py * h;
+      target.translate(px + mo.tx * w, py + mo.ty * h);
+      if (mo.rot) target.rotate(mo.rot);
+      target.scale(mo.sx, mo.sy);
+      target.translate(-px, -py);
+      target.drawImage(this.scratch, 0, 0);
+      target.restore();
+    }
+    target.globalAlpha = 1;
+  }
+
   render(surface: Surface, t: number, duration: number, playing: boolean) {
-    const { ctx, sctx, scratch } = this;
+    const { ctx } = this;
     const w = this.canvas.width;
     const h = this.canvas.height;
     ctx.globalCompositeOperation = 'source-over';
@@ -104,63 +194,31 @@ export class SurfaceCompositor {
       ctx.fillStyle = rgba(m.baseColor, m.baseOpacity);
       ctx.fillRect(0, 0, w, h);
     }
-    for (const layer of surface.layers) {
+    const layers = surface.layers;
+    layers.forEach((layer, i) => {
+      // A layer used as the matte of the one above is not drawn by itself.
+      if (layers[i + 1]?.matte) return;
       const { visible, opacity, localT, localDuration } = layerState(layer, t, duration);
-      if (!visible || opacity <= 0) continue;
-      sctx.globalCompositeOperation = 'source-over';
-      sctx.globalAlpha = 1;
-      sctx.setTransform(1, 0, 0, 1, 0, 0);
-      sctx.clearRect(0, 0, w, h);
-      if (isGenerator(layer.kind)) {
-        const params = evaluateParams(layer.params, layer.tracks, t);
-        sctx.save();
-        try {
-          GENERATORS[layer.kind].draw(sctx, w, h, { t: localT, duration: localDuration }, params, this.cache(layer.id));
-        } catch (e) {
-          console.warn('Generator failed', layer.kind, e);
-        }
-        sctx.restore();
-      } else {
-        const src = this.media.get(layer);
-        if (!src) continue;
-        src.update(localT, playing, layer);
-        const d = src.drawable;
-        if (!d) continue;
-        const r = fitRect(src.width, src.height, w, h, layer.fit);
-        try {
-          sctx.drawImage(d, r.x, r.y, r.w, r.h);
-        } catch {
-          // Video frames can be unavailable briefly while seeking.
-        }
+      if (!visible || opacity <= 0) return;
+      const matte = i > 0 ? layer.matte : null;
+      if (!matte) {
+        if (this.renderContent(layer, t, localT, localDuration, playing)) this.stamp(ctx, layer, opacity, localT, localDuration, BLEND[layer.blend] ?? 'source-over');
+        return;
       }
-      const mo = evaluateMotion(layer.motion, localT, localDuration);
+      // Track matte: layer → A, matte → B, then keep A where B is (or isn't) opaque.
+      if (!this.renderContent(layer, t, localT, localDuration, playing)) return;
+      const a = this.matteCtx('A');
+      this.stamp(a, layer, opacity, localT, localDuration, 'source-over');
+      const b = this.matteCtx('B');
+      const ml = layers[i - 1];
+      const ms = layerState(ml, t, duration);
+      if (ms.visible && ms.opacity > 0 && this.renderContent(ml, t, ms.localT, ms.localDuration, playing)) this.stamp(b, ml, ms.opacity, ms.localT, ms.localDuration, 'source-over');
+      a.globalCompositeOperation = matte === 'invert' ? 'destination-out' : 'destination-in';
+      a.drawImage(b.canvas, 0, 0);
       ctx.globalCompositeOperation = BLEND[layer.blend] ?? 'source-over';
-      if (isIdentity(mo)) {
-        ctx.globalAlpha = opacity;
-        ctx.drawImage(scratch, 0, 0);
-      } else if (mo.alpha > 0 && mo.reveal > 0) {
-        ctx.save();
-        ctx.globalAlpha = opacity * mo.alpha;
-        if (mo.reveal < 1) {
-          ctx.beginPath();
-          const rw = w * mo.reveal;
-          const rh = h * mo.reveal;
-          if (mo.revealFrom === 'left') ctx.rect(0, 0, rw, h);
-          else if (mo.revealFrom === 'right') ctx.rect(w - rw, 0, rw, h);
-          else if (mo.revealFrom === 'top') ctx.rect(0, 0, w, rh);
-          else ctx.rect(0, h - rh, w, rh);
-          ctx.clip();
-        }
-        const px = mo.px * w;
-        const py = mo.py * h;
-        ctx.translate(px + mo.tx * w, py + mo.ty * h);
-        if (mo.rot) ctx.rotate(mo.rot);
-        ctx.scale(mo.sx, mo.sy);
-        ctx.translate(-px, -py);
-        ctx.drawImage(scratch, 0, 0);
-        ctx.restore();
-      }
-    }
+      ctx.globalAlpha = 1;
+      ctx.drawImage(a.canvas, 0, 0);
+    });
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
   }
@@ -195,7 +253,7 @@ export class SurfaceCompositor {
         src.update(localT, playing, layer);
         k = `${layer.assetId}:${src.frameKey()}`;
       }
-      key += `|${layer.id}:${Math.round(opacity * 1000)}:${layer.blend}:${layer.fit}:${k}:${motionKey(evaluateMotion(layer.motion, localT, localDuration))}`;
+      key += `|${layer.id}:${Math.round(opacity * 1000)}:${layer.blend}:${layer.fit}:${layer.matte ?? ''}:${k}:${motionKey(evaluateMotion(layer.motion, localT, localDuration))}`;
     }
     return key;
   }
@@ -209,5 +267,6 @@ export class SurfaceCompositor {
     this.caches.clear();
     this.canvas.width = this.canvas.height = 0;
     this.scratch.width = this.scratch.height = 0;
+    for (const c of [this.matteA, this.matteB]) if (c) c.canvas.width = c.canvas.height = 0;
   }
 }

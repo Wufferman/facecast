@@ -194,3 +194,22 @@ describe('uploaded fonts', () => {
     expect(docToSetup(r.doc).surfaces[0].layers[0].params?.font).toBe('Brand.woff2');
   });
 });
+
+describe('masks', () => {
+  it('apply a track matte from a setup and round-trip it', () => {
+    const d = doc();
+    const s = docToSetup(d);
+    s.surfaces[0].layers = [
+      { name: 'Circle', kind: 'shape', params: { shape: 'ellipse', w: 0 }, keyframes: { 'p.w': [{ t: 0, v: 0 }, { t: 1, v: 250 }] } },
+      { name: 'Content', kind: 'gradient', matte: 'alpha' },
+      // The first layer has nothing below it: a matte there is dropped.
+    ];
+    const r = applySetup(d, s, ctx);
+    expect(r.errors).toEqual([]);
+    expect(r.doc.surfaces[0].layers.map((l) => l.matte ?? null)).toEqual([null, 'alpha']);
+    expect(docToSetup(r.doc).surfaces[0].layers[1].matte).toBe('alpha');
+    const bad = docToSetup(d);
+    bad.surfaces[0].layers = [{ name: 'Only', kind: 'gradient', matte: 'invert' }];
+    expect(applySetup(d, bad, ctx).doc.surfaces[0].layers[0].matte).toBeUndefined();
+  });
+});

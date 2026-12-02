@@ -66,6 +66,8 @@ export interface SetupLayer {
   opacity?: number;
   blend?: BlendMode;
   fit?: FitMode;
+  /** Track matte: the layer directly below (previous in the array) shapes this one and is not drawn itself. */
+  matte?: 'alpha' | 'invert' | null;
   /** Media layers only: the name of an asset already in the project. */
   asset?: string;
   params?: Record<string, KeyValue>;
@@ -211,6 +213,7 @@ export function docToSetup(doc: Doc): Setup {
         visible: l.visible,
         opacity: l.opacity,
         blend: l.blend,
+        ...(l.matte ? { matte: l.matte } : {}),
         fit: l.fit,
         ...(l.assetId ? { asset: assetName(l.assetId) } : {}),
         params: fontNamesOut(l.params),
@@ -268,6 +271,7 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 **Layer**:
 - \`name\`, \`kind\` (a generator below, or a media kind "image" | "video" | "gif" | "lottie" — media only with \`asset\` set to an existing asset name; you cannot add new files).
 - \`visible\` (bool), \`opacity\` (0–1), \`blend\` ("normal" | "multiply" | "screen" | "overlay" | "lighten" | "darken" | "add" | "difference"), \`fit\` ("fit" | "fill" | "stretch", media).
+- \`matte\` (optional): "alpha" shows this layer only inside the layer directly below it (the previous entry in \`layers\`); "invert" shows it only outside. That layer below then works as a mask and is not drawn itself. Use it for reveals (a shape growing under an image), wipes, cut-outs and screen-in-screen (a rounded rect under a video).
 - \`params\`: generator parameters (below). Omitted params use the default.
 - \`span\`: when the layer is active, \`{ "start": s, "end": s, "fadeIn": s, "fadeOut": s }\`, or null for the whole timeline. Inside the span the generator's own clock starts at 0 (typewriter text starts typing, progress starts filling).
 - \`keyframes\`: { "<track>": [ { "t": seconds, "v": value, "ease": "${EASES.join('" | "')}" } ] }. Tracks: "visible" (bool), "opacity" (0–1), "p.<param>" for animatable params (numbers, colours, booleans). Keys use timeline time; "ease" shapes the change towards the next key.
@@ -296,6 +300,8 @@ ${MOTION_TYPES.map((t) => `  - \`${t}\` (${MOTION_INFO[t].group.toLowerCase()}):
   - gauge / dial: shape "arc" (sweep 270, start -135) + shape "line" as a needle with \`p.rotation\` keyframed; tick marks with several short lines.
   - logo or signature that draws itself: path with \`p.draw\` keyframed 0 → 100.
   - list / settings screen: repeat rect + label + icon rows at increasing y.
+  - circular reveal: shape "ellipse" with \`p.w\`/\`p.h\` keyframed from 0 to 250, then the content layer above it with \`"matte": "alpha"\`.
+  - text filled with video or a gradient: label below, the video/gradient layer above with \`"matte": "alpha"\`.
   - LED matrix / LCD feel: pattern "dots" or "scanlines" over content with blend "multiply"; sheen: pattern "stripes" with low-alpha colour and speed.
 - Colours accept alpha as #rrggbbaa (e.g. "#ffffff33").
 - Example layers for a call screen:
@@ -703,6 +709,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
         visible: typeof sl.visible === 'boolean' ? sl.visible : true,
         opacity: clamp(sl.opacity, 0, 1, 1),
         blend: BLENDS.includes(sl.blend as BlendMode) ? (sl.blend as BlendMode) : 'normal',
+        ...(layers.length > 0 && (sl.matte === 'alpha' || sl.matte === 'invert') ? { matte: sl.matte } : {}),
         fit: FITS.includes(sl.fit as FitMode) ? (sl.fit as FitMode) : kind === 'image' ? 'fit' : 'fill',
         assetId,
         params,
@@ -737,7 +744,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       else {
         // Compare everything except ids to see whether anything else changed.
         const strip = (x: { layers: Layer[]; tracks: Tracks; material: unknown; uv: unknown; visible: boolean; resolution: number }) =>
-          JSON.stringify([x.material, x.uv, x.visible, x.resolution, x.layers.map((l) => [l.name, l.kind, l.visible, l.opacity, l.blend, l.fit, l.assetId ?? null, Object.entries(l.params).sort(), l.span ?? null, l.motion ?? [], Object.entries(l.tracks).sort().map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])])]), Object.fromEntries(Object.entries(x.tracks).map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])]))]);
+          JSON.stringify([x.material, x.uv, x.visible, x.resolution, x.layers.map((l) => [l.name, l.kind, l.visible, l.opacity, l.blend, l.matte ?? null, l.fit, l.assetId ?? null, Object.entries(l.params).sort(), l.span ?? null, l.motion ?? [], Object.entries(l.tracks).sort().map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])])]), Object.fromEntries(Object.entries(x.tracks).map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])]))]);
         if (strip(existing) !== strip({ layers, tracks: surfTracks, material, uv, visible: typeof ss.visible === 'boolean' ? ss.visible : true, resolution: [256, 512, 1024, 2048].includes(Number(ss.resolution)) ? Number(ss.resolution) : existing.resolution }))
           summary.push(`"${name}": settings updated`);
       }
