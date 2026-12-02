@@ -283,6 +283,18 @@ test('adds a second 3D object, parents it and animates them together; HTML expor
   });
   // The attached speaker follows the main object's motion.
   expect(worldX[1] - worldX[0]).toBeGreaterThan(0.5);
+  // Handles and keyboard nudge edit the selected object; animated channels get a key.
+  await page.evaluate(() => {
+    const api = (window as any).__facecast;
+    api.ui().set({ selectedObjectId: api.doc().objects[1].id });
+    api.playhead.setState({ playing: false, time: 0 });
+  });
+  await expect(page.getByTestId('gizmo-translate')).toBeVisible();
+  await page.getByTestId('gizmo-rotate').click();
+  const before = await page.evaluate(() => (window as any).__facecast.doc().objects[1].position[0]);
+  await page.keyboard.press('Alt+Shift+ArrowRight');
+  const after = await page.evaluate(() => (window as any).__facecast.doc().objects[1].position[0]);
+  expect(after - before).toBeCloseTo(0.1, 5);
   // Surfaces can live on the second object.
   const part = await page.evaluate(() => {
     const api = (window as any).__facecast;

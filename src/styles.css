@@ -1216,3 +1216,20 @@ pre.snippet {
   padding: 5px 10px;
   font-weight: 500;
 }
+.hud-gizmo {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  padding: 4px 4px 4px 10px;
+  background: #0b0f18e8;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+}
+.hud-gizmo .icon-btn {
+  font-size: 16px;
+  line-height: 1;
+}

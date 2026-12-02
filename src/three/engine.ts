@@ -268,6 +268,8 @@ export class Engine {
   dragging = false;
   /** True while a held interaction renders at the reduced interaction resolution. */
   lowRes = false;
+  /** Editor helpers (transform handles) that never appear in exports. */
+  editorOnly = new Set<THREE.Object3D>();
   /** Edit view: frames skip the post-processing chain (see PostFX.renderDirect). */
   editMode = false;
 
@@ -748,10 +750,14 @@ export class Engine {
       gl.info.autoReset = false;
       gl.info.reset();
     }
+    const hidden: THREE.Object3D[] = [];
+    if (this.exporting) for (const o of this.editorOnly) if (o.visible) hidden.push(o);
+    for (const o of hidden) o.visible = false;
     // Edit view: draw straight to the screen. Exports always take the full pipeline.
     if (this.postfx && this.editMode && !this.exporting) this.postfx.renderDirect();
     else if (this.postfx) this.postfx.render();
     else if (gl && this.scene && this.camera) gl.render(this.scene, this.camera);
+    for (const o of hidden) o.visible = true;
     this.stats.renders++;
     if (gl) {
       this.stats.calls = gl.info.render.calls;

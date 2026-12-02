@@ -1,5 +1,6 @@
 import type { Doc, LayerKind, SampleId } from './types';
-import { useDoc, keyAt } from './state/store';
+import { useDoc, keyAt, upsertKey } from './state/store';
+import { objectTransformAt } from './three/sceneObject';
 import { useUI } from './state/ui';
 import { usePlayhead } from './state/playhead';
 import { createAsset, getAssetBlob, putAsset, clearAssets } from './state/assets';
@@ -16,6 +17,50 @@ import { uid } from './core/ids';
 import { downloadBlob } from './export/download';
 
 const toast = (t: string, k?: 'info' | 'error' | 'success') => useUI.getState().toast(t, k);
+
+export type ObjectChannel = 'px' | 'py' | 'pz' | 'rx' | 'ry' | 'rz' | 'scale';
+
+/**
+ * Sets transform channels of an object. Channels that are animated get a key at the
+ * playhead (auto-key); the others change the object's base value. Unchanged values are
+ * skipped, so dragging along one axis never adds keys to the others.
+ */
+export function setObjectTransform(id: string, values: Partial<Record<ObjectChannel, number>>) {
+  const t = usePlayhead.getState().time;
+  const doc = useDoc.getState().doc;
+  const obj = doc.objects.find((o) => o.id === id);
+  if (!obj) return;
+  const now = objectTransformAt(obj, t);
+  const current: Record<ObjectChannel, number> = {
+    px: now.position[0], py: now.position[1], pz: now.position[2],
+    rx: now.rotation[0], ry: now.rotation[1], rz: now.rotation[2],
+    scale: now.scale,
+  };
+  const changed = (Object.entries(values) as [ObjectChannel, number][]).filter(([ch, v]) => Number.isFinite(v) && Math.abs(v - current[ch]) > 1e-6);
+  if (!changed.length) return;
+  useDoc.getState().mutate((d) => {
+    const o = d.objects.find((x) => x.id === id);
+    if (!o) return;
+    for (const [ch, v] of changed) {
+      if (o.tracks[ch]?.length) o.tracks[ch] = upsertKey(o.tracks[ch], t, v, d.timeline.fps);
+      else if (ch === 'scale') o.scale = v;
+      else if (ch[0] === 'p') o.position['xyz'.indexOf(ch[1])] = v;
+      else o.rotation['xyz'.indexOf(ch[1])] = v;
+    }
+  });
+}
+
+/** Moves the selected object by a small step (keyboard nudge). */
+export function nudgeSelectedObject(axis: 'x' | 'y' | 'z', delta: number) {
+  const doc = useDoc.getState().doc;
+  const id = useUI.getState().selectedObjectId;
+  const obj = doc.objects.find((o) => o.id === id);
+  if (!obj || doc.objects.length < 2) return false;
+  const now = objectTransformAt(obj, usePlayhead.getState().time);
+  const ch = `p${axis}` as ObjectChannel;
+  setObjectTransform(obj.id, { [ch]: now.position['xyz'.indexOf(axis)] + delta });
+  return true;
+}
 
 export async function loadSample(id: SampleId, withDemo = true) {
   const doc = sampleDoc(id);

@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useReducer, useRef } from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
+import { OrbitControls, TransformControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { engine, type MeshRef } from './engine';
 import { setLoaderRenderer } from './loaders';
@@ -14,6 +14,7 @@ import { combineSelection, floodFill } from '../core/meshGraph';
 import { advancePlayback } from '../core/timeline';
 import type { Doc, SurfacePart } from '../types';
 import { useQuality } from './quality';
+import { setObjectTransform } from '../actions';
 
 /** Creates the stage + post-processing for this renderer and keeps them in sync with the document. */
 function SceneSetup() {
@@ -295,6 +296,57 @@ function ModelPrimitive() {
   return <primitive object={engine.pivot} onClick={onClick} />;
 }
 
+const R2D = 180 / Math.PI;
+
+/**
+ * Move / rotate / scale handle on the selected object (only with several objects).
+ * Edits go through setObjectTransform, so animated channels get a key at the playhead.
+ */
+function ObjectGizmo() {
+  const selectedId = useUI((s) => s.selectedObjectId);
+  const mode = useUI((s) => s.gizmoMode);
+  const count = useDoc((s) => s.doc.objects.length);
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    const off = engine.onChange(rerender);
+    return () => {
+      off();
+    };
+  }, []);
+  const ref = useRef<THREE.Object3D>(null);
+  const entry = selectedId ? engine.objects.get(selectedId) : undefined;
+  const root = entry?.model ? entry.root : undefined;
+  useEffect(() => {
+    const c = ref.current;
+    if (!c || !root) return;
+    engine.editorOnly.add(c);
+    const onDrag = (e: { value: unknown }) => {
+      engine.dragging = !!e.value;
+      engine.invalidate();
+    };
+    c.addEventListener('dragging-changed' as never, onDrag as never);
+    return () => {
+      engine.editorOnly.delete(c);
+      c.removeEventListener('dragging-changed' as never, onDrag as never);
+      engine.dragging = false;
+    };
+  }, [root]);
+  if (!root || count < 2 || !selectedId) return null;
+  const commit = () => {
+    if (mode === 'translate') setObjectTransform(selectedId, { px: root.position.x, py: root.position.y, pz: root.position.z });
+    else if (mode === 'rotate') setObjectTransform(selectedId, { rx: root.rotation.x * R2D, ry: root.rotation.y * R2D, rz: root.rotation.z * R2D });
+    else {
+      // Uniform scale: follow whichever axis handle moved the most.
+      const o = useDoc.getState().doc.objects.find((x) => x.id === selectedId);
+      const base = root.scale.toArray().reduce((best, v) => (Math.abs(v - (o?.scale ?? 1)) > Math.abs(best - (o?.scale ?? 1)) ? v : best), root.scale.x);
+      root.scale.setScalar(base);
+      setObjectTransform(selectedId, { scale: Math.max(0.01, base) });
+    }
+    engine.invalidate();
+  };
+  return <TransformControls ref={ref as never} object={root} mode={mode} size={0.75} onObjectChange={commit} onChange={() => engine.invalidate()} />;
+}
+
 export function Viewer() {
   const background = useDoc((s) => s.doc.scene.background);
   const maxDpr = useQuality((s) => s.profile.maxDpr);
@@ -314,6 +366,7 @@ export function Viewer() {
         <SceneSetup />
         <ModelPrimitive />
         <Controls />
+        <ObjectGizmo />
         <Driver />
       </Canvas>
     </div>

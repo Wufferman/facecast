@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { PROFILES, useQuality } from '../three/quality';
 import { useUI } from '../state/ui';
-import { openFiles, createSurfaceFromSelection, addCameraKey } from '../actions';
+import { openFiles, createSurfaceFromSelection, addCameraKey, nudgeSelectedObject } from '../actions';
 import { useDoc, undo, redo } from '../state/store';
 import { usePlayhead } from '../state/playhead';
 import { engine } from '../three/engine';
@@ -117,6 +117,33 @@ function PerfHUD() {
   );
 }
 
+/** Move / Rotate / Scale switch, shown while an object's handle is in the viewport. */
+function GizmoBar() {
+  const mode = useUI((s) => s.gizmoMode);
+  const selected = useUI((s) => s.selectedObjectId);
+  const objects = useDoc((s) => s.doc.objects);
+  const obj = objects.find((o) => o.id === selected);
+  if (!obj || objects.length < 2) return null;
+  const btn = (m: typeof mode, label: string, key: string) => (
+    <button className={mode === m ? 'on' : ''} onClick={() => useUI.getState().set({ gizmoMode: m })} title={`${label} (${key})`} data-testid={`gizmo-${m}`}>
+      {label}
+    </button>
+  );
+  return (
+    <div className="hud-gizmo">
+      <span className="muted small ellipsis">{obj.name}</span>
+      <div className="segmented">
+        {btn('translate', 'Move', 'W')}
+        {btn('rotate', 'Rotate', 'E')}
+        {btn('scale', 'Scale', 'R')}
+      </div>
+      <button className="icon-btn" title="Deselect object" onClick={() => useUI.getState().set({ selectedObjectId: null })} aria-label="Deselect object">
+        ×
+      </button>
+    </div>
+  );
+}
+
 export function ViewportHUD() {
   const loading = useUI((s) => s.loading);
   const hover = useUI((s) => s.hoverInfo);
@@ -128,6 +155,7 @@ export function ViewportHUD() {
     <>
       <SceneButtons />
       <PerfHUD />
+      <GizmoBar />
       {count > 0 && (
         <div className="hud-selection">
           <span>
@@ -164,6 +192,8 @@ const SHORTCUTS: [string, string][] = [
   ['Esc', 'Clear selection / close dialog'],
   ['F', 'Frame the model'],
   ['V', 'Switch between Edit (fast) and Preview (full quality)'],
+  ['W / E / R', 'Move / rotate / scale handle on the selected object'],
+  ['Alt + arrows', 'Nudge the selected object (←/→ X, ↑/↓ Y, Shift+↑/↓ Z)'],
   ['C', 'Add camera key at the playhead'],
   ['Home / End', 'Jump to start / end'],
   ['← / →', 'Step one frame'],
@@ -245,6 +275,16 @@ export function useShortcuts() {
       const ph = usePlayhead.getState();
       const doc = useDoc.getState().doc;
       const ui = useUI.getState();
+      // Alt + arrows nudge the selected object: ←/→ X, ↑/↓ Y, Shift+↑/↓ Z. Ctrl is taken by the OS
+      // on some systems, so the step is 0.01, or 0.1 with Shift on ←/→.
+      if (e.altKey && e.key.startsWith('Arrow')) {
+        const sign = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : -1;
+        const horizontal = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
+        const axis = horizontal ? 'x' : e.shiftKey ? 'z' : 'y';
+        const step = horizontal && e.shiftKey ? 0.1 : 0.01;
+        if (nudgeSelectedObject(axis, sign * (axis === 'z' ? -1 : 1) * step)) e.preventDefault();
+        return;
+      }
       switch (e.key) {
         case ' ':
           e.preventDefault();
@@ -272,6 +312,18 @@ export function useShortcuts() {
         case 'c':
         case 'C':
           addCameraKey();
+          break;
+        case 'w':
+        case 'W':
+          ui.set({ gizmoMode: 'translate' });
+          break;
+        case 'e':
+        case 'E':
+          ui.set({ gizmoMode: 'rotate' });
+          break;
+        case 'r':
+        case 'R':
+          ui.set({ gizmoMode: 'scale' });
           break;
         case 'Home':
           usePlayhead.setState({ time: 0, playing: false });

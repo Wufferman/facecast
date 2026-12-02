@@ -21,6 +21,8 @@ interface UIState {
   selectedCameraKey: string | null;
   selectedScene: string | null;
   selectedObjectId: string | null;
+  /** Handle shown on the selected object in the viewport. */
+  gizmoMode: 'translate' | 'rotate' | 'scale';
   exportOpen: ExportTab | null;
   helpOpen: boolean;
   aiOpen: boolean;
@@ -48,6 +50,7 @@ export const useUI = create<UIState>((set, get) => ({
   selectedCameraKey: null,
   selectedScene: null,
   selectedObjectId: null,
+  gizmoMode: 'translate',
   exportOpen: null,
   helpOpen: false,
   aiOpen: false,
