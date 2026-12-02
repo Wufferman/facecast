@@ -485,6 +485,7 @@ export class FacecastViewerElement extends HTMLElement {
     try {
       if (modes.includes('webxr') && (await webxrSupported())) {
         this.presentingAR = true;
+        this.engine.culling = false;
         this.xrOverlay.classList.add('active');
         await runWebXR(this.engine, this.doc, this.renderer, this.scene, this.camera, arHeight, {
           overlay: this.xrOverlay,
@@ -504,6 +505,7 @@ export class FacecastViewerElement extends HTMLElement {
       this.dispatch('ar-status', { status: 'failed', reason: (e as Error).message });
     } finally {
       this.presentingAR = false;
+      if (this.engine) this.engine.culling = true;
       this.xrOverlay.classList.remove('active');
       this.updateLoop();
       this.dirty = true;

@@ -198,3 +198,20 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   frames entirely.
 - Result in the test environment (software GL, small viewport): during playback JS time
   23% → 9% and texture-upload time −78%; the remaining cost is GPU rendering, now capped.
+
+## Skipping what the viewer can't see
+- **Surface visibility culling.** Each overlay keeps a bounding sphere, an area-weighted normal and
+  a normal "cone". A Surface outside the camera frustum, or facing away for all of its faces, is not
+  composited or uploaded at all; it catches up the moment it comes into view. Curved surfaces
+  wider than 90° are never culled by facing. Exports and AR (different camera) skip culling.
+- **Screen-space texture size.** Live texture size follows the Surface's projected size
+  (≈1.3 texels per device pixel, power of two, 64 up to the quality profile and the Surface's
+  max): it grows immediately when zooming in and shrinks only after a 4× drop.
+- **Bloom only when something glowing is in view.** The bloom passes are skipped when no
+  visible Surface has emissive strength near the bloom threshold.
+- **10 fps behind dialogs** (Export, Help).
+- Measured (software GL, small viewport, Balanced): device seen from behind — JS 19% → 4%,
+  texture uploads 48 → 5 per second; zoomed far out — JS 22% → 6% with 128 px instead of 1024 px
+  textures; Export dialog open — main thread 100% → 61%.
+- Not done: per-object GPU occlusion queries. With a handful of meshes, three.js's front-to-back
+  opaque sorting plus the GPU's early depth test already avoid shading hidden pixels.

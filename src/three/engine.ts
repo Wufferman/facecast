@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Doc, ModelSource, SceneSettings, Surface, SurfacePart } from '../types';
 import { buildTriangleGraph, type TriangleGraph } from '../core/meshGraph';
-import { evaluateCamera, type CameraPose } from '../core/timeline';
+import { evaluateCamera, trackOr, type CameraPose } from '../core/timeline';
 import { MediaRegistry } from '../content/media';
 import { assetResolver, getAssetBlob } from '../state/assets';
 
@@ -34,10 +34,45 @@ function loadBvh(): Promise<void> {
   return bvhReady;
 }
 
+/** Per-overlay data for visibility tests, in the overlay's local space. */
+interface CullInfo {
+  center: THREE.Vector3;
+  radius: number;
+  /** Area-weighted average normal. */
+  normal: THREE.Vector3;
+  /** sin of the largest angle between any face normal and `normal` (>1 = never back-facing). */
+  sinCone: number;
+}
+
 interface SurfaceEntry {
   visual: SurfaceVisual;
   geomKey: string;
   overlays: THREE.Mesh[];
+  cull: CullInfo[];
+  /** Screen-space texture size currently in use (with hysteresis). */
+  lodRes: number;
+}
+
+function cullInfo(g: THREE.BufferGeometry): CullInfo {
+  g.computeBoundingSphere();
+  const pos = g.getAttribute('position');
+  const sum = new THREE.Vector3();
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  const faces: THREE.Vector3[] = [];
+  for (let i = 0; i + 2 < pos.count; i += 3) {
+    a.fromBufferAttribute(pos, i);
+    b.fromBufferAttribute(pos, i + 1);
+    c.fromBufferAttribute(pos, i + 2);
+    const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+    sum.add(n);
+    if (faces.length < 4096 && n.lengthSq() > 0) faces.push(n.normalize());
+  }
+  const normal = sum.lengthSq() > 0 ? sum.normalize() : new THREE.Vector3(0, 0, 1);
+  let minDot = 1;
+  for (const f of faces) minDot = Math.min(minDot, f.dot(normal));
+  // Beyond 90° some face can always see the camera: never cull by facing.
+  const sinCone = minDot <= 0 ? 2 : Math.sqrt(1 - minDot * minDot);
+  return { center: g.boundingSphere!.center.clone(), radius: g.boundingSphere!.radius, normal, sinCone };
 }
 
 export interface ControlsLike {
@@ -129,6 +164,41 @@ export class Engine {
   /** Frames left to render even if nothing else changed (render-on-demand). */
   private pendingFrames = 2;
   private shadowKey = '';
+  /** Skip work for Surfaces the camera can't see. Off during AR (the XR camera differs). */
+  culling = true;
+  private frustum = new THREE.Frustum();
+  private projScreen = new THREE.Matrix4();
+  private tmpV = new THREE.Vector3();
+  private tmpN = new THREE.Vector3();
+  private tmpC = new THREE.Vector3();
+  private tmpV2 = new THREE.Vector2();
+
+  /**
+   * Is any part of this Surface in view and facing the camera? Returns its projected
+   * diameter in device pixels (0 when not visible).
+   */
+  private surfaceScreenSize(entry: SurfaceEntry, bufferHeight: number): number {
+    const cam = this.camera!;
+    let best = 0;
+    entry.overlays.forEach((o, i) => {
+      const info = entry.cull[i];
+      if (!info || !o.visible) return;
+      const center = this.tmpC.copy(info.center).applyMatrix4(o.matrixWorld);
+      const scale = o.matrixWorld.getMaxScaleOnAxis();
+      const radius = info.radius * scale;
+      if (!this.frustum.intersectsSphere(new THREE.Sphere(center, radius))) return;
+      const toCam = this.tmpV.copy(cam.position).sub(center);
+      const dist = Math.max(1e-6, toCam.length());
+      if (info.sinCone <= 1) {
+        const n = this.tmpN.copy(info.normal).transformDirection(o.matrixWorld);
+        // Facing away for every face (with a margin for perspective across the Surface).
+        if (n.dot(toCam.divideScalar(dist)) < -(info.sinCone + radius / dist)) return;
+      }
+      const px = ((2 * radius) / (2 * Math.max(dist - radius, 1e-3) * Math.tan(((cam.fov / 2) * Math.PI) / 180))) * bufferHeight;
+      best = Math.max(best, px);
+    });
+    return best;
+  }
   /** Current pixel-ratio cap; lowered/raised by adaptive resolution while playing. */
   dprCap = PROFILES.high.maxDpr;
   /** True while the user drags the camera. */
@@ -339,7 +409,7 @@ export class Engine {
       for (const l of s.layers) layerIds.add(l.id);
       let entry = this.surfaces.get(s.id);
       if (!entry) {
-        entry = { visual: new SurfaceVisual(this.media), geomKey: '', overlays: [] };
+        entry = { visual: new SurfaceVisual(this.media), geomKey: '', overlays: [], cull: [], lodRes: 0 };
         this.surfaces.set(s.id, entry);
       }
       const key = `${this.modelVersion}|${partsKey(s.parts)}|${JSON.stringify(s.uv)}`;
@@ -354,6 +424,8 @@ export class Engine {
           const { parts, aspect } = buildSurfaceGeometry(s.parts, this.meshes, this.pivot, s.uv, 1);
           entry.visual.setAspect(aspect);
           entry.visual.autoRes = autoResolution(parts.map((p) => ({ geometry: p.geometry, mesh: this.meshes[p.meshKey] })));
+          entry.cull = parts.map((p) => cullInfo(p.geometry));
+          entry.lodRes = 0;
           for (const p of parts) {
             const mesh = new THREE.Mesh(p.geometry, entry.visual.material);
             mesh.name = `facecast-surface_${s.name}`;
@@ -476,19 +548,46 @@ export class Engine {
       this.shadowKey = shadowKey;
       this.gl.shadowMap.needsUpdate = true;
     }
-    // Live preview: cap surface texture size and redraw rate to the quality profile.
-    const surfaceT = full || !opts.playing ? t : Math.floor(t * this.profile.surfaceFps) / this.profile.surfaceFps;
-    const maxRes = full ? PROFILES.high.surfaceRes : this.profile.surfaceRes;
-    for (const s of doc.surfaces) {
-      const visual = this.surfaces.get(s.id)?.visual;
-      if (!visual) continue;
-      visual.maxTextureSize = maxRes;
-      visual.update(s, surfaceT, duration, opts.playing, full);
-    }
+    // Camera first: visibility below depends on where it ends up.
     if (opts.followCamera) {
       const pose = evaluateCamera(doc.cameraKeys, doc.shots, t);
       if (pose) this.applyPose(pose);
     }
+    // Live preview: cap surface texture size and redraw rate to the quality profile.
+    const surfaceT = full || !opts.playing ? t : Math.floor(t * this.profile.surfaceFps) / this.profile.surfaceFps;
+    const maxRes = full ? PROFILES.high.surfaceRes : this.profile.surfaceRes;
+    const cull = !full && this.culling && !!this.camera && !!this.gl;
+    let bufferHeight = 0;
+    if (cull) {
+      const cam = this.camera!;
+      cam.updateMatrixWorld();
+      this.pivot.updateMatrixWorld();
+      this.projScreen.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+      this.frustum.setFromProjectionMatrix(this.projScreen);
+      bufferHeight = this.gl!.getDrawingBufferSize(this.tmpV2).y;
+    }
+    let glowVisible = false;
+    const threshold = doc.scene.bloom.threshold;
+    for (const s of doc.surfaces) {
+      const entry = this.surfaces.get(s.id);
+      if (!entry) continue;
+      const visual = entry.visual;
+      visual.maxTextureSize = maxRes;
+      if (cull) {
+        const px = s.visible ? this.surfaceScreenSize(entry, bufferHeight) : 0;
+        // Not visible: don't composite or upload anything. It catches up when it reappears.
+        if (px <= 0) continue;
+        // Texture size follows the on-screen size: 1.3 texels per pixel, power of two,
+        // grows immediately, shrinks only after a 4× drop (avoids thrashing while zooming).
+        const want = Math.min(4096, Math.max(64, 2 ** Math.ceil(Math.log2(px * 1.3))));
+        if (want > entry.lodRes || want * 4 <= entry.lodRes) entry.lodRes = want;
+        visual.autoRes = entry.lodRes;
+        if (!glowVisible && trackOr(s.tracks, 'emissive', t, s.material.emissive) >= threshold * 0.6) glowVisible = true;
+      } else glowVisible = true;
+      visual.update(s, surfaceT, duration, opts.playing, full);
+    }
+    // Bloom only matters when something glowing is in view.
+    this.postfx?.setBloomActive(glowVisible || full);
   }
 
   async prepareFrame(doc: Doc, t: number) {

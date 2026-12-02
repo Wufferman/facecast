@@ -124,7 +124,9 @@ function Driver() {
     // Camera orbiting keeps 60 fps for smoothness. Skipped frames stay pending.
     const now = performance.now();
     const highQ = useQuality.getState().mode === 'high';
-    const fpsCap = engine.dragging ? 60 : ph.playing ? (highQ ? 60 : Math.min(60, Math.max(24, doc.timeline.fps))) : 30;
+    // Behind the Export/Help dialogs the viewport is barely visible: 10 fps is plenty.
+    const covered = !!ui.exportOpen || ui.helpOpen;
+    const fpsCap = covered ? 10 : engine.dragging ? 60 : ph.playing ? (highQ ? 60 : Math.min(60, Math.max(24, doc.timeline.fps))) : 30;
     if (now - last.rendered < 1000 / fpsCap - 2) {
       engine.invalidate(1);
       return;

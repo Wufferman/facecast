@@ -15,7 +15,8 @@ export class PostFX {
   tone: ToneMappingEffect;
   bloomPass: EffectPass;
   tonePass: EffectPass;
-  private bloomOn = true;
+  private bloomWanted = true;
+  private bloomActive = true;
 
   constructor(private renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
     renderer.toneMapping = THREE.NoToneMapping;
@@ -34,12 +35,17 @@ export class PostFX {
     this.bloom.intensity = s.bloom.strength;
     this.bloom.luminanceMaterial.threshold = s.bloom.threshold;
     (this.bloom.mipmapBlurPass as unknown as { radius: number }).radius = s.bloom.radius;
-    if (this.bloomOn !== s.bloom.enabled) {
-      this.bloomOn = s.bloom.enabled;
-      this.bloomPass.enabled = s.bloom.enabled;
-    }
+    this.bloomWanted = s.bloom.enabled;
+    this.bloomPass.enabled = this.bloomWanted && this.bloomActive;
     // ToneMappingEffect reads exposure from the renderer.
     this.renderer.toneMappingExposure = s.exposure;
+  }
+
+  /** Skips the bloom passes when nothing that could glow is visible. */
+  setBloomActive(active: boolean) {
+    if (active === this.bloomActive) return;
+    this.bloomActive = active;
+    this.bloomPass.enabled = this.bloomWanted && active;
   }
 
   /** Preview vs. export quality: MSAA samples and bloom resolution. */
