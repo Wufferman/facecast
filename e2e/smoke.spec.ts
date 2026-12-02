@@ -187,3 +187,27 @@ test('the viewport actually renders the model (not a blank frame)', async ({ pag
   // A blank or single-colour frame has no spread; the device on the gradient has plenty.
   expect(spread).toBeGreaterThan(60);
 });
+
+test('AI setup: copy a prompt, paste an answer, apply and undo', async ({ page }) => {
+  await openApp(page);
+  await page.getByTestId('ai-open').click();
+  await page.getByTestId('ai-request').fill('Make the LED blink red');
+  await page.locator('.ai-preview summary').click();
+  const prompt = (await page.locator('.ai-preview pre').textContent())!;
+  expect(prompt).toContain('Make the LED blink red');
+  // Act as the AI: take the current setup from the prompt and change it.
+  const current = JSON.parse(/## Current setup\n```json\n([\s\S]*?)\n```/.exec(prompt)![1]);
+  const led = current.surfaces.find((s: any) => s.name === 'Power LED');
+  led.layers = [{ name: 'Red blink', kind: 'blink', params: { color: '#ff3b30', on: 0.2, off: 0.3 } }];
+  current.surfaces.push({ name: 'Back', target: { mesh: 'Body', facing: 'back' }, layers: [{ name: 'Fill', kind: 'solid', params: { color: '#223366' } }] });
+  await page.getByTestId('ai-answer').fill('Sure!\n```json\n' + JSON.stringify(current) + '\n```\n- done');
+  await page.getByTestId('ai-check').click();
+  await expect(page.getByTestId('ai-result')).toContainText('New Surface "Back"');
+  await page.getByTestId('ai-apply').click();
+  const after = await page.evaluate(() => (window as any).__facecast.doc());
+  expect(after.surfaces.map((s: any) => s.name)).toContain('Back');
+  expect(after.surfaces.find((s: any) => s.name === 'Power LED').layers[0].params.color).toBe('#ff3b30');
+  await page.keyboard.press('Control+z');
+  const undone = await page.evaluate(() => (window as any).__facecast.doc());
+  expect(undone.surfaces.map((s: any) => s.name)).not.toContain('Back');
+});

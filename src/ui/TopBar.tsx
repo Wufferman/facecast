@@ -69,6 +69,9 @@ export function TopBar() {
       <div className="topbar-group">
         <IconButton icon="undo" title="Undo (Ctrl+Z)" onClick={undo} disabled={!canUndo} />
         <IconButton icon="redo" title="Redo (Ctrl+Shift+Z)" onClick={redo} disabled={!canRedo} />
+        <button className="btn" onClick={() => set({ aiOpen: true })} title="Let an AI agent design the effects: copy a prompt, paste the answer back" data-testid="ai-open">
+          <Icon name="wand" /> AI setup
+        </button>
         <IconButton icon="help" title="Help & shortcuts" onClick={() => set({ helpOpen: true })} />
         <a className="icon-btn" href="https://github.com/Wufferman/facecast" target="_blank" rel="noreferrer" title="Source on GitHub" aria-label="GitHub">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">

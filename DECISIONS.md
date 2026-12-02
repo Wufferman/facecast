@@ -232,3 +232,20 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   React components every frame.
 - **Performance overlay** (`?perf` or Scene & lighting → Performance stats): renders/s, CPU
   ms per frame, texture uploads, draw calls, triangles, visible surfaces, hidden parts, DPR.
+
+## AI setup assistant
+- **A JSON exchange format, not an API integration.** facecast never calls an AI service: it builds
+  a self-contained prompt the user pastes into whatever agent they use, and validates the reply.
+  No keys, no network, works with any model.
+- **`facecast-setup` covers everything except geometry and binary assets.** An AI can't pick
+  triangles, so new Surfaces target meshes by name, optionally filtered by facing direction
+  (front/back/left/right/top/bottom or a vector, with a tolerance). The prompt describes each
+  mesh by size, position and the share of area facing each way so the AI can choose sensibly.
+- **The reference section is generated from the generator registry**, so it can't drift from the
+  code: every kind, parameter, type, range, option and default is listed.
+- **The AI returns the complete setup** (simpler to reason about than patches); Surfaces are
+  matched by name so existing ones keep their faces and ids.
+- **Validation is forgiving but explicit:** values are clamped to their ranges, unknown params
+  and bad colours are dropped with a warning; unknown kinds, unknown meshes and duplicate names
+  are errors that block applying, with messages meant to be pasted back to the AI.
+- Applying is a single undo step.

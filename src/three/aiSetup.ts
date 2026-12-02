@@ -1,0 +1,134 @@
+import * as THREE from 'three';
+import type { Engine } from './engine';
+import type { Doc, SurfacePart } from '../types';
+import { facingVector, type ApplyContext, type Facing, type MeshInfo, type ModelInfo, type SetupTarget } from '../core/setup';
+
+const FACINGS: [Facing, THREE.Vector3][] = [
+  ['front', new THREE.Vector3(0, 0, 1)],
+  ['back', new THREE.Vector3(0, 0, -1)],
+  ['left', new THREE.Vector3(-1, 0, 0)],
+  ['right', new THREE.Vector3(1, 0, 0)],
+  ['top', new THREE.Vector3(0, 1, 0)],
+  ['bottom', new THREE.Vector3(0, -1, 0)],
+];
+
+/** Unique, human-readable mesh names (duplicates get " #2", " #3"…). */
+export function meshNames(engine: Engine): string[] {
+  const count = new Map<string, number>();
+  return engine.meshes.map((m, i) => {
+    const base = (m.name || `Mesh ${i}`).trim();
+    const n = (count.get(base) ?? 0) + 1;
+    count.set(base, n);
+    return n === 1 ? base : `${base} #${n}`;
+  });
+}
+
+/** Runs fn with the turntable at rest so positions and directions are in model orientation. */
+function atRest<T>(engine: Engine, fn: () => T): T {
+  const rot = engine.pivot.rotation.y;
+  engine.pivot.rotation.y = 0;
+  engine.pivot.updateMatrixWorld(true);
+  try {
+    return fn();
+  } finally {
+    engine.pivot.rotation.y = rot;
+    engine.pivot.updateMatrixWorld(true);
+  }
+}
+
+/** World-space unit normal and area of every triangle of a mesh. */
+function triangleNormals(mesh: THREE.Mesh, each: (tri: number, n: THREE.Vector3, area: number) => void) {
+  const g = mesh.geometry as THREE.BufferGeometry;
+  const pos = g.getAttribute('position');
+  const index = g.getIndex();
+  const count = (index ? index.count : pos.count) / 3;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
+  const m = mesh.matrixWorld;
+  for (let t = 0; t < count; t++) {
+    const ia = index ? index.getX(t * 3) : t * 3;
+    const ib = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+    const ic = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+    a.fromBufferAttribute(pos, ia).applyMatrix4(m);
+    b.fromBufferAttribute(pos, ib).applyMatrix4(m);
+    c.fromBufferAttribute(pos, ic).applyMatrix4(m);
+    n.subVectors(b, a).cross(c.sub(a));
+    const len = n.length();
+    if (len > 0) each(t, n.divideScalar(len), len / 2);
+  }
+}
+
+export function modelInfo(engine: Engine, doc: Doc): ModelInfo {
+  const names = meshNames(engine);
+  const meshes: MeshInfo[] = atRest(engine, () =>
+    engine.meshes.map((mesh, i) => {
+      const box = new THREE.Box3().setFromObject(mesh, true);
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+      const area: Partial<Record<Facing, number>> = {};
+      let total = 0;
+      // Large meshes: sample up to ~20k triangles for the facing summary.
+      const g = mesh.geometry as THREE.BufferGeometry;
+      const tris = (g.getIndex()?.count ?? g.getAttribute('position').count) / 3;
+      const stride = Math.max(1, Math.floor(tris / 20000));
+      triangleNormals(mesh, (t, n, a) => {
+        if (t % stride) return;
+        let best: Facing = 'front';
+        let bestDot = -2;
+        for (const [f, d] of FACINGS) {
+          const dot = n.dot(d);
+          if (dot > bestDot) {
+            bestDot = dot;
+            best = f;
+          }
+        }
+        area[best] = (area[best] ?? 0) + a;
+        total += a;
+      });
+      for (const k of Object.keys(area) as Facing[]) area[k] = (area[k] ?? 0) / (total || 1);
+      return {
+        name: names[i],
+        triangles: tris,
+        center: [center.x, center.y, center.z] as [number, number, number],
+        size: [size.x, size.y, size.z] as [number, number, number],
+        facing: area,
+        internal: engine.hiddenMeshes.has(mesh) || undefined,
+      };
+    }),
+  );
+  const assets = doc.assets
+    .filter((a) => /^(image|video)\//.test(a.mime) || a.name.toLowerCase().endsWith('.json'))
+    .map((a) => ({ name: a.name, kind: a.mime === 'image/gif' ? 'gif' : a.mime.startsWith('video/') ? 'video' : a.mime.startsWith('image/') ? 'image' : 'lottie' }));
+  const modelName = !doc.model ? 'none' : doc.model.kind === 'sample' ? `sample "${doc.model.id}"` : doc.model.name;
+  return { name: modelName, meshes, clips: engine.clips.map((c) => c.name), assets };
+}
+
+/** Resolves { mesh, facing, tolerance } to triangles of the loaded model. */
+export function targetResolver(engine: Engine): ApplyContext {
+  const names = meshNames(engine);
+  return {
+    resolveTarget(target: Exclude<SetupTarget, 'existing'>): SurfacePart[] | string {
+      const wanted = String(target.mesh ?? '').trim().toLowerCase();
+      const meshKey = names.findIndex((n) => n.toLowerCase() === wanted);
+      if (meshKey < 0) return `there is no mesh named "${target.mesh}". Available: ${names.slice(0, 30).join(', ')}${names.length > 30 ? '…' : ''}.`;
+      const mesh = engine.meshes[meshKey];
+      if (!target.facing) {
+        const g = mesh.geometry as THREE.BufferGeometry;
+        const tris = (g.getIndex()?.count ?? g.getAttribute('position').count) / 3;
+        return [{ meshKey, triangles: Array.from({ length: tris }, (_, i) => i) }];
+      }
+      let dirArr: [number, number, number];
+      try {
+        dirArr = facingVector(target.facing);
+      } catch {
+        return `unknown facing ${JSON.stringify(target.facing)}.`;
+      }
+      if (!dirArr) return `unknown facing ${JSON.stringify(target.facing)}.`;
+      const dir = new THREE.Vector3(...dirArr).normalize();
+      const cos = Math.cos((Math.min(89, Math.max(1, target.tolerance ?? 25)) * Math.PI) / 180);
+      const triangles: number[] = [];
+      atRest(engine, () => triangleNormals(mesh, (t, n) => n.dot(dir) >= cos && triangles.push(t)));
+      if (!triangles.length) return `no faces of "${names[meshKey]}" point ${typeof target.facing === 'string' ? target.facing : JSON.stringify(target.facing)} (within ${target.tolerance ?? 25}°).`;
+      return [{ meshKey, triangles }];
+    },
+  };
+}

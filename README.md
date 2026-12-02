@@ -110,6 +110,22 @@ Other scripts:
 | `npm run e2e` | Playwright smoke tests against the production build |
 | `npm run lint` / `npm run typecheck` | ESLint / TypeScript |
 
+## Let an AI design the effects
+
+**AI setup** (top bar) writes a prompt you can paste into any AI chat (ChatGPT, Claude, Gemini…):
+
+1. Describe what you want, e.g. *"show an incoming call from 2 to 5 s and make the LED blink red during it"*.
+2. Copy the prompt. It contains:
+   - instructions for the AI;
+   - a reference of every generator, parameter, material, clip, keyframe and scene option;
+   - a table of the model's parts with size, position and which way they face;
+   - the current setup as JSON.
+3. Paste the AI's reply back. facecast finds the JSON, validates it (clamping values and reporting problems), shows what will change, and applies it as one undoable step.
+
+The exchange format is `facecast-setup` JSON. Existing Surfaces keep their faces (`"target": "existing"`).
+New ones can target a whole part (`{ "mesh": "LED" }`) or the faces of a part pointing one way
+(`{ "mesh": "Body", "facing": "back" }`).
+
 ## Embed on any website: `<facecast-viewer>`
 
 `facecast-viewer.min.js` is a drop-in web component in the spirit of `<model-viewer>`. Point it at a

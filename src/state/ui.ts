@@ -22,6 +22,7 @@ interface UIState {
   selectedScene: string | null;
   exportOpen: ExportTab | null;
   helpOpen: boolean;
+  aiOpen: boolean;
   loading: string | null;
   toasts: Toast[];
   hoverInfo: string | null;
@@ -47,6 +48,7 @@ export const useUI = create<UIState>((set, get) => ({
   selectedScene: null,
   exportOpen: null,
   helpOpen: false,
+  aiOpen: false,
   loading: null,
   toasts: [],
   hoverInfo: null,

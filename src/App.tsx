@@ -12,11 +12,13 @@ import { loadSample } from './actions';
 import { installTestApi } from './testApi';
 
 const ExportDialog = lazy(() => import('./ui/ExportDialog'));
+const AiDialog = lazy(() => import('./ui/AiDialog'));
 
 export function App() {
   useEngineSync();
   useShortcuts();
   const exportOpen = useUI((s) => s.exportOpen);
+  const aiOpen = useUI((s) => s.aiOpen);
 
   useEffect(() => {
     let stop: (() => void) | undefined;
@@ -50,6 +52,11 @@ export function App() {
       {exportOpen && (
         <Suspense fallback={null}>
           <ExportDialog />
+        </Suspense>
+      )}
+      {aiOpen && (
+        <Suspense fallback={null}>
+          <AiDialog />
         </Suspense>
       )}
       <HelpDialog />

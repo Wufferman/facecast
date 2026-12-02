@@ -1,0 +1,118 @@
+import { describe, expect, it } from 'vitest';
+import { applySetup, buildPrompt, docToSetup, parseSetupText, type ApplyContext, type ModelInfo } from '../src/core/setup';
+import { emptyDoc, migrateDoc } from '../src/core/docDefaults';
+import type { Doc } from '../src/types';
+import { defaultParams } from '../src/content/generators';
+
+function doc(): Doc {
+  const d = emptyDoc();
+  d.name = 'Phone';
+  d.model = { kind: 'sample', id: 'handheld' };
+  d.assets = [{ id: 'a1', name: 'intro.mp4', mime: 'video/mp4', size: 10 }];
+  d.surfaces = migrateDoc({
+    surfaces: [
+      {
+        id: 's1',
+        name: 'Display',
+        parts: [{ meshKey: 2, triangles: [0, 1] }],
+        layers: [
+          { id: 'l1', name: 'UI', kind: 'uimock', params: { ...defaultParams('uimock'), scale: 1.2 }, tracks: {}, span: { start: 1, end: 4, fadeIn: 0.3, fadeOut: 0.3 } },
+          { id: 'l2', name: 'Clip', kind: 'video', assetId: 'a1', params: { start: 0, speed: 1, trimIn: 0, trimOut: 0, loop: true }, tracks: {} },
+        ],
+        tracks: { emissive: [{ id: 'k', t: 0, v: 1, ease: 'linear' }, { id: 'k2', t: 2, v: 3, ease: 'linear' }] },
+      } as never,
+    ],
+  }).surfaces;
+  d.scenes = [
+    { id: 'sc1', name: 'Idle', start: 0, end: 1, loop: true, next: null },
+    { id: 'sc2', name: 'Call', start: 1, end: 4, loop: false, next: 'sc1' },
+  ];
+  return d;
+}
+
+const ctx: ApplyContext = {
+  resolveTarget: (t) => (t.mesh === 'LED' ? [{ meshKey: 4, triangles: [0, 1, 2] }] : `no mesh named "${t.mesh}"`),
+};
+
+const model: ModelInfo = {
+  name: 'Handheld',
+  meshes: [{ name: 'LED', triangles: 3, center: [0.3, 1.6, 0.1], size: [0.05, 0.05, 0.02], facing: { front: 0.9 } }],
+  clips: [],
+  assets: [{ name: 'intro.mp4', kind: 'video' }],
+};
+
+describe('facecast-setup', () => {
+  it('round-trips the current project without changes', () => {
+    const d = doc();
+    const r = applySetup(d, docToSetup(d), ctx);
+    expect(r.errors).toEqual([]);
+    expect(r.warnings).toEqual([]);
+    const s = r.doc.surfaces[0];
+    expect(s.id).toBe('s1');
+    expect(s.parts).toEqual(d.surfaces[0].parts);
+    expect(s.layers.map((l) => [l.name, l.kind, l.span, l.params])).toEqual(d.surfaces[0].layers.map((l) => [l.name, l.kind, l.span, l.params]));
+    expect(s.layers[1].assetId).toBe('a1');
+    expect(s.tracks.emissive.map((k) => [k.t, k.v])).toEqual([[0, 1], [2, 3]]);
+    expect(r.doc.scenes).toEqual(d.scenes);
+  });
+
+  it('extracts JSON from a typical AI reply', () => {
+    const reply = 'Here you go:\n```json\n{"format":"facecast-setup","version":1,"surfaces":[]}\n```\n- removed everything';
+    expect(parseSetupText(reply).setup?.surfaces).toEqual([]);
+    expect(parseSetupText('{"surfaces": []}').setup?.format).toBe('facecast-setup');
+    expect(parseSetupText('no json here').error).toMatch(/No JSON/);
+    expect(parseSetupText('```json\n{"broken": \n```').error).toMatch(/could not be read/);
+  });
+
+  it('adds a Surface on a mesh, validates params and reports changes', () => {
+    const d = doc();
+    const setup = docToSetup(d);
+    setup.surfaces.push({
+      name: 'Status LED',
+      target: { mesh: 'LED' },
+      material: { emissive: 4, glass: false },
+      layers: [
+        { name: 'Blink', kind: 'blink', params: { color: '#ff3b30', on: 0.2, off: 99, mode: 'nope', bogus: 1 } as never, keyframes: { 'p.color': [{ t: 0, v: '#ff0000' }, { t: 9999, v: 'red' }] } },
+      ],
+    });
+    const r = applySetup(d, setup, ctx);
+    expect(r.errors).toEqual([]);
+    const led = r.doc.surfaces.find((s) => s.name === 'Status LED')!;
+    expect(led.parts).toEqual([{ meshKey: 4, triangles: [0, 1, 2] }]);
+    const p = led.layers[0].params;
+    expect(p.color).toBe('#ff3b30');
+    expect(p.off).toBe(10); // clamped to the generator's max
+    expect(p.mode).toBe('blink'); // invalid option → default
+    expect(led.layers[0].tracks['p.color']).toHaveLength(1);
+    expect(r.warnings.join('\n')).toMatch(/bogus/);
+    expect(r.warnings.join('\n')).toMatch(/mode/);
+    expect(r.summary.join('\n')).toMatch(/New Surface "Status LED"/);
+  });
+
+  it('refuses unknown kinds, unknown meshes and duplicate names without changing the project', () => {
+    const d = doc();
+    const r = applySetup(d, { format: 'facecast-setup', version: 1, surfaces: [
+      { name: 'A', target: { mesh: 'Nope' }, layers: [] },
+      { name: 'Display', target: 'existing', layers: [{ name: 'x', kind: 'sparkles' as never }] },
+      { name: 'Display', target: 'existing', layers: [] },
+    ] }, ctx);
+    expect(r.errors.length).toBe(3);
+    expect(r.doc).toBe(d);
+  });
+
+  it('builds a prompt with instructions, reference, model and current setup', () => {
+    const p = buildPrompt(doc(), model, 'Make the LED blink red');
+    expect(p).toMatch(/## Instructions/);
+    expect(p).toMatch(/\*\*blink\*\*/);
+    expect(p).toMatch(/\| LED \| 3 \|/);
+    expect(p).toMatch(/"format": "facecast-setup"/);
+    expect(p).toMatch(/Make the LED blink red/);
+  });
+});
+
+describe('change summary', () => {
+  it('stays quiet about unchanged surfaces', () => {
+    const d = doc();
+    expect(applySetup(d, docToSetup(d), ctx).summary).toEqual(['No visible changes.']);
+  });
+});
