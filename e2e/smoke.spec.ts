@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 async function openApp(page: Page) {
   const errors: string[] = [];
@@ -90,4 +90,18 @@ test('saves and reloads a project', async ({ page }) => {
     return api.doc();
   });
   expect(roundTrip.surfaces.map((s: any) => s.name)).toEqual(before.surfaces.map((s: any) => s.name));
+});
+
+test('imports a Draco-compressed GLB', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.getByTestId('open-file').locator('xpath=following-sibling::input').setInputFiles(fileURLToPath(new URL('./fixtures/cube-draco.glb', import.meta.url)));
+  await page.waitForFunction(() => {
+    const api = (window as any).__facecast;
+    return api.doc().model?.name === 'cube-draco.glb' && api.engine.meshes.length === 1 && !api.ui().loading;
+  });
+  const toasts = await page.evaluate(() => (window as any).__facecast.ui().toasts.map((t: any) => t.kind));
+  expect(toasts).not.toContain('error');
+  // The animation clip inside the file is detected too.
+  expect(await page.evaluate(() => (window as any).__facecast.engine.clips.map((c: any) => c.name))).toEqual(['Spin']);
+  expect(errors).toEqual([]);
 });

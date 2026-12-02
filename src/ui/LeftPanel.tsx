@@ -201,8 +201,9 @@ function SceneSection() {
           value={qualityMode}
           onChange={setQualityMode}
           options={[
-            { value: 'auto', label: `Auto (${autoLow ? 'low' : 'high'})`, title: 'Low on phones, tablets and low-power machines' },
+            { value: 'auto', label: `Auto (${autoLow ? 'low' : 'balanced'})`, title: 'Low on phones, tablets and low-power machines; Balanced elsewhere. Resolution also adapts while playing.' },
             { value: 'high', label: 'High' },
+            { value: 'balanced', label: 'Bal.', title: 'Balanced' },
             { value: 'low', label: 'Low' },
           ]}
         />

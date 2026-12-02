@@ -113,8 +113,11 @@ Choices made while building facecast, and why. Newest last.
   rendering and canvas→texture uploads, which WebAssembly would not change. Measured in
   software WebGL: 450–540 ms per frame before; after this pass ~78–103 ms while playing
   and zero renders when idle.
-- **Preview quality profiles** (`src/three/qualityProfiles.ts`): *High* and *Low*, with
-  *Auto* choosing Low on touch devices, small screens, ≤4 cores or ≤4 GB memory. Low caps
+- **Preview quality profiles** (`src/three/qualityProfiles.ts`): *High*, *Balanced* and
+  *Low*. *Auto* picks Low on touch devices, small screens, ≤4 cores or ≤4 GB memory, and
+  Balanced on other desktops (1.5× pixel-ratio cap, 2× MSAA, half-resolution bloom,
+  1024 px shadow and Surface textures, 30 fps Surface redraws; ~1.5× faster than High on a
+  2× display). High is opt-in. Low caps
   the pixel ratio at 1.25, disables MSAA, renders bloom at half resolution, uses a 1024 px
   shadow map, 512 px Surface textures and redraws Surfaces at 30 fps. Exports always
   switch to full quality for the duration of the render.
@@ -129,3 +132,14 @@ Choices made while building facecast, and why. Newest last.
   project save/load.
 - The exported HTML viewer applies the same profile detection, render-on-demand and
   shadow logic.
+- **Adaptive resolution** while frames render back to back: 0.75 s below ~45 fps lowers
+  the pixel ratio by 0.25 (down to 1), 3 s above ~70 fps raises it again. Disabled when
+  the user explicitly picks High.
+
+## Compressed glTF
+- GLTFLoader is set up with **DRACOLoader** (KHR_draco_mesh_compression), **MeshoptDecoder**
+  (EXT_meshopt_compression) and **KTX2Loader** (KHR_texture_basisu). The Draco and Basis
+  decoders that ship with three.js are copied to `public/decoders/` at build time
+  (`scripts/copy-decoders.mjs`) and served by the app itself, not a CDN; they are only
+  downloaded when a file needs them. Draco and Meshopt are covered by tests; KTX2 is wired
+  but untested here (no KTX2 encoder available in the build environment).

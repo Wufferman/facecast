@@ -3,6 +3,7 @@ import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { engine } from './engine';
+import { setLoaderRenderer } from './loaders';
 import { Stage } from './stage';
 import { PostFX } from './postfx';
 import { useDoc } from '../state/store';
@@ -29,6 +30,7 @@ function SceneSetup() {
     });
     const postfx = new PostFX(gl, scene, camera);
     engine.gl = gl;
+    setLoaderRenderer(gl);
     engine.scene = scene;
     engine.camera = camera;
     engine.stage = stage;
@@ -57,8 +59,47 @@ function SceneSetup() {
 }
 
 /** Advances the playhead, applies the document at the current time and renders. */
+/**
+ * Adaptive resolution: while frames render back to back (playback, orbiting),
+ * track the frame time. 0.75 s below ~45 fps lowers the pixel ratio by 0.25
+ * (down to 1); 3 s above ~70 fps raises it back towards the profile's maximum.
+ */
+function useAdaptiveDpr() {
+  const setDpr = useThree((s) => s.setDpr);
+  const st = useRef({ ema: 1 / 60, slow: 0, fast: 0, lastRendered: false }).current;
+  return (rendered: boolean, delta: number) => {
+    const consecutive = rendered && st.lastRendered;
+    st.lastRendered = rendered;
+    // An explicit "High" choice means maximum quality: never lower the resolution.
+    if (useQuality.getState().mode === 'high') return;
+    if (!consecutive || engine.dragging || delta <= 0 || delta > 1) return;
+    st.ema = st.ema * 0.85 + delta * 0.15;
+    const max = useQuality.getState().profile.maxDpr;
+    const cap = Math.min(engine.dprCap, max);
+    // Accumulate time (not frames) so very slow machines react just as quickly.
+    if (st.ema > 1 / 45) {
+      st.slow += delta;
+      st.fast = 0;
+    } else if (st.ema < 1 / 70) {
+      st.fast += delta;
+      st.slow = 0;
+    } else {
+      st.slow = st.fast = 0;
+    }
+    let next = cap;
+    if (st.slow > 0.75 && cap > 1) next = Math.max(1, cap - 0.25);
+    else if (st.fast > 3 && cap < max) next = Math.min(max, cap + 0.25);
+    if (next !== cap) {
+      st.slow = st.fast = 0;
+      engine.dprCap = next;
+      setDpr([1, next]);
+    }
+  };
+}
+
 function Driver() {
   const last = useRef({ t: -1, doc: null as Doc | null, follow: false }).current;
+  const adapt = useAdaptiveDpr();
   useFrame((_, delta) => {
     if (engine.exporting) return;
     const doc = useDoc.getState().doc;
@@ -78,6 +119,7 @@ function Driver() {
     // Render on demand: skip the frame when nothing moved.
     const changed = ph.playing || t !== last.t || doc !== last.doc || follow !== last.follow;
     const pending = engine.consumeFrame();
+    adapt(changed || pending, delta);
     if (!changed && !pending) return;
     last.t = t;
     last.doc = doc;
@@ -105,12 +147,16 @@ function Controls() {
     let restore: ReturnType<typeof setTimeout> | undefined;
     const onDragStart = () => {
       clearTimeout(restore);
+      engine.dragging = true;
       const p = useQuality.getState().profile;
       if (p.interactionDpr < Math.min(window.devicePixelRatio, p.maxDpr)) setDpr(p.interactionDpr);
     };
     const onDragEnd = () => {
       clearTimeout(restore);
-      restore = setTimeout(() => setDpr([1, useQuality.getState().profile.maxDpr]), 250);
+      restore = setTimeout(() => {
+        engine.dragging = false;
+        setDpr([1, Math.min(engine.dprCap, useQuality.getState().profile.maxDpr)]);
+      }, 250);
     };
     const ev = controls as unknown as THREE.EventDispatcher<{ start: object; end: object; change: object }>;
     ev.addEventListener('start', onStart);

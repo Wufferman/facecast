@@ -12,7 +12,7 @@ import { SurfaceVisual } from '../three/surfaceVisual';
 import { MediaRegistry } from '../content/media';
 import { evaluateCamera, normalizeTime } from '../core/timeline';
 import type { ViewerPayload } from '../export/html';
-import { PROFILES, detectLowEnd } from '../three/qualityProfiles';
+import { autoProfile } from '../three/qualityProfiles';
 
 function base64ToBuffer(b64: string): ArrayBuffer {
   const bin = atob(b64.trim());
@@ -27,7 +27,7 @@ export async function mount(canvas: HTMLCanvasElement) {
   const { doc, aspects, assets, options } = payload;
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true, preserveDrawingBuffer: false });
-  const profile = detectLowEnd() ? PROFILES.low : PROFILES.high;
+  const profile = autoProfile();
   renderer.setPixelRatio(Math.min(profile.maxDpr, window.devicePixelRatio));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const scene = new THREE.Scene();

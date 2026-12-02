@@ -111,6 +111,10 @@ export class Engine {
   /** Frames left to render even if nothing else changed (render-on-demand). */
   private pendingFrames = 2;
   private shadowKey = '';
+  /** Current pixel-ratio cap; lowered/raised by adaptive resolution while playing. */
+  dprCap = PROFILES.high.maxDpr;
+  /** True while the user drags the camera (interaction DPR is active). */
+  dragging = false;
 
   constructor() {
     this.media.onUpdate = () => {
@@ -411,6 +415,7 @@ export class Engine {
   /** Applies a preview quality profile to the renderer pipeline. */
   setProfile(p: QualityProfile) {
     this.profile = p;
+    this.dprCap = p.maxDpr;
     if (!this.exporting) {
       this.postfx?.setQuality(p.msaa, p.bloomScale);
       this.stage?.setShadowMapSize(p.shadowMapSize);

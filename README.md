@@ -73,7 +73,7 @@ Everything runs locally in the browser. Nothing is uploaded.
 
 **Workflow**
 - Undo and redo, keyboard shortcuts, first-run guide.
-- Mobile-friendly: preview quality adapts to the device (Auto / High / Low), the editor only renders when something changes, and exports always render at full quality.
+- Mobile-friendly: preview quality adapts to the device (Auto / High / Balanced / Low) and lowers resolution automatically when frames get slow, the editor only renders when something changes, and exports always render at full quality.
 - Autosave to IndexedDB, plus portable **`.facecast` project files**.
 
 ## Quick start
@@ -111,7 +111,7 @@ Other scripts:
 
 | Import | Notes |
 | --- | --- |
-| `.glb`, `.gltf` | Self-contained glTF. Animation clips can be played on the timeline. `.gltf` files that reference external `.bin` or texture files are not supported; convert to `.glb`. |
+| `.glb`, `.gltf` | Self-contained glTF, including Draco, Meshopt and KTX2 (Basis) compression. Animation clips can be played on the timeline. `.gltf` files that reference external `.bin` or texture files are not supported; convert to `.glb`. |
 | `.obj` | Geometry only. Materials (`.mtl`) are ignored and replaced with a neutral grey. |
 | `.stl` | Binary or ASCII. Unindexed triangles are welded for region selection. |
 | `.step`, `.stp` | Tessellated with occt-import-js (≈7.6 MB WASM, downloaded on first use). |
