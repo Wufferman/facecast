@@ -172,3 +172,22 @@ export function advancePlayback(
   }
   return { t: end, playing: false, scene: scene.id, ended: true, sceneChanged: false };
 }
+
+/**
+ * Keys for one physical press starting at t: quick press down (70 ms), hold, release
+ * (100 ms). Existing keys inside that window are replaced.
+ */
+export function addPressKeys(keys: Keyframe[], t: number, hold = 0.15, makeId: () => string = () => Math.random().toString(36).slice(2)): Keyframe[] {
+  const down = 0.07;
+  const up = 0.1;
+  const start = Math.max(0, t);
+  const end = start + down + hold + up;
+  const kept = keys.filter((k) => k.t < start - 1e-6 || k.t > end + 1e-6);
+  return [
+    ...kept,
+    { id: makeId(), t: start, v: 0, ease: 'easeIn' as const },
+    { id: makeId(), t: start + down, v: 1, ease: 'linear' as const },
+    { id: makeId(), t: start + down + hold, v: 1, ease: 'easeOut' as const },
+    { id: makeId(), t: end, v: 0, ease: 'linear' as const },
+  ].sort((a, b) => a.t - b.t);
+}

@@ -1186,3 +1186,14 @@ pre.snippet {
   background: #2a0d12;
   color: #ffc2ca;
 }
+
+.motion-row {
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  background: #0f1218;
+}
+.wide-select {
+  width: 100%;
+}

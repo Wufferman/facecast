@@ -129,3 +129,21 @@ describe('scenes', () => {
     expect(advancePlayback({ t: 5.9, playing: true, scene: null }, 0.2, { duration: 6, loop: false }, scenes)).toMatchObject({ t: 6, playing: false, ended: true });
   });
 });
+
+describe('physical press keys', () => {
+  it('presses down, holds and releases', async () => {
+    const { addPressKeys, evaluateTrack } = await import('../src/core/timeline');
+    const keys = addPressKeys([], 1, 0.2);
+    expect(keys.map((k) => k.v)).toEqual([0, 1, 1, 0]);
+    expect(evaluateTrack(keys, 0.5)).toBe(0);
+    expect(evaluateTrack(keys, 1.15)).toBe(1);
+    expect(evaluateTrack(keys, 2)).toBe(0);
+  });
+  it('replaces keys inside the press window and keeps others', async () => {
+    const { addPressKeys } = await import('../src/core/timeline');
+    const first = addPressKeys([], 1, 0.2);
+    const again = addPressKeys(first, 1, 0.2);
+    expect(again).toHaveLength(4);
+    expect(addPressKeys(first, 3, 0.2)).toHaveLength(8);
+  });
+});

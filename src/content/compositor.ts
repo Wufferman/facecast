@@ -4,6 +4,7 @@ import { rgba } from '../core/color';
 import { GENERATORS, isGenerator } from './generators';
 import type { LayerCache } from './types';
 import type { MediaRegistry } from './media';
+import { evaluateMotion, isIdentity, motionKey } from './motion';
 
 const BLEND: Record<BlendMode, GlobalCompositeOperation> = {
   normal: 'source-over',
@@ -132,9 +133,33 @@ export class SurfaceCompositor {
           // Video frames can be unavailable briefly while seeking.
         }
       }
-      ctx.globalAlpha = opacity;
+      const mo = evaluateMotion(layer.motion, localT, localDuration);
       ctx.globalCompositeOperation = BLEND[layer.blend] ?? 'source-over';
-      ctx.drawImage(scratch, 0, 0);
+      if (isIdentity(mo)) {
+        ctx.globalAlpha = opacity;
+        ctx.drawImage(scratch, 0, 0);
+      } else if (mo.alpha > 0 && mo.reveal > 0) {
+        ctx.save();
+        ctx.globalAlpha = opacity * mo.alpha;
+        if (mo.reveal < 1) {
+          ctx.beginPath();
+          const rw = w * mo.reveal;
+          const rh = h * mo.reveal;
+          if (mo.revealFrom === 'left') ctx.rect(0, 0, rw, h);
+          else if (mo.revealFrom === 'right') ctx.rect(w - rw, 0, rw, h);
+          else if (mo.revealFrom === 'top') ctx.rect(0, 0, w, rh);
+          else ctx.rect(0, h - rh, w, rh);
+          ctx.clip();
+        }
+        const px = mo.px * w;
+        const py = mo.py * h;
+        ctx.translate(px + mo.tx * w, py + mo.ty * h);
+        if (mo.rot) ctx.rotate(mo.rot);
+        ctx.scale(mo.sx, mo.sy);
+        ctx.translate(-px, -py);
+        ctx.drawImage(scratch, 0, 0);
+        ctx.restore();
+      }
     }
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
@@ -170,7 +195,7 @@ export class SurfaceCompositor {
         src.update(localT, playing, layer);
         k = `${layer.assetId}:${src.frameKey()}`;
       }
-      key += `|${layer.id}:${Math.round(opacity * 1000)}:${layer.blend}:${layer.fit}:${k}`;
+      key += `|${layer.id}:${Math.round(opacity * 1000)}:${layer.blend}:${layer.fit}:${k}:${motionKey(evaluateMotion(layer.motion, localT, localDuration))}`;
     }
     return key;
   }

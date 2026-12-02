@@ -13,6 +13,8 @@ import type {
   KeyValue,
   Layer,
   LayerKind,
+  Motion,
+  MotionType,
   LayerSpan,
   Projection,
   Scene,
@@ -30,6 +32,7 @@ import { DEFAULT_UV } from './uv';
 import { EASES } from './easing';
 import { isHexColor } from './color';
 import { uid } from './ids';
+import { MOTION_INFO, MOTION_TYPES } from '../content/motion';
 
 export const SETUP_FORMAT = 'facecast-setup';
 
@@ -67,6 +70,8 @@ export interface SetupLayer {
   span?: Partial<LayerSpan> | null;
   /** Track name → keys. Tracks: visible, opacity, p.<param>. */
   keyframes?: Record<string, SetupKey[]>;
+  /** Motion presets (entrance/exit/loop), combined. */
+  motion?: Motion[];
 }
 
 export interface SetupSurface {
@@ -77,8 +82,10 @@ export interface SetupSurface {
   material?: Partial<Surface['material']>;
   uv?: Partial<Omit<UVSettings, 'offset'>> & { offset?: [number, number] };
   layers: SetupLayer[];
-  /** Surface tracks: emissive. */
+  /** Surface tracks: emissive, press (0 = up, 1 = pressed in). */
   keyframes?: Record<string, SetupKey[]>;
+  /** Physical press travel in % of the model size (default 1.2). */
+  pressDepth?: number;
 }
 
 export interface SetupScene {
@@ -123,6 +130,8 @@ export interface MeshInfo {
 export interface ModelInfo {
   name: string;
   meshes: MeshInfo[];
+  /** Canvas aspect (width / height) of each existing Surface, for precise layouts. */
+  surfaces?: { name: string; aspect: number }[];
   clips: string[];
   assets: { name: string; kind: string }[];
 }
@@ -170,9 +179,11 @@ export function docToSetup(doc: Doc): Setup {
         ...(l.assetId ? { asset: assetName(l.assetId) } : {}),
         params: { ...l.params },
         span: l.span ? { ...l.span } : null,
+        ...(l.motion?.length ? { motion: structuredClone(l.motion) } : {}),
         keyframes: keysOut(l.tracks),
       })),
       keyframes: keysOut(s.tracks),
+      ...(s.pressDepth !== undefined ? { pressDepth: s.pressDepth } : {}),
     })),
     scenes: doc.scenes.map((s) => ({ name: s.name, start: r3(s.start), end: r3(s.end), loop: s.loop, next: s.next ? sceneName.get(s.next) ?? null : null })),
     camera: {
@@ -211,7 +222,8 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 - \`material\`: \`baseColor\` (hex, shown where layers are transparent — the "screen off" colour), \`baseOpacity\` (0–1; 0 lets the original model show through), \`emissive\` (0–10; how strongly the content glows; screens ~1.5, LEDs 3–5), \`glass\` (bool, glossy cover), \`roughness\` (0–1), \`look\` ("none" | "lcd" | "oled" | "pixel"), \`pixelDensity\` (pixels across, for the looks).
 - \`uv\`: \`projection\` ("planar" | "box" | "cylindrical"), \`rotation\` (degrees), \`scale\`, \`offset\` [u, v], \`flipU\`, \`flipV\`, \`axis\` ("auto" | "x" | "y" | "z", cylindrical only).
 - \`layers\`: bottom layer first (later layers draw on top).
-- \`keyframes\`: { "emissive": [keys] }.
+- \`keyframes\`: { "emissive": [keys], "press": [keys] }.
+- **Physical press** (buttons, keys, switches): the "press" track (0 = up, 1 = pushed in) moves the mesh this Surface sits on into the device by \`pressDepth\` (% of model size, default 1.2). A natural click: \`[{ "t": 2, "v": 0, "ease": "easeIn" }, { "t": 2.07, "v": 1, "ease": "linear" }, { "t": 2.22, "v": 1, "ease": "easeOut" }, { "t": 2.32, "v": 0 }]\`. Pair it with an emissive flash or with screen content whose clip starts right after (cause and effect).
 
 **Layer**:
 - \`name\`, \`kind\` (a generator below, or a media kind "image" | "video" | "gif" | "lottie" — media only with \`asset\` set to an existing asset name; you cannot add new files).
@@ -227,6 +239,42 @@ ${gens}
 **Scenes** — named timeline sections viewers can switch between with buttons: \`{ "name", "start", "end", "loop" (bool), "next" (name of the scene that follows when loop is false, or null to stop) }\`. Scenes may overlap; effects inside a scene come from the layer spans/keyframes at those times.
 
 **Camera**: \`shots\`: [{ "name", "position": [x, y, z], "target": [x, y, z], "fov" (degrees) }] in scene units; \`keys\`: [{ "t", "shot": "<shot name>", "ease" }] — the camera moves between shots over the timeline. Leave camera as-is unless asked.
+
+### Composing with basic layers (shape, label, icon, path, pattern)
+These five are building blocks: stack them (bottom first) and keyframe their params to build almost any screen graphic. They cost nothing while they don't change, so prefer them over many complex generators.
+- **Layout:** \`x\`, \`y\` = centre in **% of the canvas width / height** (0,0 top-left; 50,50 centre). \`w\`, \`h\`, \`size\` and \`strokeWidth\` are **% of the canvas's shorter side** (so w = h gives a square/circle). On a portrait screen with aspect 0.6 (width/height), the full width is w = 100 and the full height is h = 100 / 0.6 ≈ 167. \`rotation\` in degrees, clockwise.
+- **Motion presets** (\`"motion": [...]\` on any layer, combined in order) animate a whole layer without keyframes — the easiest way to bring things to life:
+${MOTION_TYPES.map((t) => `  - \`${t}\` (${MOTION_INFO[t].group.toLowerCase()}): ${MOTION_INFO[t].hint}${MOTION_INFO[t].amount ? ` \`amount\` = ${MOTION_INFO[t].amount!.label}, default ${MOTION_INFO[t].amount!.default}.` : ''}${MOTION_INFO[t].direction ? ' Takes `direction`.' : ''}`).join('\n')}
+  - Fields: \`type\`, \`duration\` (s, entrances/exits, default 0.5), \`delay\` (s after the clip starts, or before it ends for exits), \`amount\`, \`speed\` (cycles/s for loops, default 1), \`direction\` ("left" | "right" | "up" | "down"), \`ease\`, pivot \`x\`/\`y\` (% of canvas, default 50/50 — set it to the element's position so pulses/spins happen around it).
+  - Entrances run when the layer's clip (\`span\`) starts, exits finish when it ends — give a layer a span to choreograph it. Example: \`"span": { "start": 1.2, "end": 4 }, "motion": [{ "type": "pop-in", "x": 70, "y": 85 }, { "type": "pulse", "delay": 0.5, "x": 70, "y": 85 }, { "type": "fade-out", "duration": 0.3 }]\`.
+- **Animate** anything numeric or colour with keyframes, e.g. slide in: \`"keyframes": { "p.y": [{ "t": 2, "v": -10, "ease": "easeOut" }, { "t": 2.4, "v": 12 }] }\`; fade with \`opacity\`; show/hide with \`span\`.
+- **Recipes:**
+  - progress ring: shape "ring" (track, dim colour, sweep 360) + shape "arc" on top with \`p.sweep\` keyframed 0 → 360, \`start\` 0 = top.
+  - button / pill / card: shape "rect" with \`radius\` + label on top; a toggle switch = rect radius 50 + ellipse knob with \`p.x\` keyframed.
+  - status bar: label (time, align left) + icons (wifi, signal, battery) at small size near y ≈ 5.
+  - notification banner: rect radius 6 at the top + icon + two labels, all with the same span and a \`p.y\` slide-in keyframe.
+  - gauge / dial: shape "arc" (sweep 270, start -135) + shape "line" as a needle with \`p.rotation\` keyframed; tick marks with several short lines.
+  - logo or signature that draws itself: path with \`p.draw\` keyframed 0 → 100.
+  - list / settings screen: repeat rect + label + icon rows at increasing y.
+  - LED matrix / LCD feel: pattern "dots" or "scanlines" over content with blend "multiply"; sheen: pattern "stripes" with low-alpha colour and speed.
+- Colours accept alpha as #rrggbbaa (e.g. "#ffffff33").
+- Example layers for a call screen:
+\`\`\`json
+[
+  { "name": "Bg", "kind": "solid", "params": { "color": "#05070d" } },
+  { "name": "Avatar", "kind": "shape", "params": { "shape": "ellipse", "x": 50, "y": 32, "w": 34, "h": 34, "fill": "#2b3a67" } },
+  { "name": "Avatar icon", "kind": "icon", "params": { "icon": "user", "x": 50, "y": 32, "size": 18, "color": "#c9d6ff" } },
+  { "name": "Name", "kind": "label", "params": { "text": "Maya", "x": 50, "y": 55, "size": 11, "weight": "700" } },
+  { "name": "Calling", "kind": "label", "params": { "text": "calling…", "x": 50, "y": 63, "size": 6, "color": "#8a93b8" } },
+  { "name": "Accept", "kind": "shape", "params": { "shape": "ellipse", "x": 70, "y": 85, "w": 20, "h": 20, "fill": "#22c55e", "glow": 0.6 },
+    "keyframes": { "p.w": [{ "t": 0, "v": 20 }, { "t": 0.5, "v": 23, "ease": "easeInOut" }, { "t": 1, "v": 20 }] } },
+  { "name": "Accept icon", "kind": "icon", "params": { "icon": "phone", "x": 70, "y": 85, "size": 10 } }
+]
+\`\`\`
+
+### Touches on screens
+- Layer kind **touch** draws a fingertip that approaches, presses at \`x\`, \`y\` (% of canvas), holds for \`hold\` seconds and lifts with a ripple, at \`at\` seconds after the layer clip starts. Set \`toX\`/\`toY\` for a swipe (it glides during \`hold\`), \`repeat\` to tap every N seconds. Put it on top of the screen layers, at the position of the button being pressed.
+- Choreograph cause and effect: the touch at the button's position, then the button reacting (motion "pulse" or a colour keyframe) and the next screen appearing (a clip starting ~0.15 s after the tap, with an entrance motion).
 
 ### Generator tips
 - Status LEDs: kind "blink" (mode "blink" | "pulse" | "double"), surface emissive 3–5, glass false.
@@ -268,7 +316,7 @@ Scene units: the model is scaled to fit a sphere of radius 1 and stands on the f
 |---|---|---|---|---|---|
 ${meshes}
 
-Animation clips: ${model.clips.length ? model.clips.map((c) => `"${c}"`).join(', ') : 'none'}.
+${model.surfaces?.length ? `Surface canvases (aspect = width / height, use it for basic-layer layouts): ${model.surfaces.map((s) => `"${s.name}" ${r3(s.aspect)}${s.aspect < 0.95 ? ' (portrait)' : s.aspect > 1.05 ? ' (landscape)' : ' (square)'}`).join(', ')}. New Surfaces get the aspect of their faces.\n` : ''}Animation clips: ${model.clips.length ? model.clips.map((c) => `"${c}"`).join(', ') : 'none'}.
 Assets you may reference in media layers: ${model.assets.length ? model.assets.map((a) => `"${a.name}" (${a.kind})`).join(', ') : 'none'}.`;
 }
 
@@ -538,8 +586,27 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
         }
         return null;
       });
+      const motion: Motion[] = [];
+      for (const m of Array.isArray(sl.motion) ? sl.motion : []) {
+        const info = m && MOTION_INFO[m.type as MotionType];
+        if (!info) {
+          warnings.push(`${where}: unknown motion ${JSON.stringify(m?.type)} skipped. Use one of: ${MOTION_TYPES.join(', ')}.`);
+          continue;
+        }
+        const mm: Motion = { type: m.type };
+        if (m.duration !== undefined) mm.duration = clamp(m.duration, 0.05, 30, 0.5);
+        if (m.delay !== undefined) mm.delay = clamp(m.delay, 0, 600, 0);
+        if (m.amount !== undefined && info.amount) mm.amount = clamp(m.amount, info.amount.min, info.amount.max, info.amount.default);
+        if (m.speed !== undefined) mm.speed = clamp(m.speed, 0.01, 30, 1);
+        if (m.direction && ['left', 'right', 'up', 'down'].includes(m.direction)) mm.direction = m.direction;
+        if (m.ease && EASES.includes(m.ease)) mm.ease = m.ease;
+        if (m.x !== undefined) mm.x = clamp(m.x, -100, 200, 50);
+        if (m.y !== undefined) mm.y = clamp(m.y, -100, 200, 50);
+        motion.push(mm);
+      }
       layers.push({
         id: uid('l'),
+        motion,
         name: String(sl.name ?? kind).slice(0, 80),
         kind,
         visible: typeof sl.visible === 'boolean' ? sl.visible : true,
@@ -552,7 +619,13 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
         span,
       });
     }
-    const surfTracks = keysIn(`Surface "${name}"`, ss.keyframes, (track) => (track === 'emissive' ? { key: 'emissive', label: 'Emissive', type: 'number', default: 1, min: 0, max: 10 } : null));
+    const surfTracks = keysIn(`Surface "${name}"`, ss.keyframes, (track) =>
+      track === 'emissive'
+        ? { key: 'emissive', label: 'Emissive', type: 'number', default: 1, min: 0, max: 10 }
+        : track === 'press'
+          ? { key: 'press', label: 'Press', type: 'number', default: 0, min: 0, max: 1 }
+          : null,
+    );
     surfaces.push({
       id: existing?.id ?? uid('s'),
       name,
@@ -563,6 +636,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       resolution: [256, 512, 1024, 2048].includes(Number(ss.resolution)) ? Number(ss.resolution) : existing?.resolution ?? 1024,
       layers,
       tracks: surfTracks,
+      ...(ss.pressDepth !== undefined ? { pressDepth: clamp(ss.pressDepth, 0.1, 8, 1.2) } : existing?.pressDepth !== undefined ? { pressDepth: existing.pressDepth } : {}),
     });
     if (!existing) summary.push(`New Surface "${name}" with ${layers.length} layer${layers.length === 1 ? '' : 's'}`);
     else {
@@ -572,7 +646,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       else {
         // Compare everything except ids to see whether anything else changed.
         const strip = (x: { layers: Layer[]; tracks: Tracks; material: unknown; uv: unknown; visible: boolean; resolution: number }) =>
-          JSON.stringify([x.material, x.uv, x.visible, x.resolution, x.layers.map((l) => ({ ...l, id: 0, tracks: Object.fromEntries(Object.entries(l.tracks).map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])])) })), Object.fromEntries(Object.entries(x.tracks).map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])]))]);
+          JSON.stringify([x.material, x.uv, x.visible, x.resolution, x.layers.map((l) => [l.name, l.kind, l.visible, l.opacity, l.blend, l.fit, l.assetId ?? null, Object.entries(l.params).sort(), l.span ?? null, l.motion ?? [], Object.entries(l.tracks).sort().map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])])]), Object.fromEntries(Object.entries(x.tracks).map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])]))]);
         if (strip(existing) !== strip({ layers, tracks: surfTracks, material, uv, visible: typeof ss.visible === 'boolean' ? ss.visible : true, resolution: [256, 512, 1024, 2048].includes(Number(ss.resolution)) ? Number(ss.resolution) : existing.resolution }))
           summary.push(`"${name}": settings updated`);
       }

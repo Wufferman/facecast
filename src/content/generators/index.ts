@@ -5,8 +5,15 @@ import { text } from './text';
 import { bars, linechart, progress, spinner, waveform } from './data';
 import { uimock } from './uimock';
 import { shader } from './shader';
+import { icon, label, path, pattern, shape, touch } from './basic';
 
 export const GENERATORS: Record<GeneratorKind, GeneratorDef> = {
+  shape,
+  label,
+  icon,
+  path,
+  pattern,
+  touch,
   blink,
   breathing,
   solid,

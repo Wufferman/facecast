@@ -1,10 +1,14 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { useDoc, upsertKey } from '../state/store';
 import { useUI, selectionCount } from '../state/ui';
 import { usePlayhead } from '../state/playhead';
-import type { BlendMode, EaseName, FitMode, Keyframe, KeyValue, Layer, Projection, ScreenLook, Surface, Tracks } from '../types';
+import type { BlendMode, EaseName, FitMode, Keyframe, KeyValue, Layer, Motion, MotionType, Projection, ScreenLook, Surface, Tracks } from '../types';
+import { MOTION_INFO, MOTION_TYPES } from '../content/motion';
+import { addPressKeys } from '../core/timeline';
+import { DEFAULT_PRESS_DEPTH } from '../three/press';
+import { uid } from '../core/ids';
 import { ColorInput, Field, IconButton, NumberInput, Section, Segmented, Select, TextInput, Toggle } from './controls';
-import { GENERATORS, GENERATOR_LIST, isGenerator } from '../content/generators';
+import { GENERATORS, GENERATOR_LIST, defaultParams, isGenerator } from '../content/generators';
 import { ParamRow } from './ParamEditor';
 import { KeyButton } from './KeyButton';
 import { evaluateTrack } from '../core/timeline';
@@ -80,6 +84,7 @@ function SurfaceInspector({ surface }: { surface: Surface }) {
         </Field>
       </Section>
       <LayersSection surface={surface} />
+      <InteractionSection surface={surface} />
       <Section title="Material">
         <Field label="Emissive" extra={<KeyButton keys={surface.tracks.emissive} onAdd={(t) => u((s) => trackKeyOps(s.tracks, 'emissive', fps).add(t, (evaluateTrack(s.tracks.emissive, t) as number) ?? s.material.emissive))} onRemove={(id) => u((s) => trackKeyOps(s.tracks, 'emissive', fps).remove(id))} />}>
           <EmissiveControl surface={surface} />
@@ -340,6 +345,7 @@ function LayerInspector({ surface, layer }: { surface: Surface; layer: Layer }) 
         )}
       </Section>
       <TimingSection surface={surface} layer={layer} />
+      <MotionSection surface={surface} layer={layer} />
       <Section title={gen ? 'Parameters' : 'Playback'}>
         {error && <pre className="error-box">{error}</pre>}
         {defs.map((def) => (
@@ -356,6 +362,163 @@ function LayerInspector({ surface, layer }: { surface: Surface; layer: Layer }) 
       </Section>
       <KeyframeList surface={surface} layer={layer} />
     </>
+  );
+}
+
+/** Physical presses of the part and touch indicators on the screen. */
+function InteractionSection({ surface }: { surface: Surface }) {
+  const [hold, setHold] = useState(0.15);
+  const fps = useDoc((s) => s.doc.timeline.fps);
+  const duration = useDoc((s) => s.doc.timeline.duration);
+  const presses = (surface.tracks.press ?? []).filter((k) => k.v === 1).length / 2;
+  const u = (fn: (s: Surface) => void) => useDoc.getState().updateSurface(surface.id, fn);
+  return (
+    <Section title="Press & touch" defaultOpen={false}>
+      <p className="hint">Show how the device is used: a physical button that moves in, or a fingertip tapping or swiping the screen.</p>
+      <div className="row">
+        <button
+          className="btn grow"
+          data-testid="add-press"
+          onClick={() => {
+            const t = Math.min(usePlayhead.getState().time, Math.max(0, duration - hold - 0.2));
+            u((s) => void (s.tracks.press = addPressKeys(s.tracks.press ?? [], t, hold, () => uid('k'))));
+            void fps;
+          }}
+          title="The part this Surface is on moves into the device at the playhead"
+        >
+          Add physical press at playhead
+        </button>
+      </div>
+      <Field label="Hold (s)">
+        <NumberInput value={hold} min={0.03} max={3} step={0.01} onChange={setHold} />
+      </Field>
+      <Field label="Press depth" title="How far the part moves in, in % of the model size">
+        <NumberInput value={surface.pressDepth ?? DEFAULT_PRESS_DEPTH} min={0.1} max={8} step={0.1} onChange={(v) => u((s) => void (s.pressDepth = v))} />
+      </Field>
+      {presses > 0 && (
+        <div className="row">
+          <span className="muted small grow">{Math.round(presses)} press{presses === 1 ? '' : 'es'} on the timeline (press track)</span>
+          <button className="mini-btn" onClick={() => u((s) => void delete s.tracks.press)}>
+            Remove all
+          </button>
+        </div>
+      )}
+      <div className="row" style={{ marginTop: 8 }}>
+        <button
+          className="btn grow"
+          data-testid="add-touch"
+          title="Adds a Touch layer: a fingertip tapping this Surface at the playhead (move it with X/Y, make it a swipe with Swipe to)"
+          onClick={() => {
+            const t = usePlayhead.getState().time;
+            const start = Math.max(0, t - 0.3);
+            const id = useDoc.getState().addLayer(surface.id, 'touch', {
+              name: 'Tap',
+              span: { start, end: Math.min(duration, start + 0.3 + hold + 1), fadeIn: 0, fadeOut: 0 },
+              params: { ...defaultParams('touch'), at: t - start, hold },
+            });
+            useUI.getState().selectSurface(surface.id, id);
+          }}
+        >
+          Add touch at playhead
+        </button>
+      </div>
+    </Section>
+  );
+}
+
+const PIVOT_TYPES = new Set<MotionType>(['pop-in', 'zoom-in', 'shrink-out', 'pulse', 'spin', 'wiggle']);
+
+/** Motion presets: entrances, exits and loops for the whole layer. */
+function MotionSection({ surface, layer }: { surface: Surface; layer: Layer }) {
+  const motions = layer.motion ?? [];
+  const ul = (fn: (l: Layer) => void) => useDoc.getState().updateLayer(surface.id, layer.id, fn);
+  const edit = (i: number, patch: Partial<Motion>) =>
+    ul((l) => {
+      l.motion = (l.motion ?? []).map((m, j) => (j === i ? { ...m, ...patch } : m));
+    });
+  const groups = ['Entrance', 'Exit', 'Loop'] as const;
+  return (
+    <Section title={`Motion${motions.length ? ` (${motions.length})` : ''}`}>
+      {motions.map((m, i) => {
+        const info = MOTION_INFO[m.type];
+        const timed = info.group !== 'Loop';
+        return (
+          <div key={i} className="motion-row" data-testid="motion-row">
+            <div className="row">
+              <b className="grow">{info.label}</b>
+              <span className="muted small">{info.group}</span>
+              <IconButton icon="trash" title="Remove motion" onClick={() => ul((l) => void (l.motion = (l.motion ?? []).filter((_, j) => j !== i)))} />
+            </div>
+            {timed && (
+              <Field label="Duration (s)">
+                <NumberInput value={m.duration ?? 0.5} min={0.05} max={5} step={0.05} onChange={(v) => edit(i, { duration: v })} />
+              </Field>
+            )}
+            <Field label={info.group === 'Exit' ? 'Ends before (s)' : 'Delay (s)'}>
+              <NumberInput value={m.delay ?? 0} min={0} max={10} step={0.05} onChange={(v) => edit(i, { delay: v })} />
+            </Field>
+            {!timed && (
+              <Field label="Speed (cycles/s)">
+                <NumberInput value={m.speed ?? 1} min={0.05} max={10} step={0.05} onChange={(v) => edit(i, { speed: v })} />
+              </Field>
+            )}
+            {info.amount && (
+              <Field label={info.amount.label}>
+                <NumberInput value={m.amount ?? info.amount.default} min={info.amount.min} max={info.amount.max} step={info.amount.max > 20 ? 1 : 0.1} onChange={(v) => edit(i, { amount: v })} />
+              </Field>
+            )}
+            {info.direction && (
+              <Field label="Direction">
+                <Segmented
+                  value={m.direction ?? (m.type === 'slide-out' ? 'down' : m.type === 'spin' ? 'right' : 'up')}
+                  onChange={(v) => edit(i, { direction: v })}
+                  options={[
+                    { value: 'left', label: '←' },
+                    { value: 'up', label: '↑' },
+                    { value: 'down', label: '↓' },
+                    { value: 'right', label: '→' },
+                  ]}
+                />
+              </Field>
+            )}
+            {timed && (
+              <Field label="Easing">
+                <Select<EaseName> value={m.ease ?? (info.group === 'Entrance' ? 'easeOut' : 'easeIn')} onChange={(v) => edit(i, { ease: v })} options={EASES.map((e) => ({ value: e, label: e }))} />
+              </Field>
+            )}
+            {PIVOT_TYPES.has(m.type) && (
+              <Field label="Pivot x / y (%)" title="Centre of scaling/rotation; set it to the element's position">
+                <div className="row">
+                  <NumberInput slider={false} value={m.x ?? 50} min={-100} max={200} step={0.5} onChange={(v) => edit(i, { x: v })} />
+                  <NumberInput slider={false} value={m.y ?? 50} min={-100} max={200} step={0.5} onChange={(v) => edit(i, { y: v })} />
+                </div>
+              </Field>
+            )}
+          </div>
+        );
+      })}
+      <select
+        value=""
+        className="wide-select"
+        data-testid="add-motion"
+        onChange={(e) => {
+          const type = e.target.value as MotionType;
+          if (type) ul((l) => void (l.motion = [...(l.motion ?? []), { type }]));
+        }}
+      >
+        <option value="">+ Add motion…</option>
+        {groups.map((g) => (
+          <optgroup key={g} label={g}>
+            {MOTION_TYPES.filter((t) => MOTION_INFO[t].group === g).map((t) => (
+              <option key={t} value={t} title={MOTION_INFO[t].hint}>
+                {MOTION_INFO[t].label}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+      <p className="hint">Entrances start when the layer's clip starts, exits end when it ends (set them in Timing or drag the clip in the timeline). Loops repeat.</p>
+    </Section>
   );
 }
 

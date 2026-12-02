@@ -116,3 +116,29 @@ describe('change summary', () => {
     expect(applySetup(d, docToSetup(d), ctx).summary).toEqual(['No visible changes.']);
   });
 });
+
+describe('basic layers in the prompt and setups', () => {
+  it('documents the building blocks and canvas aspects', () => {
+    const p = buildPrompt(doc(), { ...model, surfaces: [{ name: 'Display', aspect: 0.62 }] }, 'x');
+    expect(p).toContain('### Composing with basic layers');
+    expect(p).toContain('```json\n[\n  { "name": "Bg"');
+    expect(p).toContain('"Display" 0.62 (portrait)');
+    for (const k of ['**shape**', '**label**', '**icon**', '**path**', '**pattern**']) expect(p).toContain(k);
+  });
+  it('applies a composition of basic layers with keyframes', () => {
+    const d = doc();
+    const s = docToSetup(d);
+    s.surfaces[0].layers = [
+      { name: 'Ring', kind: 'shape', params: { shape: 'arc', sweep: 0, fill: '#22c55e' }, keyframes: { 'p.sweep': [{ t: 0, v: 0 }, { t: 3, v: 360 }] } },
+      { name: 'Value', kind: 'label', params: { text: '42%', size: 14 } },
+      { name: 'Icon', kind: 'icon', params: { icon: 'bolt', color: '#ffd166' } },
+      { name: 'Logo', kind: 'path', params: { d: 'M2 2L22 22', draw: 0 }, keyframes: { 'p.draw': [{ t: 0, v: 0 }, { t: 1, v: 100 }] } },
+      { name: 'Scan', kind: 'pattern', blend: 'multiply', params: { pattern: 'scanlines', cells: 80 } },
+    ];
+    const r = applySetup(d, s, ctx);
+    expect(r.errors).toEqual([]);
+    expect(r.warnings).toEqual([]);
+    expect(r.doc.surfaces[0].layers.map((l) => l.kind)).toEqual(['shape', 'label', 'icon', 'path', 'pattern']);
+    expect(r.doc.surfaces[0].layers[0].tracks['p.sweep']).toHaveLength(2);
+  });
+});

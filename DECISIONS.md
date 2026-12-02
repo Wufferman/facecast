@@ -249,3 +249,21 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   and bad colours are dropped with a warning; unknown kinds, unknown meshes and duplicate names
   are errors that block applying, with messages meant to be pasted back to the AI.
 - Applying is a single undo step.
+
+## Building blocks, motion and interaction
+- **Basic layers (shape, label, icon, path, pattern)** share one layout model: position in % of
+  the canvas width/height, sizes in % of the shorter side (so circles stay round on any aspect).
+  They declare frame keys of 0, so they are free unless keyframed or moving. The prompt tells
+  the AI each Surface's aspect ratio and gives layout recipes.
+- **Icons** are original simple line paths in a 24-unit viewBox drawn with Path2D; the **path**
+  layer accepts any SVG path, which language models write well (logos, glyphs). Its "draw"
+  parameter dashes the outline by the path's length (measured with an SVGPathElement).
+- **Motion presets act on the composited layer**, not on parameters, so they work for every
+  layer kind including media. Entrances are relative to the clip start, exits to the clip end,
+  loops repeat; all are pure functions of local time (deterministic exports) and feed the frame
+  key so static moments still skip redraws.
+- **Touch** is a generator (fingertip + ripple, tap/long-press/swipe, optional repeat).
+- **Physical press** is a Surface keyframe track (0–1) plus a depth. The mesh carrying the
+  Surface moves along the Surface's average normal; overlays are its children so screen content
+  rides along. A shared `PressDriver` runs in the editor, the web component and HTML exports.
+  "Add physical press at playhead" writes a natural down (70 ms) – hold – up (100 ms) key set.

@@ -99,7 +99,8 @@ export function modelInfo(engine: Engine, doc: Doc): ModelInfo {
     .filter((a) => /^(image|video)\//.test(a.mime) || a.name.toLowerCase().endsWith('.json'))
     .map((a) => ({ name: a.name, kind: a.mime === 'image/gif' ? 'gif' : a.mime.startsWith('video/') ? 'video' : a.mime.startsWith('image/') ? 'image' : 'lottie' }));
   const modelName = !doc.model ? 'none' : doc.model.kind === 'sample' ? `sample "${doc.model.id}"` : doc.model.name;
-  return { name: modelName, meshes, clips: engine.clips.map((c) => c.name), assets };
+  const surfaces = doc.surfaces.map((s) => ({ name: s.name, aspect: engine.surfaceVisual(s.id)?.aspect ?? 1 }));
+  return { name: modelName, meshes, surfaces, clips: engine.clips.map((c) => c.name), assets };
 }
 
 /** Resolves { mesh, facing, tolerance } to triangles of the loaded model. */

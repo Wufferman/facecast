@@ -73,6 +73,12 @@ export type Tracks = Record<string, Keyframe[]>;
 
 export type MediaKind = 'image' | 'video' | 'gif' | 'lottie';
 export type GeneratorKind =
+  | 'shape'
+  | 'label'
+  | 'icon'
+  | 'path'
+  | 'pattern'
+  | 'touch'
   | 'blink'
   | 'solid'
   | 'gradient'
@@ -88,6 +94,46 @@ export type GeneratorKind =
 export type LayerKind = MediaKind | GeneratorKind;
 
 export type ParamValue = number | string | boolean;
+
+export type MotionType =
+  | 'fade-in'
+  | 'slide-in'
+  | 'pop-in'
+  | 'zoom-in'
+  | 'wipe-in'
+  | 'fade-out'
+  | 'slide-out'
+  | 'shrink-out'
+  | 'pulse'
+  | 'breathe'
+  | 'spin'
+  | 'float'
+  | 'bounce'
+  | 'shake'
+  | 'wiggle'
+  | 'blink';
+
+/**
+ * A motion preset applied to a whole layer when it is composited. Entrances run from
+ * the start of the layer's clip, exits end at the end of the clip, loops repeat.
+ */
+export interface Motion {
+  type: MotionType;
+  /** Seconds (entrances/exits). */
+  duration?: number;
+  /** Seconds after the clip starts (entrances/loops) or before it ends (exits). */
+  delay?: number;
+  /** Strength; meaning depends on the type (see MOTION_INFO). */
+  amount?: number;
+  /** Cycles per second (loops). */
+  speed?: number;
+  /** Movement direction (slide, wipe, float, bounce, spin). */
+  direction?: 'left' | 'right' | 'up' | 'down';
+  ease?: EaseName;
+  /** Pivot for scale/rotation in % of the canvas (default 50, 50). */
+  x?: number;
+  y?: number;
+}
 
 /** When a layer is active on the timeline. Without a span it runs for the whole timeline. */
 export interface LayerSpan {
@@ -111,6 +157,8 @@ export interface Layer {
   tracks: Tracks;
   /** Active time range; null/undefined = the whole timeline. */
   span?: LayerSpan | null;
+  /** Motion presets, combined (e.g. pop-in + float). */
+  motion?: Motion[];
 }
 
 export interface Surface {
@@ -123,8 +171,10 @@ export interface Surface {
   /** Texture size in pixels along the longest side. */
   resolution: number;
   layers: Layer[];
-  /** Surface-level tracks: 'emissive'. */
+  /** Surface-level tracks: 'emissive', 'press' (0 = up, 1 = pressed in). */
   tracks: Tracks;
+  /** How far a physical press pushes the part in, in % of the model size (default 1.2). */
+  pressDepth?: number;
 }
 
 export interface CameraShot {

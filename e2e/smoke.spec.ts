@@ -211,3 +211,33 @@ test('AI setup: copy a prompt, paste an answer, apply and undo', async ({ page }
   const undone = await page.evaluate(() => (window as any).__facecast.doc());
   expect(undone.surfaces.map((s: any) => s.name)).not.toContain('Back');
 });
+
+test('physical press moves the part; touch and motion layers can be added', async ({ page }) => {
+  await openApp(page);
+  const button = await page.evaluate(() => {
+    const api = (window as any).__facecast;
+    const s = api.doc().surfaces.find((x: any) => x.name === 'Home button');
+    api.ui().selectSurface(s.id, null);
+    api.playhead.setState({ playing: false, time: 1 });
+    return s.id;
+  });
+  await page.getByText('Press & touch').click();
+  await page.getByTestId('add-press').click();
+  await page.getByTestId('add-touch').click();
+  const z = async (t: number) =>
+    page.evaluate(async (t) => {
+      const api = (window as any).__facecast;
+      api.playhead.setState({ time: t });
+      api.engine.applyTime(api.doc(), t, { playing: false, followCamera: false });
+      const e = api.engine;
+      return e.meshes.find((m: any) => m.name === 'Button').position.z;
+    }, t);
+  const up = await z(0.5);
+  const down = await z(1.12);
+  expect(down).toBeLessThan(up - 0.001);
+  expect(await z(2)).toBeCloseTo(up, 6);
+  const layers = await page.evaluate((id) => (window as any).__facecast.doc().surfaces.find((s: any) => s.id === id).layers.map((l: any) => l.kind), button);
+  expect(layers).toContain('touch');
+  await page.getByTestId('add-motion').selectOption('pulse');
+  await expect(page.getByTestId('motion-row')).toHaveCount(1);
+});

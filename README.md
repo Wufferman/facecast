@@ -61,6 +61,14 @@ Everything runs locally in the browser. Nothing is uploaded.
   - Waveform (oscilloscope or audio), bar graph, line chart (random, sine or your own values)
   - **Screen UI mock**: titles, animated values, bars, charts and buttons from a JSON template
   - **Custom GLSL fragment shader** with `iTime` and `iResolution` (Shadertoy style)
+- **Basic building blocks** to compose anything: **shape** (rect, rounded box, ellipse, ring, arc, pie, triangle, polygon, star, line), **label** (positioned text), **icon** (~55 built-in line icons), **path** (any SVG path, with a "draw" line-drawing animation) and **pattern** (stripes, checker, dots, grid, scanlines, rays).
+- **Motion presets on any layer**:
+  - entrances: fade, slide, pop, zoom, wipe;
+  - exits: fade, slide, shrink;
+  - loops: pulse, breathe, spin, float, bounce, shake, wiggle, blink.
+
+  Stack them and set duration, delay, amount, direction, easing and pivot. No keyframes needed.
+- **Interaction:** a **Touch** layer shows a fingertip tapping, long-pressing or swiping the screen with a ripple. A **physical press** moves a real button into the device (press track with down–hold–up keys and adjustable depth).
 - Material per Surface: emissive strength, reflective glass cover, roughness, and **LCD subpixel / OLED dot / pixel-grid looks**.
 - **Selective bloom**: only emissive surfaces glow, the rest of the scene stays crisp.
 - **Presets**: Phone screen, Status LED blink, Charging pulse, Notification, Scrolling ticker, Equalizer, Shader art.

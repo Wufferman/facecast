@@ -9,6 +9,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Stage } from '../three/stage';
 import { PostFX } from '../three/postfx';
 import { SurfaceVisual, autoResolution } from '../three/surfaceVisual';
+import { PressDriver } from '../three/press';
 import { MediaRegistry } from '../content/media';
 import { advancePlayback, evaluateCamera } from '../core/timeline';
 import type { ViewerPayload } from '../export/html';
@@ -178,6 +179,10 @@ export async function mount(canvas: HTMLCanvasElement) {
     if (v) v.autoRes = autoResolution(parts);
   }
   let shadowKey = '';
+  const press = new PressDriver();
+  const pressEntries = doc.surfaces
+    .filter((s) => s.tracks.press?.length)
+    .map((s) => ({ surface: s, overlays: (overlayMeshes.get(s.id) ?? []).map((p) => p.mesh as THREE.Mesh) }));
   const timer = new THREE.Timer();
   renderer.setAnimationLoop((ts) => {
     timer.update(ts);
@@ -200,7 +205,8 @@ export async function mount(canvas: HTMLCanvasElement) {
     const tt = doc.animation.turntable;
     pivot.rotation.y = tt.enabled ? (Math.PI * 2 * tt.revolutions * time) / Math.max(0.01, doc.timeline.duration) : 0;
     if (mixer && clip) mixer.setTime((time * doc.animation.clipSpeed) % Math.max(0.001, clip.duration));
-    const key = `${pivot.rotation.y}|${mixer && clip ? time : 0}`;
+    if (pressEntries.length) press.apply(pressEntries, time);
+    const key = `${pivot.rotation.y}|${mixer && clip ? time : 0}|${press.key}`;
     if (key !== shadowKey) {
       shadowKey = key;
       renderer.shadowMap.needsUpdate = true;

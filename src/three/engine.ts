@@ -17,6 +17,7 @@ import { buildHighlightGeometry, buildSurfaceGeometry } from './overlay';
 import { collectMeshes, loadModel } from './loaders';
 import { createSample } from './samples';
 import { findHiddenMeshes } from './hiddenParts';
+import { PressDriver } from './press';
 import type { Stage } from './stage';
 import type { PostFX } from './postfx';
 import { PROFILES, type QualityProfile } from './qualityProfiles';
@@ -168,6 +169,8 @@ export class Engine {
   /** Running counters for the performance overlay (reset by the reader). */
   stats = { renders: 0, cpuMs: 0, uploads: 0, visibleSurfaces: 0, totalSurfaces: 0, calls: 0, triangles: 0 };
 
+  private press = new PressDriver();
+
   /** Meshes that can't be seen from outside the model (internal parts). */
   hiddenMeshes = new Set<THREE.Mesh>();
   /** Don't draw internal parts (no rendering, no shadow casting). */
@@ -296,6 +299,7 @@ export class Engine {
     for (const entry of this.surfaces.values()) this.disposeSurface(entry);
     this.surfaces.clear();
     this.clearHighlights();
+    this.press.reset();
     if (this.model) {
       this.up.remove(this.model);
       disposeObject(this.model);
@@ -596,8 +600,13 @@ export class Engine {
         this.lastClipTime = clipTime;
       }
     }
+    // Physical button presses move parts of the model.
+    this.press.apply(
+      doc.surfaces.filter((s) => s.tracks.press?.length).map((s) => ({ surface: s, overlays: this.surfaceOverlays(s.id) })),
+      t,
+    );
     // The shadow map only needs re-rendering when the model moves.
-    const shadowKey = `${this.pivot.rotation.y}|${this.mixer && doc.animation.clip ? t : 0}|${this.modelVersion}`;
+    const shadowKey = `${this.pivot.rotation.y}|${this.mixer && doc.animation.clip ? t : 0}|${this.modelVersion}|${this.press.key}`;
     if (shadowKey !== this.shadowKey && this.gl) {
       this.shadowKey = shadowKey;
       this.gl.shadowMap.needsUpdate = true;

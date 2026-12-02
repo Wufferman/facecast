@@ -29,7 +29,7 @@ export type LayerCache = Record<string, unknown>;
 export interface GeneratorDef {
   kind: GeneratorKind;
   label: string;
-  category: 'Light' | 'Color' | 'Text' | 'Data' | 'UI' | 'Code';
+  category: 'Basic' | 'Light' | 'Color' | 'Text' | 'Data' | 'UI' | 'Code';
   description: string;
   params: ParamDef[];
   draw(ctx: CanvasRenderingContext2D, w: number, h: number, f: FrameInfo, p: Params, cache: LayerCache): void;

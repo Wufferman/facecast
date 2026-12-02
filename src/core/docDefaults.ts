@@ -60,6 +60,7 @@ function fillLayer(l: Partial<Layer>): Layer {
     params: l.params ?? {},
     tracks: l.tracks ?? {},
     span: l.span ?? null,
+    motion: l.motion ?? [],
   };
 }
 
