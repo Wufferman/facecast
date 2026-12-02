@@ -13,6 +13,8 @@ export interface MediaSource {
   readonly width: number;
   readonly height: number;
   readonly drawable: CanvasImageSource | null;
+  /** Identifies the currently shown frame, so unchanged frames can skip redraws. */
+  frameKey(): string | number;
   /** Live update; may be approximate. */
   update(t: number, playing: boolean, layer: Layer): void;
   /** Exact frame for offline rendering. */
@@ -55,6 +57,9 @@ class ImageSource implements MediaSource {
   get drawable() {
     return this.ready ? this.img : null;
   }
+  frameKey() {
+    return this.ready ? 1 : 0;
+  }
   update() {}
   async seek() {
     if (!this.ready) await this.img.decode().then(() => (this.ready = true)).catch(() => undefined);
@@ -91,6 +96,9 @@ class VideoSource implements MediaSource {
   }
   get drawable() {
     return this.ready ? this.video : null;
+  }
+  frameKey() {
+    return this.ready ? this.video.currentTime : -1;
   }
   update(t: number, playing: boolean, layer: Layer) {
     const v = this.video;
@@ -195,6 +203,9 @@ class GifSource implements MediaSource {
   get drawable() {
     return this.current;
   }
+  frameKey() {
+    return this.current ? this.frames.findIndex((f) => f.canvas === this.current) : -1;
+  }
   update(t: number, _playing: boolean, layer: Layer) {
     if (!this.ready) return;
     const mt = mediaTime(t, this.total, layer);
@@ -252,6 +263,9 @@ class LottieSource implements MediaSource {
   }
   get drawable() {
     return this.ready ? this.canvas : null;
+  }
+  frameKey() {
+    return this.ready ? this.lastFrame : -1;
   }
   update(t: number, _playing: boolean, layer: Layer) {
     if (!this.anim) return;

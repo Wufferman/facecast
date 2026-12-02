@@ -907,10 +907,9 @@ export class FacecastViewerElement extends HTMLElement {
     }
     c.update();
     // Interaction prompt.
-    if (this.hasAttribute('camera-controls') && this.getAttribute('interaction-prompt') !== 'none' && !this.interacted) {
-      const threshold = parseDuration(this.getAttribute('interaction-prompt-threshold'), 3000);
-      this.promptEl.classList.toggle('show', performance.now() - this.loadedAt > threshold);
-    }
+    const promptOn = this.hasAttribute('camera-controls') && this.getAttribute('interaction-prompt') !== 'none' && !this.interacted;
+    const threshold = parseDuration(this.getAttribute('interaction-prompt-threshold'), 3000);
+    this.promptEl.classList.toggle('show', promptOn && performance.now() - this.loadedAt > threshold);
     const pending = this.engine!.consumeFrame();
     if (!this.playing && !this.dirty && !pending && !this.goal && !c.autoRotate) return;
     this.dirty = false;

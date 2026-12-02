@@ -8,7 +8,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Stage } from '../three/stage';
 import { PostFX } from '../three/postfx';
-import { SurfaceVisual } from '../three/surfaceVisual';
+import { SurfaceVisual, autoResolution } from '../three/surfaceVisual';
 import { MediaRegistry } from '../content/media';
 import { advancePlayback, evaluateCamera } from '../core/timeline';
 import type { ViewerPayload } from '../export/html';
@@ -166,6 +166,17 @@ export async function mount(canvas: HTMLCanvasElement) {
     invalidate();
   };
   for (const v of visuals.values()) v.maxTextureSize = profile.surfaceRes;
+  // Size each live texture to its Surface's size on screen-relevant scale (small LEDs get small textures).
+  const overlayMeshes = new Map<string, { geometry: THREE.BufferGeometry; mesh: THREE.Object3D }[]>();
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    const id = m.userData?.surfaceId as string | undefined;
+    if (m.isMesh && id) overlayMeshes.set(id, [...(overlayMeshes.get(id) ?? []), { geometry: m.geometry, mesh: m }]);
+  });
+  for (const [id, parts] of overlayMeshes) {
+    const v = visuals.get(id);
+    if (v) v.autoRes = autoResolution(parts);
+  }
   let shadowKey = '';
   const timer = new THREE.Timer();
   renderer.setAnimationLoop((ts) => {

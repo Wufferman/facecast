@@ -140,6 +140,41 @@ export class SurfaceCompositor {
     ctx.globalCompositeOperation = 'source-over';
   }
 
+  /**
+   * A key describing everything visible at time t, or null when some layer can't describe
+   * itself (continuously animated generators). Equal keys mean identical pixels, so the
+   * Surface can skip redrawing and re-uploading its texture.
+   */
+  frameKey(surface: Surface, t: number, duration: number, playing: boolean): string | null {
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    let key = `${w}x${h}`;
+    for (const layer of surface.layers) {
+      const { visible, opacity, localT, localDuration } = layerState(layer, t, duration);
+      if (!visible || opacity <= 0) {
+        key += '|-';
+        continue;
+      }
+      let k: string | number;
+      if (isGenerator(layer.kind)) {
+        const def = GENERATORS[layer.kind];
+        if (!def.key) return null;
+        const params = evaluateParams(layer.params, layer.tracks, t);
+        k = `${JSON.stringify(params)}#${def.key({ t: localT, duration: localDuration }, params, w, h)}`;
+      } else {
+        const src = this.media.get(layer);
+        if (!src) {
+          key += '|0';
+          continue;
+        }
+        src.update(localT, playing, layer);
+        k = `${layer.assetId}:${src.frameKey()}`;
+      }
+      key += `|${layer.id}:${Math.round(opacity * 1000)}:${layer.blend}:${layer.fit}:${k}`;
+    }
+    return key;
+  }
+
   /** Shader compile errors etc. for the UI. */
   layerError(layerId: string): string | null {
     return (this.caches.get(layerId)?.error as string | null) ?? null;

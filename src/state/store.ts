@@ -1,4 +1,9 @@
 import { create } from 'zustand';
+import { produce, setAutoFreeze } from 'immer';
+
+// Structural sharing without freezing: unchanged surfaces/layers keep their identity,
+// so the engine only redraws and re-uploads what an edit actually touched.
+setAutoFreeze(false);
 import { temporal } from 'zundo';
 import type { CameraKey, CameraShot, Doc, Keyframe, KeyValue, Layer, LayerKind, Surface, SurfacePart } from '../types';
 import { emptyDoc, DEFAULT_MATERIAL } from '../core/docDefaults';
@@ -65,9 +70,10 @@ export const useDoc = create<DocState>()(
         useDoc.temporal.getState().clear();
       },
       mutate: (recipe) => {
-        const d = structuredClone(get().doc);
-        recipe(d);
-        set({ doc: d });
+        const next = produce(get().doc, (d) => {
+          recipe(d);
+        });
+        if (next !== get().doc) set({ doc: next });
       },
       addSurface: (parts, name) => {
         const id = uid('s');

@@ -12,7 +12,7 @@ export interface AssetSource {
 }
 
 const globalAssets: AssetSource = { blob: getAssetBlob, url: (id) => assetResolver.url(id) };
-import { SurfaceVisual } from './surfaceVisual';
+import { SurfaceVisual, autoResolution } from './surfaceVisual';
 import { buildHighlightGeometry, buildSurfaceGeometry } from './overlay';
 import { collectMeshes, loadModel } from './loaders';
 import { createSample } from './samples';
@@ -46,8 +46,18 @@ export interface ControlsLike {
   enabled: boolean;
 }
 
-/** FNV-1a over the triangle lists — cheap identity for overlay geometry caching. */
+const partsKeyCache = new WeakMap<SurfacePart[], string>();
+
+/** FNV-1a over the triangle lists — identity for overlay geometry caching (memoised per array). */
 function partsKey(parts: SurfacePart[]): string {
+  const cached = partsKeyCache.get(parts);
+  if (cached) return cached;
+  const key = computePartsKey(parts);
+  partsKeyCache.set(parts, key);
+  return key;
+}
+
+function computePartsKey(parts: SurfacePart[]): string {
   let h = 2166136261;
   for (const p of parts) {
     h = Math.imul(h ^ p.meshKey, 16777619);
@@ -121,8 +131,10 @@ export class Engine {
   private shadowKey = '';
   /** Current pixel-ratio cap; lowered/raised by adaptive resolution while playing. */
   dprCap = PROFILES.high.maxDpr;
-  /** True while the user drags the camera (interaction DPR is active). */
+  /** True while the user drags the camera. */
   dragging = false;
+  /** True while a held interaction renders at the reduced interaction resolution. */
+  lowRes = false;
 
   constructor(private assets: AssetSource = globalAssets) {
     this.media = new MediaRegistry({ url: (id) => this.assets.url(id) });
@@ -341,6 +353,7 @@ export class Engine {
         if (this.model) {
           const { parts, aspect } = buildSurfaceGeometry(s.parts, this.meshes, this.pivot, s.uv, 1);
           entry.visual.setAspect(aspect);
+          entry.visual.autoRes = autoResolution(parts.map((p) => ({ geometry: p.geometry, mesh: this.meshes[p.meshKey] })));
           for (const p of parts) {
             const mesh = new THREE.Mesh(p.geometry, entry.visual.material);
             mesh.name = `facecast-surface_${s.name}`;
@@ -470,7 +483,7 @@ export class Engine {
       const visual = this.surfaces.get(s.id)?.visual;
       if (!visual) continue;
       visual.maxTextureSize = maxRes;
-      visual.update(s, surfaceT, duration, opts.playing);
+      visual.update(s, surfaceT, duration, opts.playing, full);
     }
     if (opts.followCamera) {
       const pose = evaluateCamera(doc.cameraKeys, doc.shots, t);

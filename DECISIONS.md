@@ -170,3 +170,31 @@ Choices made while building facecast, and why. Newest last.
   videos begin when the clip begins. Keyframes stay on the global timeline.
 - Spans are edited by dragging bars in the timeline (move, trim edges, double-click to reset) or with
   numeric fields in the inspector. The timeline panel is resizable.
+
+## Scenes
+- A scene is a named timeline range with loop or a `next` scene. Playback logic is one pure
+  function (`advancePlayback` in `core/timeline.ts`, unit-tested) shared by the editor, the
+  web component and the HTML export runtime.
+- In `<facecast-viewer>` any `[data-scene]` element inside the viewer, or anywhere on the page
+  with `data-for="<viewer id>"`, activates a scene on click (document-level delegation), so
+  scene buttons are plain HTML. Active buttons get `data-active` / `aria-pressed`.
+
+## Editing performance pass
+Measured with Chrome DevTools metrics (main-thread busy time, renders/s, texture uploads/s)
+while dragging a slider, orbiting, scrubbing and playing, on the production build.
+- **Structural sharing (immer) instead of deep-cloning the document on every edit.** Each edit
+  used to give every Surface a new identity, so all of them were recomposited and re-uploaded
+  on each slider tick; now only the edited one is (texture uploads per slider frame 1.5 → 0.5).
+  Overlay geometry keys are memoised per triangle array.
+- **Frame budget:** never above 60 fps (120/144 Hz screens rendered 2× the frames), playback at
+  the project frame rate on Balanced/Low, panel/timeline edits at 30 fps, orbiting at 60.
+- **Lower resolution during held edits** (slider, clip and scrub drags), not just orbiting.
+- **No raycast per mouse move:** the hover label is computed once the pointer rests (150 ms).
+- **Live texture size follows the Surface's size on the model** (≈900 px per unit, 128–2048);
+  a small LED or button no longer composites and uploads a 1024² canvas. Exports use the
+  configured size.
+- **Frame keys:** generators that can describe their visible state (blink level, typed
+  characters, static text, progress fill…) and media frames let the compositor skip unchanged
+  frames entirely.
+- Result in the test environment (software GL, small viewport): during playback JS time
+  23% → 9% and texture-upload time −78%; the remaining cost is GPU rendering, now capped.

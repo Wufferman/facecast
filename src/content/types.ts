@@ -33,6 +33,12 @@ export interface GeneratorDef {
   description: string;
   params: ParamDef[];
   draw(ctx: CanvasRenderingContext2D, w: number, h: number, f: FrameInfo, p: Params, cache: LayerCache): void;
+  /**
+   * Optional cheap description of what draw() would show at this frame. When it is
+   * unchanged (with unchanged params) the Surface skips the redraw and the texture upload.
+   * Generators without it are redrawn every frame.
+   */
+  key?(f: FrameInfo, p: Params, w: number, h: number): string | number;
 }
 
 export function isAnimatable(def: ParamDef): boolean {

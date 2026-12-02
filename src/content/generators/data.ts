@@ -41,6 +41,7 @@ export const progress: GeneratorDef = {
     bgParam,
     { key: 'label', label: 'Show %', type: 'bool', default: true },
   ],
+  key: (f, p, w) => (bool(p, 'auto', true) ? Math.round(Math.min(1, f.t / Math.max(0.01, f.duration * 0.9)) * w) : 0),
   draw(ctx, w, h, f, p) {
     fillBg(ctx, w, h, str(p, 'background'));
     const v = bool(p, 'auto', true) ? Math.min(1, f.t / Math.max(0.01, f.duration * 0.9)) : num(p, 'value', 65) / 100;

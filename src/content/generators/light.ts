@@ -82,25 +82,42 @@ export const blink: GeneratorDef = {
     shapeParam,
   ],
   draw(ctx, w, h, f, p) {
-    const on = num(p, 'on', 0.5);
-    const off = num(p, 'off', 0.5);
-    const mode = str(p, 'mode', 'blink');
-    const phase = num(p, 'phase');
-    let k: number;
-    if (mode === 'pulse') {
-      const period = Math.max(0.01, on + off);
-      k = 0.5 - 0.5 * Math.cos(((f.t + phase) / period) * Math.PI * 2);
-    } else if (mode === 'double') {
-      const period = Math.max(0.01, on * 4 + off);
-      const x = (((f.t + phase) % period) + period) % period;
-      k = x < on * 3 ? blinkIntensity(x, on, on, num(p, 'fade')) : 0;
-    } else {
-      k = blinkIntensity(f.t, on, off, num(p, 'fade'), phase);
-    }
-    const min = num(p, 'min');
-    drawLight(ctx, w, h, str(p, 'color', '#35ff7a'), min + (1 - min) * k, num(p, 'glow'), str(p, 'shape', 'fill'));
+    drawLight(ctx, w, h, str(p, 'color', '#35ff7a'), blinkLevel(f.t, p), num(p, 'glow'), str(p, 'shape', 'fill'));
   },
+  key: (f, p) => Math.round(blinkLevel(f.t, p) * 255),
 };
+
+/** Brightness 0..1 of the blink generator at time t. */
+export function blinkLevel(t: number, p: Record<string, unknown>): number {
+  const pp = p as Parameters<typeof num>[0];
+  const on = num(pp, 'on', 0.5);
+  const off = num(pp, 'off', 0.5);
+  const mode = str(pp, 'mode', 'blink');
+  const phase = num(pp, 'phase');
+  let k: number;
+  if (mode === 'pulse') {
+    const period = Math.max(0.01, on + off);
+    k = 0.5 - 0.5 * Math.cos(((t + phase) / period) * Math.PI * 2);
+  } else if (mode === 'double') {
+    const period = Math.max(0.01, on * 4 + off);
+    const x = (((t + phase) % period) + period) % period;
+    k = x < on * 3 ? blinkIntensity(x, on, on, num(pp, 'fade')) : 0;
+  } else {
+    k = blinkIntensity(t, on, off, num(pp, 'fade'), phase);
+  }
+  const min = num(pp, 'min');
+  return min + (1 - min) * k;
+}
+
+/** Brightness 0..1 of the breathing generator at time t. */
+export function breathingLevel(t: number, p: Record<string, unknown>): number {
+  const pp = p as Parameters<typeof num>[0];
+  const x = (t / num(pp, 'period', 3)) % 1;
+  const k = x < 0.4 ? ease('easeInOut', x / 0.4) : ease('easeInOut', 1 - (x - 0.4) / 0.6);
+  const lo = num(pp, 'min');
+  const hi = num(pp, 'max', 1);
+  return lo + (hi - lo) * k;
+}
 
 export const solid: GeneratorDef = {
   kind: 'solid',
@@ -112,6 +129,7 @@ export const solid: GeneratorDef = {
     ctx.fillStyle = str(p, 'color', '#2b7fff');
     ctx.fillRect(0, 0, w, h);
   },
+  key: () => 0,
 };
 
 export const gradient: GeneratorDef = {
@@ -129,6 +147,7 @@ export const gradient: GeneratorDef = {
     { key: 'angle', label: 'Angle (°)', type: 'number', default: 45, min: -360, max: 360, step: 1 },
     { key: 'spin', label: 'Spin (°/s)', type: 'number', default: 20, min: -360, max: 360, step: 1 },
   ],
+  key: (f, p) => (num(p, 'spin', 20) === 0 ? 0 : Math.round(f.t * num(p, 'spin', 20) * 4)),
   draw(ctx, w, h, f, p) {
     const c1 = str(p, 'color1');
     const c2 = str(p, 'color2');
@@ -164,12 +183,8 @@ export const breathing: GeneratorDef = {
     shapeParam,
   ],
   draw(ctx, w, h, f, p) {
-    const period = num(p, 'period', 3);
-    const x = (f.t / period) % 1;
     // Asymmetric breath: quicker inhale, longer exhale.
-    const k = x < 0.4 ? ease('easeInOut', x / 0.4) : ease('easeInOut', 1 - (x - 0.4) / 0.6);
-    const lo = num(p, 'min');
-    const hi = num(p, 'max', 1);
-    drawLight(ctx, w, h, str(p, 'color'), lo + (hi - lo) * k, num(p, 'glow'), str(p, 'shape', 'fill'));
+    drawLight(ctx, w, h, str(p, 'color'), breathingLevel(f.t, p), num(p, 'glow'), str(p, 'shape', 'fill'));
   },
+  key: (f, p) => Math.round(breathingLevel(f.t, p) * 255),
 };

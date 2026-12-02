@@ -72,7 +72,7 @@ function useAdaptiveDpr() {
     st.lastRendered = rendered;
     // An explicit "High" choice means maximum quality: never lower the resolution.
     if (useQuality.getState().mode === 'high') return;
-    if (!consecutive || engine.dragging || delta <= 0 || delta > 1) return;
+    if (!consecutive || engine.dragging || engine.lowRes || delta <= 0 || delta > 1) return;
     st.ema = st.ema * 0.85 + delta * 0.15;
     const max = useQuality.getState().profile.maxDpr;
     const cap = Math.min(engine.dprCap, max);
@@ -98,7 +98,7 @@ function useAdaptiveDpr() {
 }
 
 function Driver() {
-  const last = useRef({ t: -1, doc: null as Doc | null, follow: false }).current;
+  const last = useRef({ t: -1, doc: null as Doc | null, follow: false, rendered: 0 }).current;
   const adapt = useAdaptiveDpr();
   useFrame((_, delta) => {
     if (engine.exporting) return;
@@ -115,8 +115,22 @@ function Driver() {
     // Render on demand: skip the frame when nothing moved.
     const changed = ph.playing || t !== last.t || doc !== last.doc || follow !== last.follow;
     const pending = engine.consumeFrame();
-    adapt(changed || pending, delta);
-    if (!changed && !pending) return;
+    if (!changed && !pending) {
+      adapt(false, delta);
+      return;
+    }
+    // Frame budget: never above 60 fps (120/144 Hz screens would double the work); playback
+    // renders at the project frame rate on Balanced/Low; edits like slider drags at 30 fps.
+    // Camera orbiting keeps 60 fps for smoothness. Skipped frames stay pending.
+    const now = performance.now();
+    const highQ = useQuality.getState().mode === 'high';
+    const fpsCap = engine.dragging ? 60 : ph.playing ? (highQ ? 60 : Math.min(60, Math.max(24, doc.timeline.fps))) : 30;
+    if (now - last.rendered < 1000 / fpsCap - 2) {
+      engine.invalidate(1);
+      return;
+    }
+    last.rendered = now;
+    adapt(true, delta);
     last.t = t;
     last.doc = doc;
     last.follow = follow;
@@ -141,19 +155,48 @@ function Controls() {
     const onChange = () => engine.invalidate();
     // Render at a lower pixel ratio while the camera is being dragged.
     let restore: ReturnType<typeof setTimeout> | undefined;
-    const onDragStart = () => {
+    const lowerRes = () => {
       clearTimeout(restore);
-      engine.dragging = true;
+      engine.lowRes = true;
       const p = useQuality.getState().profile;
       if (p.interactionDpr < Math.min(window.devicePixelRatio, p.maxDpr)) setDpr(p.interactionDpr);
     };
-    const onDragEnd = () => {
+    const restoreRes = () => {
       clearTimeout(restore);
       restore = setTimeout(() => {
         engine.dragging = false;
+        engine.lowRes = false;
         setDpr([1, Math.min(engine.dprCap, useQuality.getState().profile.maxDpr)]);
       }, 250);
     };
+    // Camera drags: lower resolution and allow 60 fps for smooth orbiting.
+    const onDragStart = () => {
+      engine.dragging = true;
+      lowerRes();
+    };
+    const onDragEnd = restoreRes;
+    // Held edits in the panels or timeline (slider drags, clip drags, scrubbing) also render at
+    // the lower interaction resolution; quick clicks don't, as each switch reallocates buffers.
+    let holdTimer: ReturnType<typeof setTimeout> | undefined;
+    let holding = false;
+    const onPanelDown = (e: PointerEvent) => {
+      if (!(e.target as Element).closest?.('.panel, .timeline')) return;
+      clearTimeout(holdTimer);
+      holdTimer = setTimeout(() => {
+        holding = true;
+        lowerRes();
+      }, 150);
+    };
+    const onPanelUp = () => {
+      clearTimeout(holdTimer);
+      if (holding) {
+        holding = false;
+        restoreRes();
+      }
+    };
+    window.addEventListener('pointerdown', onPanelDown, true);
+    window.addEventListener('pointerup', onPanelUp, true);
+    window.addEventListener('pointercancel', onPanelUp, true);
     const ev = controls as unknown as THREE.EventDispatcher<{ start: object; end: object; change: object }>;
     ev.addEventListener('start', onStart);
     ev.addEventListener('start', onDragStart);
@@ -161,6 +204,10 @@ function Controls() {
     ev.addEventListener('change', onChange);
     return () => {
       clearTimeout(restore);
+      clearTimeout(holdTimer);
+      window.removeEventListener('pointerdown', onPanelDown, true);
+      window.removeEventListener('pointerup', onPanelUp, true);
+      window.removeEventListener('pointercancel', onPanelUp, true);
       ev.removeEventListener('start', onStart);
       ev.removeEventListener('start', onDragStart);
       ev.removeEventListener('end', onDragEnd);
@@ -197,12 +244,39 @@ function ModelPrimitive() {
     const op = e.shiftKey ? 'add' : e.altKey || e.ctrlKey || e.metaKey ? 'remove' : 'replace';
     applyPick(meshKey, e.faceIndex, op);
   };
-  const onMove = (e: ThreeEvent<PointerEvent>) => {
-    const key = engine.meshKeyOf(e.object);
-    const name = key >= 0 ? engine.meshes[key].name || `Mesh ${key}` : null;
-    if (useUI.getState().hoverInfo !== name) useUI.getState().set({ hoverInfo: name });
-  };
-  return <primitive object={engine.pivot} onClick={onClick} onPointerMove={onMove} onPointerOut={() => useUI.getState().set({ hoverInfo: null })} />;
+  // Hover info costs a raycast on every pointer move (also during orbit drags), so it is only
+  // computed while the pointer rests: 150 ms after the last move.
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const gl = useThree((st) => st.gl);
+  const camera = useThree((st) => st.camera);
+  useEffect(() => {
+    const el = gl.domElement;
+    const ray = new THREE.Raycaster();
+    const onPointerMove = (ev: PointerEvent) => {
+      clearTimeout(hoverTimer.current);
+      if (ev.buttons) return;
+      hoverTimer.current = setTimeout(() => {
+        if (!useUI.getState().selectMode) return;
+        const r = el.getBoundingClientRect();
+        ray.setFromCamera(new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1), camera);
+        const hit = ray.intersectObjects(engine.meshes, false)[0];
+        const key = hit ? engine.meshKeyOf(hit.object) : -1;
+        const name = key >= 0 ? engine.meshes[key].name || `Mesh ${key}` : null;
+        if (useUI.getState().hoverInfo !== name) useUI.getState().set({ hoverInfo: name });
+      }, 150);
+    };
+    const onLeave = () => {
+      clearTimeout(hoverTimer.current);
+      useUI.getState().set({ hoverInfo: null });
+    };
+    el.addEventListener('pointermove', onPointerMove);
+    el.addEventListener('pointerleave', onLeave);
+    return () => {
+      el.removeEventListener('pointermove', onPointerMove);
+      el.removeEventListener('pointerleave', onLeave);
+    };
+  }, [gl, camera]);
+  return <primitive object={engine.pivot} onClick={onClick} />;
 }
 
 export function Viewer() {

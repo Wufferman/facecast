@@ -67,6 +67,7 @@ Everything runs locally in the browser. Nothing is uploaded.
 
 **Timeline**
 - Play, pause, scrub, loop, duration and frame rate.
+- **Scenes:** name sections of the timeline ("Idle", "Incoming call", "Charging") in the Scenes row, then let viewers switch between them with buttons. Each scene loops or continues into another.
 - **Clips:** drag a layer's bar in the timeline (or type times in the inspector) to choose when an effect starts and ends, with optional fade in/out. The effect's own animation starts when its clip begins.
 - Keyframes (◆) on layer visibility, opacity, surface emissive strength and any numeric, colour or on/off generator parameter, with linear, ease-in, ease-out, ease-in-out and step easing.
 - **Camera shots**: save views as camera keys. facecast interpolates between them by orbiting around the target.
@@ -129,9 +130,69 @@ It supports model-viewer's familiar API:
 - **AR:** WebXR on Android, where the Surfaces keep animating, and Quick Look on iOS. Experimental.
 - **JS API:** `play()`, `pause()`, `currentTime`, `toBlob()`, `exportScene()`, `positionAndNormalFromPoint()` and more, plus events, slots, CSS custom properties and parts.
 
-facecast extras: `autoplay` plays the project timeline, plus `camera-animation`, `bloom`, `background` and `quality`.
+facecast extras: `autoplay` plays the project timeline; `scene`, `scene-buttons`, `playScene()` and `[data-scene]` buttons switch scenes; plus `camera-animation`, `bloom`, `background` and `quality`.
 See the **[live examples and full reference](https://wufferman.github.io/facecast/embed.html)**. In the editor,
 Export → 3D & web gives you a ready-made snippet.
+
+### Examples
+
+GitHub doesn't run scripts in READMEs, so each preview below was recorded from the
+`<facecast-viewer>` element itself. Click a preview to open the live, interactive version.
+
+#### A facecast project with hotspots
+
+<a href="https://wufferman.github.io/facecast/embed.html#example-project"><img src="docs/examples/project.gif" width="480" alt="Handheld device with an animated app screen, a blinking LED and two hotspot labels"></a>
+
+```html
+<facecast-viewer src="handheld.facecast" camera-controls autoplay ar>
+  <button slot="hotspot-led" data-position="0.26 0.63 0.05" data-normal="0 0 1">Status LED</button>
+  <button slot="hotspot-button" data-position="0 -0.56 0.06" data-normal="0 0 1">Home button</button>
+</facecast-viewer>
+```
+
+#### Scenes, activated with buttons
+
+The project defines named scenes on its timeline: *Idle* loops, *Incoming call* plays once
+and returns to Idle, *Charging* loops. Inside each scene, the effects start and end
+where their clips sit on the timeline.
+
+<a href="https://wufferman.github.io/facecast/embed.html#example-scenes"><img src="docs/examples/scenes.gif" width="480" alt="Switching between Idle, Incoming call and Charging scenes with buttons"></a>
+
+```html
+<facecast-viewer id="phone" src="phone.facecast" scene="Idle" autoplay></facecast-viewer>
+
+<!-- Any button on the page; the active one gets data-active and aria-pressed="true" -->
+<button data-scene="Incoming call" data-for="phone">Incoming call</button>
+<button data-scene="Charging" data-for="phone">Charging</button>
+
+<script>
+  phone.playScene('Charging');
+  phone.addEventListener('scene-change', (e) => console.log(e.detail.scene));
+</script>
+```
+
+Add the `scene-buttons` attribute for a built-in button row, as in the preview above.
+
+#### Staging: auto-rotate on a transparent background
+
+<a href="https://wufferman.github.io/facecast/embed.html#example-staging"><img src="docs/examples/staging.gif" width="480" alt="Smart speaker turning slowly with a glowing light ring and an equalizer display"></a>
+
+```html
+<facecast-viewer src="speaker.facecast" autoplay
+  auto-rotate auto-rotate-delay="0" rotation-per-second="20deg"
+  camera-animation="none" camera-orbit="30deg 65deg 105%"
+  background="transparent" shadow-intensity="1.5">
+</facecast-viewer>
+```
+
+#### A plain (Draco-compressed) GLB
+
+<a href="https://wufferman.github.io/facecast/embed.html#example-glb"><img src="docs/examples/glb.gif" width="480" alt="A GLB file shown with gentle camera motion"></a>
+
+```html
+<facecast-viewer src="model.glb" camera-controls tone-mapping="neutral" exposure="1.1" loading="lazy">
+</facecast-viewer>
+```
 
 Not supported compared with model-viewer: Scene Viewer AR (needs a public GLB URL), variants, scene-graph
 material editing and STEP models. Each element uses its own WebGL context, so keep it to about a dozen per page.

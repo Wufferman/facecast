@@ -143,3 +143,21 @@ test('sets when an effect starts and ends by dragging its timeline clip', async 
   expect(span.end).toBeCloseTo(6, 1);
   await expect(page.getByTestId('span-start')).toHaveValue(/^2(\.0+)?$/);
 });
+
+test('scene buttons activate scenes in <facecast-viewer>', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('./embed.html#example-scenes');
+  await page.waitForFunction(() => (document.getElementById('phone') as any)?.loaded === true, null, { timeout: 60_000 });
+  expect(await page.evaluate(() => (document.getElementById('phone') as any).activeScene)).toBe('Idle');
+  await page.click('button[data-scene="Charging"][data-for="phone"]');
+  await expect(page.locator('button[data-scene="Charging"][data-for="phone"]')).toHaveAttribute('aria-pressed', 'true');
+  const state = await page.evaluate(() => {
+    const el = document.getElementById('phone') as any;
+    return { scene: el.activeScene, t: el.currentTime, names: el.scenes.map((s: any) => s.name) };
+  });
+  expect(state.scene).toBe('Charging');
+  expect(state.t).toBeGreaterThanOrEqual(4.5);
+  expect(state.names).toEqual(['Idle', 'Incoming call', 'Charging']);
+  expect(errors).toEqual([]);
+});

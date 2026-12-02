@@ -38,6 +38,14 @@ export const text: GeneratorDef = {
     ] },
     { key: 'cursor', label: 'Cursor', type: 'bool', default: true },
   ],
+  key(f, p, w) {
+    const mode = str(p, 'mode', 'scroll');
+    const speed = num(p, 'speed', 1);
+    if (mode === 'static') return 0;
+    if (mode === 'typed') return `${Math.floor(f.t * speed * 10)}|${bool(p, 'cursor', true) && Math.floor(f.t * 2) % 2 === 0}`;
+    // Scrolling: one key per device pixel of movement.
+    return Math.round(f.t * speed * w * (mode === 'scrollUp' ? 0.25 : 1));
+  },
   draw(ctx, w, h, f, p) {
     const bg = str(p, 'background', '#00000000');
     if (bg !== '#00000000') {

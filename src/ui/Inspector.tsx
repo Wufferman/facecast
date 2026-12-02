@@ -113,7 +113,7 @@ function SurfaceInspector({ surface }: { surface: Surface }) {
             <NumberInput value={m.pixelDensity} min={8} max={800} step={1} onChange={(v) => u((s) => void (s.material.pixelDensity = v))} />
           </Field>
         )}
-        <Field label="Texture size">
+        <Field label="Max texture" title="Exports render at this size. The live preview automatically uses smaller textures for small Surfaces (LEDs, buttons) to save CPU and GPU.">
           <Select
             value={String(surface.resolution)}
             onChange={(v) => u((s) => void (s.resolution = Number(v)))}
