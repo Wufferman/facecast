@@ -5,23 +5,20 @@
  * undo history directly — there is no second copy of the project to keep in sync. Closing
  * the window docks the panel back.
  */
-import { useEffect, type ReactNode } from "react";
-import { createPortal } from "react-dom";
-import { useUI, type PanelId } from "../state/ui";
-import { useDoc } from "../state/store";
-import { onShortcutKey } from "./Overlays";
+import { useEffect, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { useUI, type PanelId } from '../state/ui';
+import { useDoc } from '../state/store';
+import { onShortcutKey } from './Overlays';
 
-export const PANELS: Record<
-  PanelId,
-  { title: string; width: number; height: number }
-> = {
-  left: { title: "Model & Surfaces", width: 340, height: 820 },
-  inspector: { title: "Inspector", width: 380, height: 820 },
-  timeline: { title: "Timeline", width: 1200, height: 320 },
+export const PANELS: Record<PanelId, { title: string; width: number; height: number }> = {
+  left: { title: 'Model & Surfaces', width: 340, height: 820 },
+  inspector: { title: 'Inspector', width: 380, height: 820 },
+  timeline: { title: 'Timeline', width: 1200, height: 320 },
 };
 
 const windows = new Map<PanelId, Window>();
-const GEOMETRY_KEY = "facecast.popout.";
+const GEOMETRY_KEY = 'facecast.popout.';
 
 /** The window an event happened in (a popup or the main window). */
 export function viewOf(e: { view?: unknown }): Window {
@@ -30,10 +27,8 @@ export function viewOf(e: { view?: unknown }): Window {
 
 function savedGeometry(id: PanelId) {
   try {
-    const g = JSON.parse(localStorage.getItem(GEOMETRY_KEY + id) ?? "null");
-    return g && typeof g.width === "number"
-      ? (g as { left: number; top: number; width: number; height: number })
-      : null;
+    const g = JSON.parse(localStorage.getItem(GEOMETRY_KEY + id) ?? 'null');
+    return g && typeof g.width === 'number' ? (g as { left: number; top: number; width: number; height: number }) : null;
   } catch {
     return null;
   }
@@ -59,19 +54,14 @@ function saveGeometry(id: PanelId, w: Window) {
 function setPopped(id: PanelId, on: boolean) {
   const cur = useUI.getState().popouts;
   if (on === cur.includes(id)) return;
-  useUI
-    .getState()
-    .set({ popouts: on ? [...cur, id] : cur.filter((p) => p !== id) });
+  useUI.getState().set({ popouts: on ? [...cur, id] : cur.filter((p) => p !== id) });
 }
 
 /** Copies the app's stylesheets into a popup (absolute URLs, so they load from about:blank). */
 function copyStyles(target: Document) {
-  for (const el of Array.from(
-    document.head.querySelectorAll('style, link[rel="stylesheet"]'),
-  )) {
+  for (const el of Array.from(document.head.querySelectorAll('style, link[rel="stylesheet"]'))) {
     const copy = el.cloneNode(true) as HTMLElement;
-    if (copy instanceof HTMLLinkElement || el instanceof HTMLLinkElement)
-      copy.setAttribute("href", (el as HTMLLinkElement).href);
+    if (copy instanceof HTMLLinkElement || el instanceof HTMLLinkElement) copy.setAttribute('href', (el as HTMLLinkElement).href);
     target.head.appendChild(copy);
   }
 }
@@ -86,19 +76,14 @@ export function popOut(id: PanelId): boolean {
   const def = PANELS[id];
   const g = savedGeometry(id);
   const features = [
-    "popup=yes",
+    'popup=yes',
     `width=${Math.round(g?.width ?? def.width)}`,
     `height=${Math.round(g?.height ?? def.height)}`,
     ...(g ? [`left=${Math.round(g.left)}`, `top=${Math.round(g.top)}`] : []),
-  ].join(",");
-  const w = window.open("", `facecast-${id}`, features);
+  ].join(',');
+  const w = window.open('', `facecast-${id}`, features);
   if (!w) {
-    useUI
-      .getState()
-      .toast(
-        "The browser blocked the window. Allow pop-ups for this site to move panels to another screen.",
-        "error",
-      );
+    useUI.getState().toast('The browser blocked the window. Allow pop-ups for this site to move panels to another screen.', 'error');
     return false;
   }
   // A fresh standards-mode document (about:blank starts in quirks mode).
@@ -109,15 +94,15 @@ export function popOut(id: PanelId): boolean {
   w.document.close();
   w.document.title = `${def.title} — ${useDoc.getState().doc.name} — facecast`;
   copyStyles(w.document);
-  w.addEventListener("keydown", onShortcutKey);
+  w.addEventListener('keydown', onShortcutKey);
   // Remember where the window was (e.g. which monitor) for next time.
   let geoTimer = 0;
   const remember = () => {
     clearTimeout(geoTimer);
     geoTimer = window.setTimeout(() => saveGeometry(id, w), 300);
   };
-  w.addEventListener("resize", remember);
-  w.addEventListener("pagehide", () => {
+  w.addEventListener('resize', remember);
+  w.addEventListener('pagehide', () => {
     if (windows.get(id) !== w) return;
     windows.delete(id);
     setPopped(id, false);
@@ -144,7 +129,7 @@ export function togglePopout(id: PanelId) {
 }
 
 // Popups don't outlive the editor.
-window.addEventListener("pagehide", () => {
+window.addEventListener('pagehide', () => {
   for (const [id, w] of windows) {
     saveGeometry(id, w);
     w.close();
@@ -153,37 +138,25 @@ window.addEventListener("pagehide", () => {
 });
 
 /** Renders `children` in the panel's own window while it is popped out, otherwise in place. */
-export function Dockable({
-  id,
-  children,
-}: {
-  id: PanelId;
-  children: ReactNode;
-}) {
+export function Dockable({ id, children }: { id: PanelId; children: ReactNode }) {
   const popped = useUI((s) => s.popouts.includes(id));
   const name = useDoc((s) => s.doc.name);
   const w = popped ? windows.get(id) : undefined;
   useEffect(() => {
-    if (w && !w.closed)
-      w.document.title = `${PANELS[id].title} — ${name} — facecast`;
+    if (w && !w.closed) w.document.title = `${PANELS[id].title} — ${name} — facecast`;
   }, [w, id, name]);
   // State says popped but the window is gone (e.g. closed while the app was busy): dock.
   useEffect(() => {
     if (popped && (!w || w.closed)) setPopped(id, false);
   }, [popped, w, id]);
   if (!popped) return <>{children}</>;
-  const root = w && !w.closed ? w.document.getElementById("popout-root") : null;
+  const root = w && !w.closed ? w.document.getElementById('popout-root') : null;
   if (!root) return null;
   return createPortal(
     <div className={`popout-shell popout-${id}`} data-testid={`popout-${id}`}>
       <header className="popout-bar">
         <span>{PANELS[id].title}</span>
-        <button
-          className="btn"
-          onClick={() => dock(id)}
-          title="Move this panel back into the main window"
-          data-testid={`dock-${id}`}
-        >
+        <button className="btn" onClick={() => dock(id)} title="Move this panel back into the main window" data-testid={`dock-${id}`}>
           Dock
         </button>
       </header>

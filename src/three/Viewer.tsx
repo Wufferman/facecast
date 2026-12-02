@@ -15,6 +15,7 @@ import { advancePlayback } from '../core/timeline';
 import type { Doc, SurfacePart } from '../types';
 import { useQuality } from './quality';
 import { setObjectTransform } from '../actions';
+import { objectTransformAt } from './sceneObject';
 
 /** Creates the stage + post-processing for this renderer and keeps them in sync with the document. */
 function SceneSetup() {
@@ -305,6 +306,7 @@ const R2D = 180 / Math.PI;
 function ObjectGizmo() {
   const selectedId = useUI((s) => s.selectedObjectId);
   const mode = useUI((s) => s.gizmoMode);
+  const snap = useUI((s) => s.snap);
   const count = useDoc((s) => s.doc.objects.length);
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
@@ -344,7 +346,106 @@ function ObjectGizmo() {
     }
     engine.invalidate();
   };
-  return <TransformControls ref={ref as never} object={root} mode={mode} size={0.75} onObjectChange={commit} onChange={() => engine.invalidate()} />;
+  return (
+    <TransformControls
+      ref={ref as never}
+      object={root}
+      mode={mode}
+      size={0.75}
+      translationSnap={snap ? GRID_STEP / 2 : null}
+      rotationSnap={snap ? Math.PI / 12 : null}
+      scaleSnap={snap ? 0.05 : null}
+      onObjectChange={commit}
+      onChange={() => engine.invalidate()}
+    />
+  );
+}
+
+/** Size of a grid cell in scene units (objects fit a sphere of radius 1). */
+const GRID_STEP = 0.1;
+
+/** Floor grid for placing several objects; editor only, never exported. */
+function FloorGrid() {
+  const show = useUI((s) => s.showGrid);
+  const count = useDoc((s) => s.doc.objects.length);
+  const scene = useThree((s) => s.scene);
+  const visible = show && count > 1;
+  useEffect(() => {
+    if (!visible) return;
+    const group = new THREE.Group();
+    group.name = 'facecast-grid';
+    const minor = new THREE.GridHelper(6, 60, 0x3a4152, 0x252a36);
+    const major = new THREE.GridHelper(6, 12, 0x56607a, 0x3a4152);
+    for (const g of [minor, major]) {
+      const m = g.material as THREE.LineBasicMaterial;
+      m.transparent = true;
+      m.opacity = g === minor ? 0.45 : 0.7;
+      m.depthWrite = false;
+      g.position.y = 0.001;
+      g.raycast = () => {};
+      group.add(g);
+    }
+    scene.add(group);
+    engine.editorOnly.add(group);
+    engine.invalidate();
+    return () => {
+      scene.remove(group);
+      engine.editorOnly.delete(group);
+      for (const g of [minor, major]) {
+        g.geometry.dispose();
+        (g.material as THREE.Material).dispose();
+      }
+      engine.invalidate();
+    };
+  }, [visible, scene]);
+  return null;
+}
+
+/** The path the selected object travels over the timeline, with dots at its keyframes. */
+function MotionPath() {
+  const selectedId = useUI((s) => s.selectedObjectId);
+  const objects = useDoc((s) => s.doc.objects);
+  const duration = useDoc((s) => s.doc.timeline.duration);
+  const [version, bump] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    const off = engine.onChange(bump);
+    return () => void off();
+  }, []);
+  const obj = objects.find((o) => o.id === selectedId);
+  const root = obj ? engine.objects.get(obj.id)?.root : undefined;
+  useEffect(() => {
+    const frame = root?.parent;
+    if (!obj || !frame || objects.length < 2) return;
+    const tracks = (['px', 'py', 'pz'] as const).map((ch) => obj.tracks[ch] ?? []);
+    if (!tracks.some((k) => k.length)) return;
+    const steps = Math.min(900, Math.max(2, Math.ceil(duration * 30)));
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= steps; i++) pts.push(new THREE.Vector3(...objectTransformAt(obj, (i / steps) * duration).position));
+    const times = [...new Set(tracks.flat().map((k) => k.t))];
+    const group = new THREE.Group();
+    const lineMat = new THREE.LineBasicMaterial({ color: 0x3d8bff, transparent: true, opacity: 0.9, depthTest: false });
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), lineMat);
+    const dotMat = new THREE.PointsMaterial({ color: 0xffd166, size: 7, sizeAttenuation: false, depthTest: false });
+    const dots = new THREE.Points(new THREE.BufferGeometry().setFromPoints(times.map((t) => new THREE.Vector3(...objectTransformAt(obj, t).position))), dotMat);
+    for (const o of [line, dots]) {
+      o.renderOrder = 999;
+      o.raycast = () => {};
+      group.add(o);
+    }
+    frame.add(group);
+    engine.editorOnly.add(group);
+    engine.invalidate();
+    return () => {
+      frame.remove(group);
+      engine.editorOnly.delete(group);
+      line.geometry.dispose();
+      dots.geometry.dispose();
+      lineMat.dispose();
+      dotMat.dispose();
+      engine.invalidate();
+    };
+  }, [obj, root, objects.length, duration, version]);
+  return null;
 }
 
 export function Viewer() {
@@ -367,6 +468,8 @@ export function Viewer() {
         <ModelPrimitive />
         <Controls />
         <ObjectGizmo />
+        <FloorGrid />
+        <MotionPath />
         <Driver />
       </Canvas>
     </div>

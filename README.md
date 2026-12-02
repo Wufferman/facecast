@@ -83,11 +83,11 @@ Everything runs locally in the browser. Nothing is uploaded.
 - **Camera shots**: save views as camera keys. facecast interpolates between them by orbiting around the target.
 - Turntable spin and playback of glTF animation clips.
 - **Soundtrack:** add an MP3, M4A, WAV, OGG or FLAC file. It shows as a waveform row (drag it to change where the audio starts) and is analysed into a small reaction track (about 0.4 kB per second). Any layer can **react to sound**: opacity, scale or any numeric parameter follows the level, bass, mids or treble. Bar graphs and line charts can show the music directly. Movie exports include the audio.
-- **Several 3D files in one project:** add more models (or samples) in the Objects panel, then position, rotate and scale each one, with keyframes (▣ rows in the timeline). Attach an object to another and they move together, like a watch strapped to a phone that slides in. Each object keeps its own Surfaces, hidden parts and animation clip.
+- **Several 3D files in one project:** add more models (or samples) in the Objects panel, then position, rotate and scale each one, with keyframes (▣ rows in the timeline). Attach an object to another and they move together, like a watch strapped to a phone that slides in. **Insert / remove animation:** place an object where it ends up (seated inside another), choose a direction, and facecast builds the move, either a straight slide or an angled approach that lines up with the opening, pauses, and pushes in. Each object keeps its own Surfaces, hidden parts and animation clip.
 
 **Workflow**
 - Undo and redo, keyboard shortcuts, first-run guide.
-- **Move and rotate handles** on objects (W / E / R switch move, rotate, scale; <kbd>Alt</kbd>+arrows nudge).
+- **Move and rotate handles** on objects (W / E / R switch move, rotate, scale; <kbd>Alt</kbd>+arrows nudge), over a **floor grid** with optional **snapping** (G / S). **Auto-key** (K) records keyframes while you drag, and the selected object's **motion path** is drawn in the viewport.
 - **Multi-monitor:** the Windows menu (top bar) moves the left panel, the Inspector or the Timeline into its own browser window. Put the timeline on a second screen and give the viewport the whole first one. Shortcuts and drags work in every window; closing a window docks the panel back.
 - **Works offline** after the first visit (installable web app); STEP files import in a background worker with a progress message.
 - **Edit / Preview** switch in the top bar (or press **V**). *Edit* is the fast working view: frames skip the post-processing chain (glow, anti-aliasing) and use lighter shadows and Surface textures, roughly twice the frame rate. *Preview* shows everything exactly as exports look. Exports always render at full quality.

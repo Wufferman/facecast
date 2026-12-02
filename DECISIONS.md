@@ -344,3 +344,15 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
 - Code that listened on the main `window` for drags now uses the event's own window
   (`viewOf(e)`); keyboard shortcuts are installed in each popup; stylesheets are copied in;
   window positions are remembered per panel, so a panel returns to the same monitor.
+
+## Moving objects into each other
+
+- The insertion helper is a pure function (`core/insertion.ts`) from the seated pose to
+  pose keys: straight (out → in, easeInOut) or angled (tilted 20° and offset sideways →
+  lined up outside the opening → short hold → straight in). Removal is the same keys
+  reversed with easings swapped. Directions are in the object's parent space, so attaching
+  the part to the receiving object makes "from above" mean that object's own up.
+- Auto-key on a channel without keys adds a key at 0 s with the old value and one at the
+  playhead, so a single drag already produces a move rather than a constant.
+- Grid (0.1 cells, 6 × 6 units), motion path and gizmo are `engine.editorOnly`: hidden in
+  every export and excluded from picking.

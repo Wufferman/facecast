@@ -484,3 +484,48 @@ test('panels pop out into their own windows and stay in sync', async ({ page }) 
   await expect(page.getByTestId('inspector')).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('objects slide into each other: insertion helper, auto-key, grid and motion path', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.getByTestId('add-sample-object').selectOption('watch');
+  await page.waitForFunction(() => {
+    const e = (window as any).__facecast.engine;
+    return e.objects.size === 2 && [...e.objects.values()].every((o: any) => o.model);
+  }, null, { timeout: 60_000 });
+  const id = await page.evaluate(() => {
+    const api = (window as any).__facecast;
+    const watch = api.doc().objects[1];
+    api.ui().set({ selectedObjectId: watch.id });
+    api.playhead.setState({ playing: false, time: 1 });
+    return watch.id;
+  });
+  // Grid on by default with several objects; G toggles it.
+  const editorOnly = () => page.evaluate(() => (window as any).__facecast.engine.editorOnly.size);
+  await expect(page.getByTestId('toggle-grid')).toHaveClass(/on/);
+  const withGrid = await editorOnly();
+  await page.getByTestId('toggle-grid').click();
+  await expect.poll(editorOnly).toBe(withGrid - 1);
+  await page.keyboard.press('g');
+  await expect.poll(editorOnly).toBe(withGrid);
+
+  // Seated pose = where it is now; build a "line up first" insertion from above.
+  const seated = await page.evaluate((id) => (window as any).__facecast.doc().objects.find((o: any) => o.id === id).position, id);
+  await page.getByTestId('insertion-open').click();
+  await page.getByRole('radio', { name: 'Angled' }).click();
+  await page.getByTestId('insertion-create').click();
+  const tracks = await page.evaluate((id) => (window as any).__facecast.doc().objects.find((o: any) => o.id === id).tracks, id);
+  expect(tracks.py.map((k: any) => +k.t.toFixed(2))).toEqual([1, 1.6, 1.72, 2.2]);
+  expect(tracks.py[0].v).toBeGreaterThan(seated[1] + 0.1);
+  expect(tracks.py.at(-1).v).toBeCloseTo(seated[1]);
+  expect(tracks.rx ?? tracks.rz).toBeTruthy();
+  // The motion path appears for the selected, animated object.
+  await expect.poll(editorOnly).toBe(withGrid + 1);
+
+  // Auto-key: nudging at 3 s records a move on a channel that had no keys.
+  await page.evaluate(() => (window as any).__facecast.playhead.setState({ time: 3 }));
+  await page.getByTestId('toggle-autokey').click();
+  await page.keyboard.press('Alt+Shift+ArrowUp');
+  const pz = await page.evaluate((id) => (window as any).__facecast.doc().objects.find((o: any) => o.id === id).tracks.pz, id);
+  expect(pz.map((k: any) => k.t)).toEqual(expect.arrayContaining([3]));
+  expect(errors).toEqual([]);
+});

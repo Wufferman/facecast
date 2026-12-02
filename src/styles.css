@@ -1370,3 +1370,18 @@ body.popout #popout-root {
 .popout-body .tl-resize {
   display: none;
 }
+.subpanel {
+  margin: 6px 0;
+  padding: 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.subpanel .hint {
+  margin-top: 0;
+}
+.btn.rec.on {
+  background: #4a1620;
+  border-color: var(--err);
+  color: #ffb3ba;
+}

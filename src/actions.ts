@@ -1,4 +1,5 @@
 import type { Doc, LayerKind, SampleId } from './types';
+import { insertionKeys, type InsertOptions } from './core/insertion';
 import { useDoc, keyAt, upsertKey } from './state/store';
 import { objectTransformAt } from './three/sceneObject';
 import { fontFamilyValue, isFontFile } from './content/fonts';
@@ -40,16 +41,68 @@ export function setObjectTransform(id: string, values: Partial<Record<ObjectChan
   };
   const changed = (Object.entries(values) as [ObjectChannel, number][]).filter(([ch, v]) => Number.isFinite(v) && Math.abs(v - current[ch]) > 1e-6);
   if (!changed.length) return;
+  const record = useUI.getState().autoKey;
   useDoc.getState().mutate((d) => {
     const o = d.objects.find((x) => x.id === id);
     if (!o) return;
     for (const [ch, v] of changed) {
       if (o.tracks[ch]?.length) o.tracks[ch] = upsertKey(o.tracks[ch], t, v, d.timeline.fps);
+      else if (record) {
+        // Auto-key on a channel that wasn't animated: it moves from where it was (at 0 s) to here.
+        const keys = t > 0.5 / d.timeline.fps ? upsertKey([], 0, current[ch], d.timeline.fps) : [];
+        o.tracks[ch] = upsertKey(keys, t, v, d.timeline.fps);
+      }
       else if (ch === 'scale') o.scale = v;
       else if (ch[0] === 'p') o.position['xyz'.indexOf(ch[1])] = v;
       else o.rotation['xyz'.indexOf(ch[1])] = v;
     }
   });
+}
+
+const TRANSFORM_CHANNELS: ObjectChannel[] = ['px', 'py', 'pz', 'rx', 'ry', 'rz', 'scale'];
+
+/** Keys every transform channel of an object at the playhead (its current placement). */
+export function keyObjectTransform(id: string) {
+  const t = usePlayhead.getState().time;
+  useDoc.getState().mutate((d) => {
+    const o = d.objects.find((x) => x.id === id);
+    if (!o) return;
+    const now = objectTransformAt(o, t);
+    const values = [...now.position, ...now.rotation, now.scale];
+    TRANSFORM_CHANNELS.forEach((ch, i) => (o.tracks[ch] = upsertKey(o.tracks[ch] ?? [], t, values[i], d.timeline.fps)));
+  });
+}
+
+/**
+ * Builds an insertion (or removal) move for an object. Its placement at the playhead is the
+ * seated pose: put it where it belongs first, then call this. Keys of the moved channels
+ * inside the new time range are replaced.
+ */
+export function animateInsertion(id: string, opts: InsertOptions) {
+  const doc = useDoc.getState().doc;
+  const obj = doc.objects.find((o) => o.id === id);
+  if (!obj) return;
+  const pose = objectTransformAt(obj, usePlayhead.getState().time);
+  const keys = insertionKeys(pose, opts);
+  const end = opts.start + opts.duration;
+  const fps = doc.timeline.fps;
+  const channels: ObjectChannel[] = opts.style === 'approach' || Object.keys(obj.tracks).some((k) => k[0] === 'r') ? ['px', 'py', 'pz', 'rx', 'ry', 'rz'] : ['px', 'py', 'pz'];
+  useDoc.getState().mutate((d) => {
+    const o = d.objects.find((x) => x.id === id);
+    if (!o) return;
+    d.timeline.duration = Math.max(d.timeline.duration, Math.min(600, Math.ceil(end * 2) / 2));
+    for (const ch of channels) {
+      const i = 'xyz'.indexOf(ch[1]);
+      let track = (o.tracks[ch] ?? []).filter((k) => k.t < opts.start - 0.5 / fps || k.t > end + 0.5 / fps);
+      for (const k of keys) {
+        track = upsertKey(track, k.t, ch[0] === 'p' ? k.position[i] : k.rotation[i], fps);
+        const key = track.find((x) => Math.abs(x.t - k.t) < 0.5 / fps)!;
+        key.ease = k.ease;
+      }
+      o.tracks[ch] = track;
+    }
+  });
+  usePlayhead.setState({ time: opts.start, playing: false });
 }
 
 /** Moves the selected object by a small step (keyboard nudge). */

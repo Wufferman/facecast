@@ -1,7 +1,9 @@
 import { useDoc } from '../state/store';
 import { selectionCount, useUI } from '../state/ui';
 import { Field, IconButton, NumberInput, Section, Segmented, Select, TextInput, Toggle, ColorInput } from './controls';
-import { addObjectFile, addSampleObject, createSurfaceFromSelection, removeObject, setHdri, setSoundtrack } from '../actions';
+import { addObjectFile, addSampleObject, animateInsertion, createSurfaceFromSelection, removeObject, setHdri, setSoundtrack } from '../actions';
+import * as THREE from 'three';
+import { DIRECTION_VECTORS, INSERT_DIRECTIONS, type InsertDirection, type InsertStyle } from '../core/insertion';
 import { createAsset, getAssetBlob } from '../state/assets';
 import { Icon } from './icons';
 import { KeyButton } from './KeyButton';
@@ -65,6 +67,82 @@ function TransformField({ obj, track, label, value, min, max, step }: { obj: Sce
     >
       <NumberInput value={shown} min={min} max={max} step={step} onChange={set} testId={`obj-${track}`} />
     </Field>
+  );
+}
+
+/** Size of an object along a direction, for a sensible default insertion distance. */
+function sizeAlong(id: string, dir: InsertDirection) {
+  const root = engine.objects.get(id)?.model;
+  if (!root) return 0.5;
+  const size = new THREE.Box3().setFromObject(root).getSize(new THREE.Vector3());
+  const v = DIRECTION_VECTORS[dir];
+  return Math.abs(v[0]) * size.x + Math.abs(v[1]) * size.y + Math.abs(v[2]) * size.z;
+}
+
+/** Builds an insert / remove move from the object's current (seated) placement. */
+function InsertionPanel({ obj }: { obj: SceneObject }) {
+  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<'insert' | 'remove'>('insert');
+  const [direction, setDirection] = useState<InsertDirection>('above');
+  const [style, setStyle] = useState<InsertStyle>('straight');
+  const [distance, setDistance] = useState<number | null>(null);
+  const [duration, setDuration] = useState(1.2);
+  const time = usePlayhead((s) => Math.round(s.time * 100) / 100);
+  const dist = distance ?? Math.round(sizeAlong(obj.id, direction) * 1.1 * 100) / 100;
+  if (!open)
+    return (
+      <button className="btn wide" onClick={() => setOpen(true)} title="Animate this object sliding into (or out of) another one" data-testid="insertion-open">
+        <Icon name="wand" /> Insert / remove animation…
+      </button>
+    );
+  return (
+    <div className="subpanel" data-testid="insertion-panel">
+      <p className="hint">
+        Place {obj.name} where it ends up (seated in the other object) at the playhead, then create the move. Directions follow the axes of the object it is attached to.
+      </p>
+      <Field label="Animation">
+        <Segmented
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: 'insert', label: 'Insert', title: 'Ends at the current placement' },
+            { value: 'remove', label: 'Remove', title: 'Starts at the current placement' },
+          ]}
+        />
+      </Field>
+      <Field label="Direction">
+        <Select value={direction} onChange={(v) => setDirection(v as InsertDirection)} options={INSERT_DIRECTIONS} testId="insertion-direction" />
+      </Field>
+      <Field label="Path">
+        <Segmented
+          value={style}
+          onChange={setStyle}
+          options={[
+            { value: 'straight', label: 'Straight', title: 'Slides along the axis' },
+            { value: 'approach', label: 'Angled', title: 'Comes in at an angle, lines up with the opening, pauses, then pushes in' },
+          ]}
+        />
+      </Field>
+      <Field label="Distance" title="How far outside it starts (scene units; the model is about 2 across)">
+        <NumberInput value={dist} min={0} max={10} step={0.05} onChange={setDistance} />
+      </Field>
+      <Field label="Duration (s)">
+        <NumberInput value={duration} min={0.1} max={30} step={0.1} onChange={setDuration} />
+      </Field>
+      <div className="row">
+        <button
+          className="btn primary grow"
+          onClick={() => animateInsertion(obj.id, { mode, direction, style, distance: dist, start: time, duration })}
+          data-testid="insertion-create"
+          title={`Keys from ${time.toFixed(2)} s to ${(time + duration).toFixed(2)} s`}
+        >
+          Create {time.toFixed(1)}–{(time + duration).toFixed(1)} s
+        </button>
+        <button className="btn" onClick={() => setOpen(false)}>
+          Close
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -184,6 +262,7 @@ function ObjectsSection() {
               ]}
             />
           </Field>
+          {objects.length > 1 && <InsertionPanel obj={selected} />}
           {objects.length > 1 && (
             <button className="btn wide" onClick={() => removeObject(selected.id)} title="Removes the object and the Surfaces on it">
               <Icon name="trash" /> Remove {selected.name}

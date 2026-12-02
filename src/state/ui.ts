@@ -28,6 +28,12 @@ interface UIState {
   selectedObjectId: string | null;
   /** Handle shown on the selected object in the viewport. */
   gizmoMode: 'translate' | 'rotate' | 'scale';
+  /** Floor grid in the viewport (with several objects). */
+  showGrid: boolean;
+  /** Move/rotate handles snap to the grid (0.05) and 15° steps. */
+  snap: boolean;
+  /** Dragging an object records keyframes at the playhead. */
+  autoKey: boolean;
   /** Mutes the soundtrack in the editor (doesn't change the project). */
   audioMuted: boolean;
   exportOpen: ExportTab | null;
@@ -58,6 +64,9 @@ export const useUI = create<UIState>((set, get) => ({
   selectedScene: null,
   selectedObjectId: null,
   gizmoMode: 'translate',
+  showGrid: true,
+  snap: false,
+  autoKey: false,
   audioMuted: false,
   exportOpen: null,
   helpOpen: false,
