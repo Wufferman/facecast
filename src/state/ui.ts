@@ -10,7 +10,12 @@ export interface Toast {
   text: string;
 }
 
+/** Panels that can move into their own browser window. */
+export type PanelId = 'left' | 'inspector' | 'timeline';
+
 interface UIState {
+  /** Panels currently shown in their own window (see ui/popout.tsx). */
+  popouts: PanelId[];
   selection: SurfacePart[];
   tolerance: number;
   floodMode: FloodMode;
@@ -59,6 +64,7 @@ export const useUI = create<UIState>((set, get) => ({
   aiOpen: false,
   loading: null,
   toasts: [],
+  popouts: [],
   hoverInfo: null,
   perfHud: typeof location !== 'undefined' && new URLSearchParams(location.search).has('perf'),
   set: (patch) => set(patch),

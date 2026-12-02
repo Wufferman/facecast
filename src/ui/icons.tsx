@@ -14,6 +14,7 @@ const paths: Record<string, string> = {
   download: 'M10 3h4v7h3l-5 5-5-5h3zM5 17h14v3H5z',
   undo: 'M8 7V3L2 9l6 6v-4h7a4 4 0 010 8h-3v2h3a6 6 0 000-12z',
   redo: 'M16 7V3l6 6-6 6v-4H9a4 4 0 000 8h3v2H9A6 6 0 019 7z',
+  windows: 'M3 5h12v9H3zm2 2v5h8V7zm12-2h4v14H7v-3h2v1h10V7h-2z',
   help: 'M12 2a10 10 0 110 20 10 10 0 010-20zm-1 14v2h2v-2zm1-10a4 4 0 00-4 4h2a2 2 0 114 0c0 2-3 1.8-3 5h2c0-2.2 3-2.5 3-5a4 4 0 00-4-4z',
   film: 'M4 4h16v16H4zm2 2v2h2V6zm10 0v2h2V6zM6 10v4h12v-4zm0 6v2h2v-2zm10 0v2h2v-2z',
   cube: 'M12 2l9 5v10l-9 5-9-5V7zm0 2.3L5.5 8 12 11.6 18.5 8zM5 9.7v6.1l6 3.3v-6.1zm14 0l-6 3.3v6.1l6-3.3z',

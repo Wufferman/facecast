@@ -1,11 +1,16 @@
-import { useEffect, useState } from 'react';
-import { PROFILES, useQuality } from '../three/quality';
-import { useUI } from '../state/ui';
-import { openFiles, createSurfaceFromSelection, addCameraKey, nudgeSelectedObject } from '../actions';
-import { useDoc, undo, redo } from '../state/store';
-import { usePlayhead } from '../state/playhead';
-import { engine } from '../three/engine';
-import { Icon } from './icons';
+import { useEffect, useState } from "react";
+import { PROFILES, useQuality } from "../three/quality";
+import { useUI } from "../state/ui";
+import {
+  openFiles,
+  createSurfaceFromSelection,
+  addCameraKey,
+  nudgeSelectedObject,
+} from "../actions";
+import { useDoc, undo, redo } from "../state/store";
+import { usePlayhead } from "../state/playhead";
+import { engine } from "../three/engine";
+import { Icon } from "./icons";
 
 export function Toasts() {
   const toasts = useUI((s) => s.toasts);
@@ -13,7 +18,11 @@ export function Toasts() {
   return (
     <div className="toasts" aria-live="polite">
       {toasts.map((t) => (
-        <div key={t.id} className={`toast ${t.kind}`} onClick={() => dismiss(t.id)}>
+        <div
+          key={t.id}
+          className={`toast ${t.kind}`}
+          onClick={() => dismiss(t.id)}
+        >
           {t.text}
         </div>
       ))}
@@ -26,7 +35,7 @@ export function DropZone() {
   useEffect(() => {
     let depth = 0;
     const enter = (e: DragEvent) => {
-      if (!e.dataTransfer?.types.includes('Files')) return;
+      if (!e.dataTransfer?.types.includes("Files")) return;
       depth++;
       setOver(true);
     };
@@ -41,15 +50,15 @@ export function DropZone() {
       setOver(false);
       if (e.dataTransfer?.files.length) openFiles(e.dataTransfer.files);
     };
-    window.addEventListener('dragenter', enter);
-    window.addEventListener('dragleave', leave);
-    window.addEventListener('dragover', over);
-    window.addEventListener('drop', drop);
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
     return () => {
-      window.removeEventListener('dragenter', enter);
-      window.removeEventListener('dragleave', leave);
-      window.removeEventListener('dragover', over);
-      window.removeEventListener('drop', drop);
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
     };
   }, []);
   if (!over) return null;
@@ -57,7 +66,10 @@ export function DropZone() {
     <div className="drop-overlay">
       <div>
         <Icon name="upload" size={40} />
-        <p>Drop a 3D model (GLB, GLTF, OBJ, STL, STEP), a .facecast project, or media for the selected Surface</p>
+        <p>
+          Drop a 3D model (GLB, GLTF, OBJ, STL, STEP), a .facecast project, or
+          media for the selected Surface
+        </p>
       </div>
     </div>
   );
@@ -70,11 +82,18 @@ function SceneButtons() {
   if (!scenes.length) return null;
   return (
     <div className="hud-scenes" data-testid="scene-buttons">
-      <button className={active === null ? 'on' : ''} onClick={() => usePlayhead.setState({ scene: null, playing: true })}>
+      <button
+        className={active === null ? "on" : ""}
+        onClick={() => usePlayhead.setState({ scene: null, playing: true })}
+      >
         Whole timeline
       </button>
       {scenes.map((s) => (
-        <button key={s.id} className={active === s.id ? 'on' : ''} onClick={() => usePlayhead.getState().playScene(s.id, s.start)}>
+        <button
+          key={s.id}
+          className={active === s.id ? "on" : ""}
+          onClick={() => usePlayhead.getState().playScene(s.id, s.start)}
+        >
           {s.name}
         </button>
       ))}
@@ -85,7 +104,7 @@ function SceneButtons() {
 /** Live performance numbers: what the editor costs on this machine. */
 function PerfHUD() {
   const on = useUI((s) => s.perfHud);
-  const [text, setText] = useState('');
+  const [text, setText] = useState("");
   useEffect(() => {
     if (!on) return;
     let last = performance.now();
@@ -100,8 +119,8 @@ function PerfHUD() {
         [
           `renders ${(s.renders / secs).toFixed(0)}/s · CPU ${(s.renders ? s.cpuMs / s.renders : 0).toFixed(1)} ms/frame (${((s.cpuMs / (secs * 1000)) * 100).toFixed(0)}% of a core)`,
           `texture uploads ${(s.uploads / secs).toFixed(0)}/s · draw calls ${s.calls} · triangles ${s.triangles.toLocaleString()}`,
-          `surfaces visible ${s.visibleSurfaces}/${s.totalSurfaces} · internal parts hidden ${engine.hideInternal ? engine.hiddenMeshes.size : 0} · DPR ${dpr.toFixed(2)} · ${q.mode}${q.mode === 'auto' ? ` (${q.profile === PROFILES.low ? 'low' : 'balanced'})` : ''}`,
-        ].join('\n'),
+          `surfaces visible ${s.visibleSurfaces}/${s.totalSurfaces} · internal parts hidden ${engine.hideInternal ? engine.hiddenMeshes.size : 0} · DPR ${dpr.toFixed(2)} · ${q.mode}${q.mode === "auto" ? ` (${q.profile === PROFILES.low ? "low" : "balanced"})` : ""}`,
+        ].join("\n"),
       );
       s.renders = 0;
       s.cpuMs = 0;
@@ -112,7 +131,7 @@ function PerfHUD() {
   if (!on) return null;
   return (
     <pre className="hud-perf" data-testid="perf-hud">
-      {text || 'measuring…'}
+      {text || "measuring…"}
     </pre>
   );
 }
@@ -125,7 +144,12 @@ function GizmoBar() {
   const obj = objects.find((o) => o.id === selected);
   if (!obj || objects.length < 2) return null;
   const btn = (m: typeof mode, label: string, key: string) => (
-    <button className={mode === m ? 'on' : ''} onClick={() => useUI.getState().set({ gizmoMode: m })} title={`${label} (${key})`} data-testid={`gizmo-${m}`}>
+    <button
+      className={mode === m ? "on" : ""}
+      onClick={() => useUI.getState().set({ gizmoMode: m })}
+      title={`${label} (${key})`}
+      data-testid={`gizmo-${m}`}
+    >
       {label}
     </button>
   );
@@ -133,11 +157,16 @@ function GizmoBar() {
     <div className="hud-gizmo">
       <span className="muted small ellipsis">{obj.name}</span>
       <div className="segmented">
-        {btn('translate', 'Move', 'W')}
-        {btn('rotate', 'Rotate', 'E')}
-        {btn('scale', 'Scale', 'R')}
+        {btn("translate", "Move", "W")}
+        {btn("rotate", "Rotate", "E")}
+        {btn("scale", "Scale", "R")}
       </div>
-      <button className="icon-btn" title="Deselect object" onClick={() => useUI.getState().set({ selectedObjectId: null })} aria-label="Deselect object">
+      <button
+        className="icon-btn"
+        title="Deselect object"
+        onClick={() => useUI.getState().set({ selectedObjectId: null })}
+        aria-label="Deselect object"
+      >
         ×
       </button>
     </div>
@@ -159,12 +188,18 @@ export function ViewportHUD() {
       {count > 0 && (
         <div className="hud-selection">
           <span>
-            {count} triangle{count === 1 ? '' : 's'} selected
+            {count} triangle{count === 1 ? "" : "s"} selected
           </span>
-          <button className="btn primary" onClick={() => createSurfaceFromSelection()}>
+          <button
+            className="btn primary"
+            onClick={() => createSurfaceFromSelection()}
+          >
             Create Surface <kbd>Enter</kbd>
           </button>
-          <button className="btn" onClick={() => useUI.getState().setSelection([])}>
+          <button
+            className="btn"
+            onClick={() => useUI.getState().setSelection([])}
+          >
             Clear
           </button>
         </div>
@@ -182,21 +217,21 @@ export function ViewportHUD() {
 }
 
 const SHORTCUTS: [string, string][] = [
-  ['Space', 'Play / pause'],
-  ['Ctrl/⌘ Z', 'Undo'],
-  ['Ctrl/⌘ Shift Z, Ctrl Y', 'Redo'],
-  ['Click', 'Select a face region'],
-  ['Shift + click', 'Add region to selection'],
-  ['Alt/Ctrl + click', 'Remove region from selection'],
-  ['Enter', 'Create Surface from selection'],
-  ['Esc', 'Clear selection / close dialog'],
-  ['F', 'Frame the model'],
-  ['V', 'Switch between Edit (fast) and Preview (full quality)'],
-  ['W / E / R', 'Move / rotate / scale handle on the selected object'],
-  ['Alt + arrows', 'Nudge the selected object (←/→ X, ↑/↓ Y, Shift+↑/↓ Z)'],
-  ['C', 'Add camera key at the playhead'],
-  ['Home / End', 'Jump to start / end'],
-  ['← / →', 'Step one frame'],
+  ["Space", "Play / pause"],
+  ["Ctrl/⌘ Z", "Undo"],
+  ["Ctrl/⌘ Shift Z, Ctrl Y", "Redo"],
+  ["Click", "Select a face region"],
+  ["Shift + click", "Add region to selection"],
+  ["Alt/Ctrl + click", "Remove region from selection"],
+  ["Enter", "Create Surface from selection"],
+  ["Esc", "Clear selection / close dialog"],
+  ["F", "Frame the model"],
+  ["V", "Switch between Edit (fast) and Preview (full quality)"],
+  ["W / E / R", "Move / rotate / scale handle on the selected object"],
+  ["Alt + arrows", "Nudge the selected object (←/→ X, ↑/↓ Y, Shift+↑/↓ Z)"],
+  ["C", "Add camera key at the playhead"],
+  ["Home / End", "Jump to start / end"],
+  ["← / →", "Step one frame"],
 ];
 
 export function HelpDialog() {
@@ -205,31 +240,48 @@ export function HelpDialog() {
   if (!open) return null;
   return (
     <div className="modal-backdrop" onClick={() => set({ helpOpen: false })}>
-      <div className="modal help" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Help">
+      <div
+        className="modal help"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-label="Help"
+      >
         <header>
           <h2>Welcome to facecast</h2>
-          <button className="icon-btn" onClick={() => set({ helpOpen: false })} aria-label="Close">
+          <button
+            className="icon-btn"
+            onClick={() => set({ helpOpen: false })}
+            aria-label="Close"
+          >
             <Icon name="x" />
           </button>
         </header>
         <ol className="steps">
           <li>
-            <b>Load a model.</b> Drop a GLB, GLTF, OBJ, STL or STEP file anywhere, or start from a sample.
+            <b>Load a model.</b> Drop a GLB, GLTF, OBJ, STL or STEP file
+            anywhere, or start from a sample.
           </li>
           <li>
-            <b>Select faces.</b> Click the display, a button or an LED. The selection grows across connected faces within the angle tolerance.
+            <b>Select faces.</b> Click the display, a button or an LED. The
+            selection grows across connected faces within the angle tolerance.
           </li>
           <li>
-            <b>Create a Surface</b> and give it content: a preset, a generator (blink, text, charts, UI mock, shader…) or your own image/video/GIF/Lottie.
+            <b>Create a Surface</b> and give it content: a preset, a generator
+            (blink, text, charts, UI mock, shader…) or your own
+            image/video/GIF/Lottie.
           </li>
           <li>
-            <b>Animate.</b> Use ◆ buttons to keyframe properties, and “Add camera key” to save camera shots on the timeline.
+            <b>Animate.</b> Use ◆ buttons to keyframe properties, and “Add
+            camera key” to save camera shots on the timeline.
           </li>
           <li>
-            <b>Or let an AI do it:</b> “AI setup” in the top bar writes a prompt for ChatGPT, Claude or any other AI chat; paste its answer back to apply it.
+            <b>Or let an AI do it:</b> “AI setup” in the top bar writes a prompt
+            for ChatGPT, Claude or any other AI chat; paste its answer back to
+            apply it.
           </li>
           <li>
-            <b>Export</b> a movie (MP4/WebM/PNG sequence), stills, GIF loops, GLB or a self-contained HTML viewer.
+            <b>Export</b> a movie (MP4/WebM/PNG sequence), stills, GIF loops,
+            GLB or a self-contained HTML viewer.
           </li>
         </ol>
         <h3>Shortcuts</h3>
@@ -245,7 +297,10 @@ export function HelpDialog() {
             ))}
           </tbody>
         </table>
-        <p className="muted small">Projects autosave in this browser. Use Save to download a portable .facecast file.</p>
+        <p className="muted small">
+          Projects autosave in this browser. Use Save to download a portable
+          .facecast file.
+        </p>
       </div>
     </div>
   );
@@ -253,93 +308,106 @@ export function HelpDialog() {
 
 function isTyping(e: KeyboardEvent) {
   const t = e.target as HTMLElement | null;
-  return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+  return (
+    !!t &&
+    (t.tagName === "INPUT" ||
+      t.tagName === "TEXTAREA" ||
+      t.tagName === "SELECT" ||
+      t.isContentEditable)
+  );
 }
+
+/** The editor's keyboard shortcuts; also installed in pop-out panel windows. */
+export const onShortcutKey = (e: KeyboardEvent) => {
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === "z" && !isTyping(e)) {
+    e.preventDefault();
+    if (e.shiftKey) redo();
+    else undo();
+    return;
+  }
+  if (mod && e.key.toLowerCase() === "y" && !isTyping(e)) {
+    e.preventDefault();
+    redo();
+    return;
+  }
+  if (isTyping(e) || mod) return;
+  const ph = usePlayhead.getState();
+  const doc = useDoc.getState().doc;
+  const ui = useUI.getState();
+  // Alt + arrows nudge the selected object: ←/→ X, ↑/↓ Y, Shift+↑/↓ Z. Ctrl is taken by the OS
+  // on some systems, so the step is 0.01, or 0.1 with Shift on ←/→.
+  if (e.altKey && e.key.startsWith("Arrow")) {
+    const sign = e.key === "ArrowRight" || e.key === "ArrowUp" ? 1 : -1;
+    const horizontal = e.key === "ArrowLeft" || e.key === "ArrowRight";
+    const axis = horizontal ? "x" : e.shiftKey ? "z" : "y";
+    const step = horizontal && e.shiftKey ? 0.1 : 0.01;
+    if (nudgeSelectedObject(axis, sign * (axis === "z" ? -1 : 1) * step))
+      e.preventDefault();
+    return;
+  }
+  switch (e.key) {
+    case " ":
+      e.preventDefault();
+      if (!ph.playing) ui.set({ cameraFollow: true });
+      ph.toggle();
+      break;
+    case "Escape":
+      if (ui.exportOpen || ui.helpOpen || ui.aiOpen)
+        ui.set({ exportOpen: null, helpOpen: false, aiOpen: false });
+      else ui.setSelection([]);
+      break;
+    case "Enter":
+      if (ui.selection.length) createSurfaceFromSelection();
+      break;
+    case "f":
+    case "F":
+      ui.set({ cameraFollow: false });
+      engine.frame();
+      break;
+    case "v":
+    case "V": {
+      const q = useQuality.getState();
+      q.setView(q.view === "edit" ? "preview" : "edit");
+      break;
+    }
+    case "c":
+    case "C":
+      addCameraKey();
+      break;
+    case "w":
+    case "W":
+      ui.set({ gizmoMode: "translate" });
+      break;
+    case "e":
+    case "E":
+      ui.set({ gizmoMode: "rotate" });
+      break;
+    case "r":
+    case "R":
+      ui.set({ gizmoMode: "scale" });
+      break;
+    case "Home":
+      usePlayhead.setState({ time: 0, playing: false });
+      break;
+    case "End":
+      usePlayhead.setState({ time: doc.timeline.duration, playing: false });
+      break;
+    case "ArrowRight":
+    case "ArrowLeft": {
+      const dt = (e.key === "ArrowRight" ? 1 : -1) / doc.timeline.fps;
+      usePlayhead.setState({
+        playing: false,
+        time: Math.min(doc.timeline.duration, Math.max(0, ph.time + dt)),
+      });
+      break;
+    }
+  }
+};
 
 export function useShortcuts() {
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key.toLowerCase() === 'z' && !isTyping(e)) {
-        e.preventDefault();
-        if (e.shiftKey) redo();
-        else undo();
-        return;
-      }
-      if (mod && e.key.toLowerCase() === 'y' && !isTyping(e)) {
-        e.preventDefault();
-        redo();
-        return;
-      }
-      if (isTyping(e) || mod) return;
-      const ph = usePlayhead.getState();
-      const doc = useDoc.getState().doc;
-      const ui = useUI.getState();
-      // Alt + arrows nudge the selected object: ←/→ X, ↑/↓ Y, Shift+↑/↓ Z. Ctrl is taken by the OS
-      // on some systems, so the step is 0.01, or 0.1 with Shift on ←/→.
-      if (e.altKey && e.key.startsWith('Arrow')) {
-        const sign = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : -1;
-        const horizontal = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
-        const axis = horizontal ? 'x' : e.shiftKey ? 'z' : 'y';
-        const step = horizontal && e.shiftKey ? 0.1 : 0.01;
-        if (nudgeSelectedObject(axis, sign * (axis === 'z' ? -1 : 1) * step)) e.preventDefault();
-        return;
-      }
-      switch (e.key) {
-        case ' ':
-          e.preventDefault();
-          if (!ph.playing) ui.set({ cameraFollow: true });
-          ph.toggle();
-          break;
-        case 'Escape':
-          if (ui.exportOpen || ui.helpOpen || ui.aiOpen) ui.set({ exportOpen: null, helpOpen: false, aiOpen: false });
-          else ui.setSelection([]);
-          break;
-        case 'Enter':
-          if (ui.selection.length) createSurfaceFromSelection();
-          break;
-        case 'f':
-        case 'F':
-          ui.set({ cameraFollow: false });
-          engine.frame();
-          break;
-        case 'v':
-        case 'V': {
-          const q = useQuality.getState();
-          q.setView(q.view === 'edit' ? 'preview' : 'edit');
-          break;
-        }
-        case 'c':
-        case 'C':
-          addCameraKey();
-          break;
-        case 'w':
-        case 'W':
-          ui.set({ gizmoMode: 'translate' });
-          break;
-        case 'e':
-        case 'E':
-          ui.set({ gizmoMode: 'rotate' });
-          break;
-        case 'r':
-        case 'R':
-          ui.set({ gizmoMode: 'scale' });
-          break;
-        case 'Home':
-          usePlayhead.setState({ time: 0, playing: false });
-          break;
-        case 'End':
-          usePlayhead.setState({ time: doc.timeline.duration, playing: false });
-          break;
-        case 'ArrowRight':
-        case 'ArrowLeft': {
-          const dt = (e.key === 'ArrowRight' ? 1 : -1) / doc.timeline.fps;
-          usePlayhead.setState({ playing: false, time: Math.min(doc.timeline.duration, Math.max(0, ph.time + dt)) });
-          break;
-        }
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener("keydown", onShortcutKey);
+    return () => window.removeEventListener("keydown", onShortcutKey);
   }, []);
 }

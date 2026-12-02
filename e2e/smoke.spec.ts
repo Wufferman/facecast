@@ -422,3 +422,45 @@ test('soundtrack: analysis, sound reactions, and small viewer exports', async ({
   await expect(sound).toHaveText('Sound on');
   expect(viewerErrors).toEqual([]);
 });
+
+test('panels pop out into their own windows and stay in sync', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.getByTestId('windows-menu').click();
+  const popupPromise = page.waitForEvent('popup');
+  await page.getByTestId('popout-toggle-timeline').click();
+  const popup = await popupPromise;
+  // The timeline now lives in the other window, and the viewport gets the room.
+  await expect(popup.getByTestId('timeline')).toBeVisible();
+  await expect(page.getByTestId('timeline')).toHaveCount(0);
+  // Its controls drive the editor: play from the popup, scrub there.
+  const playing = () => page.evaluate(() => (window as any).__facecast.playhead.getState().playing);
+  const before = await playing();
+  await popup.getByTestId('play').click();
+  await expect.poll(playing).toBe(!before);
+  // Keyboard shortcuts work in the popup too.
+  await popup.keyboard.press('Space');
+  await expect.poll(playing).toBe(before);
+  if (before) await popup.getByTestId('play').click();
+  const lanes = popup.locator('.tl-lanes');
+  const box = (await lanes.boundingBox())!;
+  await popup.mouse.click(box.x + box.width * 0.5, box.y + 8);
+  const t = await page.evaluate(() => (window as any).__facecast.playhead.getState().time);
+  const duration = await page.evaluate(() => (window as any).__facecast.doc().timeline.duration);
+  expect(Math.abs(t - duration / 2)).toBeLessThan(duration * 0.05);
+
+  // The Inspector too; edits there land in the same project (and undo).
+  await page.getByTestId('windows-menu').click();
+  const inspectorPromise = page.waitForEvent('popup');
+  await page.getByTestId('popout-toggle-inspector').click();
+  const inspector = await inspectorPromise;
+  await expect(inspector.getByTestId('inspector')).toBeVisible();
+  await page.getByTestId('surface-list').locator('li').first().click();
+  await expect(inspector.getByTestId('layer-list')).toBeVisible();
+
+  // Closing a window docks its panel; so does the Dock button.
+  await popup.close();
+  await expect(page.getByTestId('timeline')).toBeVisible();
+  await inspector.getByTestId('dock-inspector').click();
+  await expect(page.getByTestId('inspector')).toBeVisible();
+  expect(errors).toEqual([]);
+});

@@ -8,6 +8,7 @@ import type { Doc, EaseName, Keyframe, Layer, LayerSpan, Scene } from '../types'
 import { uid } from '../core/ids';
 import { EASES } from '../core/easing';
 import { Icon } from './icons';
+import { viewOf } from './popout';
 import { base64ToBytes } from '../core/audio';
 import type { Soundtrack } from '../types';
 
@@ -157,11 +158,11 @@ export function Timeline() {
       }
     };
     const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
+      viewOf(e).removeEventListener('pointermove', move);
+      viewOf(e).removeEventListener('pointerup', up);
     };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+    viewOf(e).addEventListener('pointermove', move);
+    viewOf(e).addEventListener('pointerup', up);
   };
   const mutate = useDoc((s) => s.mutate);
 
@@ -180,11 +181,11 @@ export function Timeline() {
     usePlayhead.setState({ playing: false, time: t, scene: active && t >= active.start && t <= active.end ? active.id : null });
     const move = (ev: PointerEvent) => usePlayhead.setState({ time: timeAt(ev.clientX) });
     const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
+      viewOf(e).removeEventListener('pointermove', move);
+      viewOf(e).removeEventListener('pointerup', up);
     };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+    viewOf(e).addEventListener('pointermove', move);
+    viewOf(e).addEventListener('pointerup', up);
   };
 
   const dragKey = (e: RPointerEvent, ref: KeyRef) => {
@@ -198,8 +199,8 @@ export function Timeline() {
       moveKey(ref, timeAt(ev.clientX));
     };
     const up = (ev: PointerEvent) => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
+      viewOf(e).removeEventListener('pointermove', move);
+      viewOf(e).removeEventListener('pointerup', up);
       if (!moved) {
         usePlayhead.setState({ playing: false, time: ref.t });
         if (ref.layerId) useUI.getState().selectSurface(ref.surfaceId!, ref.layerId);
@@ -207,8 +208,8 @@ export function Timeline() {
         if (ref.kind === 'camera') useUI.getState().set({ cameraFollow: true, selectedCameraKey: ref.id });
       } else ev.preventDefault();
     };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+    viewOf(e).addEventListener('pointermove', move);
+    viewOf(e).addEventListener('pointerup', up);
   };
 
   const key = (ref: KeyRef, cls = '') => (
@@ -245,11 +246,11 @@ export function Timeline() {
       useDoc.getState().updateLayer(surfaceId, layer.id, (l) => void (l.span = next));
     };
     const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
+      viewOf(e).removeEventListener('pointermove', move);
+      viewOf(e).removeEventListener('pointerup', up);
     };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+    viewOf(e).addEventListener('pointermove', move);
+    viewOf(e).addEventListener('pointerup', up);
   };
 
   const spanBar = (surfaceId: string, layer: Layer) => {
@@ -305,12 +306,12 @@ export function Timeline() {
       });
     };
     const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
+      viewOf(e).removeEventListener('pointermove', move);
+      viewOf(e).removeEventListener('pointerup', up);
       if (!moved && mode === 'move') usePlayhead.setState({ time: scene.start, playing: false, scene: scene.id });
     };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+    viewOf(e).addEventListener('pointermove', move);
+    viewOf(e).addEventListener('pointerup', up);
   };
 
   const rows: { id: string; label: string; cls?: string; keys: KeyRef[]; onClick?: () => void; span?: { surfaceId: string; layer: Layer }; scenes?: boolean; audio?: boolean }[] = [];
@@ -562,12 +563,12 @@ function AudioClip({ audio, duration, timeAt, onOffset }: { audio: Soundtrack; d
       onOffset(Math.round((o0 + timeAt(ev.clientX) - t0) * 100) / 100);
     };
     const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
+      viewOf(e).removeEventListener('pointermove', move);
+      viewOf(e).removeEventListener('pointerup', up);
       if (!moved) usePlayhead.setState({ time: Math.max(0, Math.min(duration, o0)), playing: false });
     };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+    viewOf(e).addEventListener('pointermove', move);
+    viewOf(e).addEventListener('pointerup', up);
   };
   return (
     <div

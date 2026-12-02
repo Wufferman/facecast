@@ -1,4 +1,6 @@
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { PANELS, togglePopout } from './popout';
+import type { PanelId } from '../state/ui';
 import { useStore } from 'zustand';
 import { useDoc, undo, redo } from '../state/store';
 import { useUI } from '../state/ui';
@@ -93,6 +95,7 @@ export function TopBar() {
         <button className="btn" onClick={() => set({ aiOpen: true })} title="Let an AI agent design the effects: copy a prompt, paste the answer back" data-testid="ai-open">
           <Icon name="wand" /> AI setup
         </button>
+        <WindowsMenu />
         <IconButton icon="help" title="Help & shortcuts" onClick={() => set({ helpOpen: true })} />
         <a className="icon-btn" href="https://github.com/Wufferman/facecast" target="_blank" rel="noreferrer" title="Source on GitHub" aria-label="GitHub">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -104,5 +107,44 @@ export function TopBar() {
         </button>
       </div>
     </header>
+  );
+}
+
+/** Move panels into their own windows, e.g. onto a second monitor. */
+function WindowsMenu() {
+  const [open, setOpen] = useState(false);
+  const popouts = useUI((s) => s.popouts);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    window.addEventListener('pointerdown', close);
+    return () => window.removeEventListener('pointerdown', close);
+  }, [open]);
+  return (
+    <div className="menu-wrap windows-menu" ref={ref}>
+      <IconButton icon="windows" title="Windows: move panels to their own windows (other monitors)" onClick={() => setOpen(!open)} testId="windows-menu" />
+      {open && (
+        <div className="menu" role="menu">
+          <div className="menu-title">Open in a separate window</div>
+          {(Object.keys(PANELS) as PanelId[]).map((id) => (
+            <button
+              key={id}
+              role="menuitemcheckbox"
+              aria-checked={popouts.includes(id)}
+              onClick={() => {
+                togglePopout(id);
+                setOpen(false);
+              }}
+              data-testid={`popout-toggle-${id}`}
+            >
+              <span className="check">{popouts.includes(id) ? '✓' : ''}</span>
+              {PANELS[id].title}
+            </button>
+          ))}
+          <p className="hint">Drag the window to another screen. Closing it puts the panel back.</p>
+        </div>
+      )}
+    </div>
   );
 }

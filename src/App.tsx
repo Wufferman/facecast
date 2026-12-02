@@ -11,6 +11,7 @@ import { startAutosave, restoreAutosave } from './state/autosave';
 import { loadSample } from './actions';
 import { installTestApi } from './testApi';
 import { startEditorAudio } from './audio/editorAudio';
+import { Dockable } from './ui/popout';
 
 const ExportDialog = lazy(() => import('./ui/ExportDialog'));
 const AiDialog = lazy(() => import('./ui/AiDialog'));
@@ -20,6 +21,7 @@ export function App() {
   useShortcuts();
   const exportOpen = useUI((s) => s.exportOpen);
   const aiOpen = useUI((s) => s.aiOpen);
+  const popouts = useUI((s) => s.popouts);
 
   useEffect(() => {
     let stop: (() => void) | undefined;
@@ -45,15 +47,21 @@ export function App() {
   return (
     <div className="app">
       <TopBar />
-      <div className="main">
-        <LeftPanel />
+      <div className={`main${popouts.includes('left') ? ' no-left' : ''}${popouts.includes('inspector') ? ' no-right' : ''}`}>
+        <Dockable id="left">
+          <LeftPanel />
+        </Dockable>
         <div className="center">
           <Viewer />
           <ViewportHUD />
         </div>
-        <Inspector />
+        <Dockable id="inspector">
+          <Inspector />
+        </Dockable>
       </div>
-      <Timeline />
+      <Dockable id="timeline">
+        <Timeline />
+      </Dockable>
       {exportOpen && (
         <Suspense fallback={null}>
           <ExportDialog />

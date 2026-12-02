@@ -1262,3 +1262,111 @@ pre.snippet {
   color: #9fdcff;
 }
 .tl-lane.audio { overflow: hidden; }
+
+/* ---------- pop-out windows */
+.main.no-left {
+  grid-template-columns: 1fr 320px;
+}
+.main.no-right {
+  grid-template-columns: 272px 1fr;
+}
+.main.no-left.no-right {
+  grid-template-columns: 1fr;
+}
+@media (max-width: 1100px) {
+  .main.no-left {
+    grid-template-columns: 1fr 280px;
+  }
+  .main.no-right {
+    grid-template-columns: 230px 1fr;
+  }
+  .main.no-left.no-right {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 820px) {
+  .windows-menu {
+    display: none;
+  }
+}
+.menu-wrap {
+  position: relative;
+}
+.menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 50;
+  min-width: 240px;
+  background: var(--panel-2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px #0008;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+}
+.menu-title {
+  color: var(--muted);
+  padding: 4px 8px 6px;
+}
+.menu button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+.menu button:hover {
+  background: var(--line);
+}
+.menu .check {
+  width: 12px;
+  color: var(--accent);
+}
+.menu .hint {
+  margin: 6px 8px 2px;
+  color: var(--muted);
+  font-size: 11px;
+}
+body.popout #popout-root {
+  height: 100%;
+}
+.popout-shell {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.popout-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 4px 12px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  flex: none;
+}
+.popout-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.popout-body > .panel {
+  flex: 1;
+  border: none;
+}
+.popout-body > .timeline {
+  flex: 1;
+  height: auto !important;
+  border-top: none;
+}
+.popout-body .tl-resize {
+  display: none;
+}
