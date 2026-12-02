@@ -37,7 +37,7 @@ function SceneSetup() {
     engine.stage = stage;
     engine.postfx = postfx;
     stage.onChange = () => engine.invalidate();
-    engine.refreshInternalParts();
+    void engine.refreshInternalParts();
     engine.setProfile(useQuality.getState().profile);
     const doc = useDoc.getState().doc;
     engine.applyScene(doc.scene);

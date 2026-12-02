@@ -200,14 +200,18 @@ export class Engine {
   }
 
   /** Runs the internal-part detection once per loaded object (needs the renderer). */
-  refreshInternalParts() {
+  async refreshInternalParts() {
     if (!this.gl || !this.scene) return;
     let changed = false;
     for (const e of this.objects.values()) {
       if (e.internalChecked || !e.model) continue;
       e.internalChecked = true;
       for (const m of e.hidden) m.visible = true;
-      e.hidden = e.meshes.length > 1 ? findHiddenMeshes(this.gl, this.scene, e.model, e.meshes) : new Set();
+      const model = e.model;
+      const hidden = e.meshes.length > 1 ? await findHiddenMeshes(this.gl, this.scene, model, e.meshes) : new Set<THREE.Mesh>();
+      // The object may have been replaced or removed while the GPU was busy.
+      if (this.objects.get(e.id) !== e || e.model !== model) continue;
+      e.hidden = hidden;
       changed = true;
     }
     if (changed) {
@@ -302,7 +306,17 @@ export class Engine {
     if (source.kind === 'sample') return { object: createSample(source.id), clips: [] };
     const blob = this.assets.blob(source.assetId);
     if (!blob) throw new Error(`Model data missing for ${source.name}`);
-    return loadModel(await blob.arrayBuffer(), source.format);
+    const loaded = await loadModel(await blob.arrayBuffer(), source.format);
+    // Compile the new materials' shaders in the background (parallel compile where the GPU
+    // driver supports it) so the first frame with the model doesn't freeze the page.
+    if (this.gl && this.scene && this.camera) {
+      try {
+        await this.gl.compileAsync(loaded.object, this.camera, this.scene);
+      } catch {
+        // Not critical: shaders then compile on first render.
+      }
+    }
+    return loaded;
   }
 
   /**
@@ -383,7 +397,7 @@ export class Engine {
     }
     this.rebuildMeshIndex();
     // Detect internal parts once the first frame is out.
-    setTimeout(() => this.refreshInternalParts(), 200);
+    setTimeout(() => void this.refreshInternalParts(), 200);
   }
 
   /** Rebuilds the flat mesh list and invalidates everything that depends on geometry. */

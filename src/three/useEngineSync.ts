@@ -1,3 +1,4 @@
+import { loadProgress } from './loadProgress';
 import { useEffect } from 'react';
 import { Engine, engine } from './engine';
 import { useDoc } from '../state/store';
@@ -39,6 +40,9 @@ export function useEngineSync() {
       engine.syncSurfaces(useDoc.getState().doc);
     };
 
+    loadProgress.report = (text) => {
+      if (useUI.getState().loading) useUI.getState().set({ loading: text });
+    };
     sync(useDoc.getState().doc);
     const unsubDoc = useDoc.subscribe((s, prev) => {
       if (s.doc !== prev.doc) sync(s.doc);
