@@ -30,6 +30,12 @@
 - **Performance pass:** quality profiles, render on demand, on-demand shadows, lower
   DPR while orbiting, lazy BVH/zip, fixed narrow-screen layout and portrait framing.
 
+- **Multiple objects:** add several 3D files or samples, transform and keyframe each,
+  attach objects to one another so they move together, Surfaces on any object; works in
+  the timeline, AI setup, HTML export and `<facecast-viewer>` (e2e test added).
+- **Interaction fast path:** lightweight frames while orbiting/scrubbing, full quality
+  on release, in the editor, the web component and the HTML viewer.
+
 ## Verified manually (headless Chromium, software WebGL)
 - MP4 (H.264) export decodes at the right size and duration; GIF has 45 frames; GLB and
   HTML viewer open; Lottie, GIF and MP4 layers render; STEP rounded cube imports;

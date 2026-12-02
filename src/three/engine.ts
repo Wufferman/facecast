@@ -746,7 +746,11 @@ export class Engine {
       gl.info.autoReset = false;
       gl.info.reset();
     }
-    if (this.postfx) this.postfx.render();
+    // While interacting, frames take the direct path: always during camera drags, and during
+    // held panel edits when nothing glowing is in view (so glow edits still show their bloom).
+    const fast = this.postfx && !this.exporting && (this.dragging || (this.lowRes && !this.postfx.glowing));
+    if (this.postfx && fast) this.postfx.renderDirect();
+    else if (this.postfx) this.postfx.render();
     else if (gl && this.scene && this.camera) gl.render(this.scene, this.camera);
     this.stats.renders++;
     if (gl) {

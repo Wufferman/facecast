@@ -14,7 +14,15 @@ export class Stage {
   fill: THREE.HemisphereLight;
   ground: THREE.Mesh<THREE.PlaneGeometry, THREE.ShadowMaterial>;
   envTexture: THREE.Texture | null = null;
-  private bgTexture: THREE.CanvasTexture | null = null;
+  /**
+   * Solid/gradient background as a full-screen quad drawn first, rather than scene.background:
+   * scene.background is never tone mapped when rendering straight to the canvas, so the quad
+   * keeps the interaction fast path (no post-processing) identical to the full pipeline.
+   * It steps aside whenever scene.background is set (skybox) or backdropEnabled is false (AR).
+   */
+  backdrop: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+  backdropEnabled = true;
+  private wantBackdrop = false;
   private bgKey = '';
   private studioTexture: THREE.Texture | null = null;
   private hdriKey: string | null = null;
@@ -28,6 +36,33 @@ export class Stage {
     private resolveAsset: (id: string) => { url: string; name?: string } | undefined = () => undefined,
   ) {
     this.group.name = 'facecast-stage';
+    this.backdrop = new THREE.Mesh(
+      new THREE.PlaneGeometry(2, 2),
+      new THREE.ShaderMaterial({
+        uniforms: { top: { value: new THREE.Vector3() }, bottom: { value: new THREE.Vector3() } },
+        // Colours are sRGB-encoded and mixed in sRGB space (as a 2D canvas gradient would be).
+        vertexShader: 'varying float vY; void main() { vY = uv.y; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+        fragmentShader: `uniform vec3 top; uniform vec3 bottom; varying float vY;
+void main() {
+  vec3 c = mix(bottom, top, vY);
+  gl_FragColor = vec4(mix(pow(c * 0.9478672986 + 0.0521327014, vec3(2.4)), c * 0.0773993808, vec3(lessThanEqual(c, vec3(0.04045)))), 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`,
+        depthTest: false,
+        depthWrite: false,
+      }),
+    );
+    this.backdrop.name = 'facecast-backdrop';
+    this.backdrop.frustumCulled = false;
+    this.backdrop.renderOrder = -1e9;
+    this.backdrop.visible = false;
+    this.group.add(this.backdrop);
+    const prevHook = scene.onBeforeRender;
+    scene.onBeforeRender = (...args) => {
+      this.backdrop.visible = this.wantBackdrop && this.backdropEnabled && !scene.background;
+      prevHook.apply(scene, args);
+    };
     this.key = new THREE.DirectionalLight(0xffffff, 1.0);
     this.key.position.set(1.5, 6, 2.5);
     this.key.castShadow = true;
@@ -143,34 +178,24 @@ export class Stage {
     const key = `${s.background}|${s.color}|${s.color2}`;
     if (key === this.bgKey) return;
     this.bgKey = key;
-    this.bgTexture?.dispose();
-    this.bgTexture = null;
-    if (s.background === 'transparent') {
-      this.scene.background = null;
-      this.renderer.setClearColor(0x000000, 0);
-    } else if (s.background === 'solid') {
-      this.scene.background = new THREE.Color(s.color);
-    } else {
-      const c = document.createElement('canvas');
-      c.width = 4;
-      c.height = 512;
-      const ctx = c.getContext('2d')!;
-      const g = ctx.createLinearGradient(0, 0, 0, 512);
-      g.addColorStop(0, s.color);
-      g.addColorStop(1, s.color2);
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, 4, 512);
-      this.bgTexture = new THREE.CanvasTexture(c);
-      this.bgTexture.colorSpace = THREE.SRGBColorSpace;
-      this.scene.background = this.bgTexture;
-    }
+    this.scene.background = null;
+    this.wantBackdrop = s.background !== 'transparent';
+    if (!this.wantBackdrop) this.renderer.setClearColor(0x000000, 0);
+    const srgb = (hex: string) => {
+      const c = new THREE.Color(hex).getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace);
+      return new THREE.Vector3(c.r, c.g, c.b);
+    };
+    const u = this.backdrop.material.uniforms;
+    u.top.value = srgb(s.color);
+    u.bottom.value = srgb(s.background === 'solid' ? s.color : s.color2);
   }
 
   dispose() {
     this.scene.remove(this.group);
     this.studioTexture?.dispose();
     this.hdriTexture?.dispose();
-    this.bgTexture?.dispose();
+    this.backdrop.geometry.dispose();
+    this.backdrop.material.dispose();
     this.ground.geometry.dispose();
     this.ground.material.dispose();
   }

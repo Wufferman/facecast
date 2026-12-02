@@ -267,3 +267,32 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   Surface moves along the Surface's average normal; overlays are its children so screen content
   rides along. A shared `PressDriver` runs in the editor, the web component and HTML exports.
   "Add physical press at playhead" writes a natural down (70 ms) – hold – up (100 ms) key set.
+
+## Multiple objects
+
+- `Doc.objects[]` replaces the single `Doc.model` (still written for old readers as
+  `objects[0].source`; old projects migrate on load). Each object has a transform
+  (position, rotation in degrees, uniform scale), keyframe tracks for each of them, an
+  optional parent and its own up axis.
+- Scene graph: pivot (turntable) → object root (transform; parented under another root
+  when attached) → normalizer → up-axis → model. The first object is normalised to the
+  stage; added objects keep the same scale factor so relative sizes stay true, and are
+  placed next to what is already there.
+- Surface parts carry `object` (missing = the first object), so existing projects and
+  AI setups keep working. Mesh names in the AI format read "Object › Mesh" when there is
+  more than one object; a target may also name `"object"`.
+- The HTML runtime and GLB export tag object roots with `userData.objectId` and apply the
+  same `applyObjectTransform` per frame.
+
+## Interaction fast path
+
+- Measured on software WebGL: a full frame (scene into a half-float MSAA buffer, bloom,
+  tone-mapping pass) cost ~80–90 ms; rendering the scene straight to the canvas with the
+  renderer's own tone mapping ~25 ms. So while the camera is dragged (and during held
+  panel edits when nothing glowing is in view) frames take the direct path, and a
+  full-quality frame follows 250 ms after release. Orbiting went from 19 to 52 frames/s,
+  timeline scrubbing from 64 % to 28 % main-thread time.
+- To make both paths look identical, the solid/gradient background is now a full-screen
+  quad that goes through tone mapping (scene.background is never tone mapped when drawing
+  directly to the canvas). It hides itself when a skybox is set or during AR.
+- The same fast path is used by `<facecast-viewer>` and the exported HTML viewer.

@@ -171,6 +171,8 @@ function Controls() {
       restore = setTimeout(() => {
         engine.dragging = false;
         engine.lowRes = false;
+        // Settled: render the full-quality frame (bloom, MSAA) in place of the fast preview.
+        engine.invalidate();
         setDpr([1, Math.min(engine.dprCap, useQuality.getState().profile.maxDpr)]);
       }, 250);
     };

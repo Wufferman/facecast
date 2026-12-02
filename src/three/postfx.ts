@@ -2,6 +2,15 @@ import * as THREE from 'three';
 import { BloomEffect, EffectComposer, EffectPass, RenderPass, ToneMappingEffect, ToneMappingMode } from 'postprocessing';
 import type { SceneSettings } from '../types';
 
+const THREE_TONE: Partial<Record<ToneMappingMode, THREE.ToneMapping>> = {
+  [ToneMappingMode.LINEAR]: THREE.LinearToneMapping,
+  [ToneMappingMode.REINHARD]: THREE.ReinhardToneMapping,
+  [ToneMappingMode.CINEON]: THREE.CineonToneMapping,
+  [ToneMappingMode.ACES_FILMIC]: THREE.ACESFilmicToneMapping,
+  [ToneMappingMode.AGX]: THREE.AgXToneMapping,
+  [ToneMappingMode.NEUTRAL]: THREE.NeutralToneMapping,
+};
+
 /**
  * HDR pipeline: the scene renders to a half-float buffer without tone mapping,
  * bloom picks up only values above the luminance threshold (emissive surfaces
@@ -23,7 +32,7 @@ export class PostFX {
   private bloomWanted = true;
   private bloomActive = true;
 
-  constructor(private renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
+  constructor(private renderer: THREE.WebGLRenderer, private scene: THREE.Scene, private camera: THREE.Camera) {
     renderer.toneMapping = THREE.NoToneMapping;
     this.composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType, multisampling: 4 });
     this.renderPass = new RenderPass(scene, camera);
@@ -75,6 +84,7 @@ export class PostFX {
   }
 
   setCamera(camera: THREE.Camera) {
+    this.camera = camera;
     this.composer.setMainCamera(camera);
   }
 
@@ -84,6 +94,25 @@ export class PostFX {
 
   render(delta = 0) {
     this.composer.render(delta);
+  }
+
+  /** True when the bloom pass is part of the current frame. */
+  get glowing() {
+    return this.bloomWanted && this.bloomActive;
+  }
+
+  /**
+   * Interaction fast path: renders the scene straight to the canvas with the renderer's own
+   * tone mapping, skipping the HDR buffer, MSAA resolve and effect passes (about 3x cheaper).
+   * Used while the camera is dragged; the full pipeline renders the frame once it settles.
+   */
+  renderDirect() {
+    const r = this.renderer;
+    const prev = r.toneMapping;
+    r.toneMapping = THREE_TONE[this.tones[1].mode] ?? THREE.ACESFilmicToneMapping;
+    r.setRenderTarget(null);
+    r.render(this.scene, this.camera);
+    r.toneMapping = prev;
   }
 
   dispose() {

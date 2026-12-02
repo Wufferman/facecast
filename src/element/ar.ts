@@ -105,6 +105,7 @@ export async function runWebXR(
   engine.pivot.scale.setScalar(realWorldFactor(engine, arHeight, doc.objects[0]?.source.kind === 'sample'));
   engine.pivot.visible = false;
   scene.background = null;
+  stage.backdropEnabled = false;
 
   const reticle = new THREE.Mesh(
     new THREE.RingGeometry(0.06, 0.08, 40).rotateX(-Math.PI / 2),
@@ -166,6 +167,7 @@ export async function runWebXR(
   reticle.geometry.dispose();
   (reticle.material as THREE.Material).dispose();
   scene.background = prev.background;
+  stage.backdropEnabled = true;
   engine.pivot.scale.setScalar(prev.scale);
   engine.pivot.position.copy(prev.pivotPos);
   stage.group.position.copy(prev.stagePos);

@@ -80,9 +80,11 @@ Everything runs locally in the browser. Nothing is uploaded.
 - Keyframes (◆) on layer visibility, opacity, surface emissive strength and any numeric, colour or on/off generator parameter, with linear, ease-in, ease-out, ease-in-out and step easing.
 - **Camera shots**: save views as camera keys. facecast interpolates between them by orbiting around the target.
 - Turntable spin and playback of glTF animation clips.
+- **Several 3D files in one project:** add more models (or samples) in the Objects panel, then position, rotate and scale each one, with keyframes (▣ rows in the timeline). Attach an object to another and they move together, like a watch strapped to a phone that slides in. Each object keeps its own Surfaces, hidden parts and animation clip.
 
 **Workflow**
 - Undo and redo, keyboard shortcuts, first-run guide.
+- Fast while you work: dragging the camera renders a lightweight preview (no bloom or post-processing) and the full-quality frame lands as soon as you let go.
 - Lean rendering: hidden internal parts of CAD models, Surfaces facing away and off-screen content are skipped; texture sizes follow on-screen size. Add `?perf` to the URL for a live performance overlay.
 - Mobile-friendly: preview quality adapts to the device (Auto / High / Balanced / Low) and lowers resolution automatically when frames get slow, the editor only renders when something changes, and exports always render at full quality.
 - Autosave to IndexedDB, plus portable **`.facecast` project files**.
@@ -287,7 +289,7 @@ src/
 ```
 
 - **The document is plain JSON** (`src/types.ts`): Surfaces reference triangles by
-  `meshKey` (mesh index in traversal order) and triangle index, layers hold parameters and
+  object id, `meshKey` (mesh index in traversal order) and triangle index, layers hold parameters and
   keyframe tracks. Binary assets are stored next to it by id, which keeps undo cheap and
   project files simple.
 - **One engine, three consumers.** An imperative `Engine` owns the three.js scene. The
