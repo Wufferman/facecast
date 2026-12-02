@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { PROFILES, useQuality } from '../three/quality';
 import { useUI } from '../state/ui';
-import { openFiles, createSurfaceFromSelection } from '../actions';
+import { openFiles, createSurfaceFromSelection, addCameraKey } from '../actions';
 import { useDoc, undo, redo } from '../state/store';
 import { usePlayhead } from '../state/playhead';
 import { engine } from '../three/engine';
@@ -271,7 +271,7 @@ export function useShortcuts() {
         }
         case 'c':
         case 'C':
-          import('../actions').then((m) => m.addCameraKey());
+          addCameraKey();
           break;
         case 'Home':
           usePlayhead.setState({ time: 0, playing: false });

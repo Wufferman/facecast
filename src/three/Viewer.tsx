@@ -304,7 +304,7 @@ export function Viewer() {
         flat
         shadows="variance"
         dpr={[1, maxDpr]}
-        gl={{ preserveDrawingBuffer: true, antialias: false, alpha: true, powerPreference: 'high-performance' }}
+        gl={{ preserveDrawingBuffer: true, antialias: true, alpha: true, powerPreference: 'high-performance' }}
         camera={{ fov: 35, near: 0.05, far: 100, position: [1.2, 1.2, 3.6] }}
         onPointerMissed={(e) => {
           const ui = useUI.getState();
