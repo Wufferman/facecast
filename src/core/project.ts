@@ -10,11 +10,21 @@ export interface AssetBytes {
   data: Uint8Array;
 }
 
-/** Packs a document and its asset bytes into a single zip archive. */
-export function serializeProject(doc: Doc, assets: AssetBytes[]): Uint8Array {
-  const files: Zippable = {
-    'project.json': strToU8(JSON.stringify({ format: PROJECT_FORMAT, version: doc.version, doc }, null, 2)),
-  };
+export interface Poster {
+  data: Uint8Array;
+  /** 'webp' or 'png' (browsers without WebP encoding). */
+  ext: string;
+}
+
+/**
+ * Packs a document and its asset bytes into a single zip archive. An optional poster image
+ * goes first and uncompressed, so a viewer can show it as soon as the first bytes of the
+ * file arrive (see readLeadingPoster).
+ */
+export function serializeProject(doc: Doc, assets: AssetBytes[], poster?: Poster): Uint8Array {
+  const files: Zippable = {};
+  if (poster) files[`poster.${poster.ext}`] = [poster.data, { level: 0 }];
+  files['project.json'] = strToU8(JSON.stringify({ format: PROJECT_FORMAT, version: doc.version, doc }, null, 2));
   const wanted = new Set(doc.assets.map((a) => a.id));
   for (const a of assets) {
     if (!wanted.has(a.id)) continue;
@@ -22,6 +32,28 @@ export function serializeProject(doc: Doc, assets: AssetBytes[]): Uint8Array {
     files[`assets/${a.id}`] = [a.data, { level: 0 }];
   }
   return zipSync(files, { level: 6 });
+}
+
+/**
+ * Reads the poster from the start of a (possibly partially downloaded) project file.
+ * Returns null when the file doesn't start with a stored poster entry or more bytes are needed.
+ */
+export function readLeadingPoster(head: Uint8Array): { data: Uint8Array; mime: string } | null {
+  if (head.length < 30) return null;
+  const v = new DataView(head.buffer, head.byteOffset, head.byteLength);
+  if (v.getUint32(0, true) !== 0x04034b50) return null;
+  const flags = v.getUint16(6, true);
+  const method = v.getUint16(8, true);
+  const size = v.getUint32(18, true);
+  const nameLen = v.getUint16(26, true);
+  const extraLen = v.getUint16(28, true);
+  if (method !== 0 || flags & 8 || head.length < 30 + nameLen) return null;
+  const name = strFromU8(head.subarray(30, 30 + nameLen));
+  const m = /^poster\.(webp|png|jpe?g)$/.exec(name);
+  if (!m) return null;
+  const start = 30 + nameLen + extraLen;
+  if (head.length < start + size) return null;
+  return { data: head.slice(start, start + size), mime: m[1] === 'png' ? 'image/png' : m[1] === 'webp' ? 'image/webp' : 'image/jpeg' };
 }
 
 export function deserializeProject(bytes: Uint8Array): { doc: Doc; assets: AssetBytes[] } {

@@ -260,7 +260,10 @@ export async function projectBytes(): Promise<Uint8Array> {
     if (blob) assets.push({ id: a.id, data: new Uint8Array(await blob.arrayBuffer()) });
   }
   const { serializeProject } = await import('./core/project');
-  return serializeProject(doc, assets);
+  // A small still of the current view lets <facecast-viewer> show something right away.
+  const still = engine.exporting ? null : await engine.capturePoster();
+  const poster = still ? { data: new Uint8Array(await still.arrayBuffer()), ext: still.type === 'image/webp' ? 'webp' : 'png' } : undefined;
+  return serializeProject(doc, assets, poster);
 }
 
 export async function saveProject() {

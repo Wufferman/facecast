@@ -638,6 +638,35 @@ export class Engine {
     }
   }
 
+  /**
+   * A small full-quality still of the current view for project posters: no editor helpers,
+   * no selection highlight. Resolves to null when nothing can be captured.
+   */
+  async capturePoster(maxWidth = 640): Promise<Blob | null> {
+    const gl = this.gl;
+    if (!gl || !this.meshes.length) return null;
+    const wasExporting = this.exporting;
+    const shown = this.highlights.filter((h) => h.visible);
+    this.exporting = true;
+    for (const h of shown) h.visible = false;
+    try {
+      this.render();
+      const src = gl.domElement;
+      const k = Math.min(1, maxWidth / Math.max(1, src.width));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(src.width * k));
+      c.height = Math.max(1, Math.round(src.height * k));
+      c.getContext('2d')!.drawImage(src, 0, 0, c.width, c.height);
+      return await new Promise<Blob | null>((resolve) => c.toBlob(resolve, 'image/webp', 0.8));
+    } catch {
+      return null;
+    } finally {
+      this.exporting = wasExporting;
+      for (const h of shown) h.visible = true;
+      this.invalidate();
+    }
+  }
+
   setHighlightVisible(v: boolean) {
     this.invalidate();
     for (const h of this.highlights) h.visible = v;

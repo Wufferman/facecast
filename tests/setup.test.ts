@@ -191,6 +191,6 @@ describe('uploaded fonts', () => {
     expect(r.doc.surfaces[0].layers[0].params.font).toBe(fontFamilyValue('f1'));
     expect(fontAssetIds(r.doc.surfaces)).toEqual(['f1']);
     // And back out by name.
-    expect(docToSetup(r.doc).surfaces[0].layers[0].params.font).toBe('Brand.woff2');
+    expect(docToSetup(r.doc).surfaces[0].layers[0].params?.font).toBe('Brand.woff2');
   });
 });

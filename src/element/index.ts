@@ -14,7 +14,7 @@ import { Stage } from '../three/stage';
 import { PostFX } from '../three/postfx';
 import { setDecoderBase, setLoaderRenderer } from '../three/loaders';
 import { autoProfile, PROFILES } from '../three/qualityProfiles';
-import { deserializeProject } from '../core/project';
+import { deserializeProject, readLeadingPoster } from '../core/project';
 import { emptyDoc, migrateDoc } from '../core/docDefaults';
 import { advancePlayback, evaluateCamera, findScene, type CameraPose } from '../core/timeline';
 import { bakeGlb } from '../export/bake';
@@ -526,24 +526,48 @@ export class FacecastViewerElement extends HTMLElement {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
     const total = Number(res.headers.get('content-length')) || 0;
-    if (!res.body || !total) return new Uint8Array(await res.arrayBuffer());
+    if (!res.body) return new Uint8Array(await res.arrayBuffer());
     const reader = res.body.getReader();
     const chunks: Uint8Array[] = [];
     let got = 0;
+    // Projects saved by the editor start with a small poster: show it while the rest arrives.
+    let lookForPoster = !this.hasAttribute('poster');
+    const join = () => {
+      const out = new Uint8Array(got);
+      let o = 0;
+      for (const c of chunks) {
+        out.set(c, o);
+        o += c.length;
+      }
+      return out;
+    };
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       chunks.push(value);
       got += value.length;
-      if (token === this.loadToken) this.setProgress(0.8 * Math.min(1, got / total));
+      if (token !== this.loadToken) continue;
+      if (total) this.setProgress(0.8 * Math.min(1, got / total));
+      if (lookForPoster) {
+        const head = join();
+        const poster = readLeadingPoster(head);
+        if (poster) {
+          lookForPoster = false;
+          this.showEmbeddedPoster(new Blob([poster.data as BlobPart], { type: poster.mime }));
+        } else if (head.length > 4 && (head[0] !== 0x50 || head[1] !== 0x4b || head.length > 512 * 1024)) lookForPoster = false;
+      }
     }
-    const out = new Uint8Array(got);
-    let o = 0;
-    for (const c of chunks) {
-      out.set(c, o);
-      o += c.length;
-    }
-    return out;
+    return join();
+  }
+
+  private embeddedPoster: string | null = null;
+
+  private showEmbeddedPoster(blob: Blob) {
+    if (this.hasAttribute('poster') || this.posterDismissed) return;
+    if (this.embeddedPoster) URL.revokeObjectURL(this.embeddedPoster);
+    this.embeddedPoster = URL.createObjectURL(blob);
+    this.posterEl.style.backgroundImage = `url("${this.embeddedPoster}")`;
+    this.dispatch('poster-shown');
   }
 
   private async load(src: string) {

@@ -77,3 +77,21 @@ describe('multiple objects', () => {
     expect(out.doc.objects.map((o) => [o.id, o.position[0], o.parent, o.tracks.px?.length ?? 0])).toEqual([['main', 0, null, 0], ['o2', 2.4, 'main', 1]]);
   });
 });
+
+describe('embedded poster', () => {
+  it('is the first, stored entry and can be read from a partial download', async () => {
+    const { serializeProject, deserializeProject, readLeadingPoster } = await import('../src/core/project');
+    const { emptyDoc } = await import('../src/core/docDefaults');
+    const poster = new Uint8Array(5000).map((_, i) => i % 251);
+    const bytes = serializeProject(emptyDoc(), [], { data: poster, ext: 'webp' });
+    // Not enough bytes yet.
+    expect(readLeadingPoster(bytes.subarray(0, 1000))).toBeNull();
+    const head = readLeadingPoster(bytes.subarray(0, 5200));
+    expect(head?.mime).toBe('image/webp');
+    expect(head?.data).toEqual(poster);
+    // The project itself still loads.
+    expect(deserializeProject(bytes).doc.version).toBeGreaterThan(0);
+    // Files without a poster are simply not matched.
+    expect(readLeadingPoster(serializeProject(emptyDoc(), []))).toBeNull();
+  });
+});
