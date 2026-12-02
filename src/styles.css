@@ -517,8 +517,7 @@ textarea:focus {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  background: #000a;
-  backdrop-filter: blur(6px);
+  background: #000000c8;
   border: 1px solid var(--line-2);
   border-radius: 20px;
   padding: 5px 12px;
@@ -895,8 +894,7 @@ svg {
   align-items: center;
   gap: 8px;
   padding: 6px 6px 6px 14px;
-  background: #0b0f18d9;
-  backdrop-filter: blur(8px);
+  background: #0b0f18f0;
   border: 1px solid var(--line-2);
   border-radius: 10px;
   box-shadow: 0 8px 30px #0008;
@@ -1067,8 +1065,7 @@ pre.snippet {
 }
 .hud-scenes button {
   border: 1px solid #ffffff2a;
-  background: #0b0f18cc;
-  backdrop-filter: blur(6px);
+  background: #0b0f18e6;
   color: #e6e9f0;
   border-radius: 16px;
   padding: 5px 12px;
@@ -1079,4 +1076,21 @@ pre.snippet {
   border-color: #ffd166;
   color: #1a1405;
   font-weight: 600;
+}
+
+.hud-perf {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  margin: 0;
+  padding: 6px 8px;
+  background: #000000d0;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  font: 11px/1.5 var(--mono);
+  color: #b8f5c8;
+  pointer-events: none;
+  white-space: pre;
+  max-width: calc(100% - 16px);
+  overflow: hidden;
 }

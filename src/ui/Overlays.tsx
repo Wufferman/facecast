@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { PROFILES, useQuality } from '../three/quality';
 import { useUI } from '../state/ui';
 import { openFiles, createSurfaceFromSelection } from '../actions';
 import { useDoc, undo, redo } from '../state/store';
@@ -81,6 +82,41 @@ function SceneButtons() {
   );
 }
 
+/** Live performance numbers: what the editor costs on this machine. */
+function PerfHUD() {
+  const on = useUI((s) => s.perfHud);
+  const [text, setText] = useState('');
+  useEffect(() => {
+    if (!on) return;
+    let last = performance.now();
+    const id = setInterval(() => {
+      const now = performance.now();
+      const secs = (now - last) / 1000;
+      last = now;
+      const s = engine.stats;
+      const q = useQuality.getState();
+      const dpr = engine.gl?.getPixelRatio() ?? 1;
+      setText(
+        [
+          `renders ${(s.renders / secs).toFixed(0)}/s · CPU ${(s.renders ? s.cpuMs / s.renders : 0).toFixed(1)} ms/frame (${((s.cpuMs / (secs * 1000)) * 100).toFixed(0)}% of a core)`,
+          `texture uploads ${(s.uploads / secs).toFixed(0)}/s · draw calls ${s.calls} · triangles ${s.triangles.toLocaleString()}`,
+          `surfaces visible ${s.visibleSurfaces}/${s.totalSurfaces} · internal parts hidden ${engine.hideInternal ? engine.hiddenMeshes.size : 0} · DPR ${dpr.toFixed(2)} · ${q.mode}${q.mode === 'auto' ? ` (${q.profile === PROFILES.low ? 'low' : 'balanced'})` : ''}`,
+        ].join('\n'),
+      );
+      s.renders = 0;
+      s.cpuMs = 0;
+      s.uploads = 0;
+    }, 500);
+    return () => clearInterval(id);
+  }, [on]);
+  if (!on) return null;
+  return (
+    <pre className="hud-perf" data-testid="perf-hud">
+      {text || 'measuring…'}
+    </pre>
+  );
+}
+
 export function ViewportHUD() {
   const loading = useUI((s) => s.loading);
   const hover = useUI((s) => s.hoverInfo);
@@ -91,6 +127,7 @@ export function ViewportHUD() {
   return (
     <>
       <SceneButtons />
+      <PerfHUD />
       {count > 0 && (
         <div className="hud-selection">
           <span>

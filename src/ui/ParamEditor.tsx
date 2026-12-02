@@ -27,7 +27,8 @@ export function ValueControl({ def, value, onChange }: { def: ParamDef; value: P
 
 /** Shows the value at the playhead for animated params. */
 function AnimatedValue({ def, base, keys, onChange }: { def: ParamDef; base: ParamValue; keys: Keyframe[]; onChange: (v: ParamValue) => void }) {
-  const time = usePlayhead((s) => s.time);
+  // ~15 updates per second are plenty for a value display.
+  const time = usePlayhead((s) => Math.round(s.time * 15) / 15);
   const v = (evaluateTrack(keys, time) ?? base) as ParamValue;
   return <ValueControl def={def} value={v} onChange={onChange} />;
 }

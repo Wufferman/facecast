@@ -58,7 +58,8 @@ export class SurfaceVisual {
   private lastRes = 0;
   private lastKey: string | null = null;
 
-  update(surface: Surface, t: number, duration: number, playing: boolean, full = false) {
+  /** Returns true when the texture was redrawn (and will be uploaded). */
+  update(surface: Surface, t: number, duration: number, playing: boolean, full = false): boolean {
     // Material parameters (emissive keyframes etc.) are cheap: always apply them.
     const emissive = trackOr(surface.tracks, 'emissive', t, surface.material.emissive);
     updateSurfaceMaterial(this.material, surface.material, emissive, this.aspect);
@@ -69,13 +70,13 @@ export class SurfaceVisual {
     const same = surface === this.lastSurface && res === this.lastRes;
     // Nothing changed: keep the last frame and skip the redraw and texture upload.
     // (Media sources call invalidate() when a frame finishes loading or seeking.)
-    if (same && t === this.lastTime) return;
+    if (same && t === this.lastTime) return false;
     const { width, height } = canvasSize(this.aspect, res);
     const resized = width !== this.compositor.canvas.width || height !== this.compositor.canvas.height;
     if (resized) this.compositor.resize(width, height);
     const key = this.compositor.frameKey(surface, t, duration, playing);
     this.lastTime = t;
-    if (same && !resized && key !== null && key === this.lastKey) return;
+    if (same && !resized && key !== null && key === this.lastKey) return false;
     this.lastSurface = surface;
     this.lastRes = res;
     this.lastKey = key;
@@ -83,6 +84,7 @@ export class SurfaceVisual {
     if (resized) this.texture.dispose();
     this.compositor.render(surface, t, duration, playing);
     this.texture.needsUpdate = true;
+    return true;
   }
 
   /** Forces a redraw on the next update (e.g. after a resize or for export). */

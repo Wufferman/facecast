@@ -161,3 +161,29 @@ test('scene buttons activate scenes in <facecast-viewer>', async ({ page }) => {
   expect(state.names).toEqual(['Idle', 'Incoming call', 'Charging']);
   expect(errors).toEqual([]);
 });
+
+test('the viewport actually renders the model (not a blank frame)', async ({ page }) => {
+  await openApp(page);
+  // Rendering is on demand; make sure a frame was drawn recently.
+  await page.evaluate(() => (window as any).__facecast.engine.invalidate(3));
+  await page.waitForTimeout(800);
+  const spread = await page.evaluate(() => {
+    const src = document.querySelector('[data-testid=viewport] canvas') as HTMLCanvasElement;
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext('2d')!;
+    ctx.drawImage(src, 0, 0, 64, 64);
+    const d = ctx.getImageData(0, 0, 64, 64).data;
+    let min = 255;
+    let max = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const l = (d[i] + d[i + 1] + d[i + 2]) / 3;
+      min = Math.min(min, l);
+      max = Math.max(max, l);
+    }
+    return max - min;
+  });
+  // A blank or single-colour frame has no spread; the device on the gradient has plenty.
+  expect(spread).toBeGreaterThan(60);
+});

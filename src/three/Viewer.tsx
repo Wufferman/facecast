@@ -36,6 +36,7 @@ function SceneSetup() {
     engine.stage = stage;
     engine.postfx = postfx;
     stage.onChange = () => engine.invalidate();
+    engine.refreshInternalParts();
     engine.setProfile(useQuality.getState().profile);
     const doc = useDoc.getState().doc;
     engine.applyScene(doc.scene);
@@ -136,8 +137,10 @@ function Driver() {
     last.t = t;
     last.doc = doc;
     last.follow = follow;
+    const c0 = performance.now();
     engine.applyTime(doc, t, { playing: ph.playing, followCamera: follow });
     engine.render();
+    engine.stats.cpuMs += performance.now() - c0;
   }, 1);
   return null;
 }

@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent as RPointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { useDoc } from '../state/store';
 import { usePlayhead } from '../state/playhead';
 import { useUI } from '../state/ui';
@@ -18,13 +18,24 @@ interface KeyRef {
   t: number;
 }
 
+/** Moves with playback without re-rendering React: the DOM node is updated directly. */
 function Playhead({ duration }: { duration: number }) {
-  const time = usePlayhead((s) => s.time);
-  return <div className="tl-playhead" style={{ left: `${(time / duration) * 100}%` }} />;
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const place = (t: number) => {
+      if (ref.current) ref.current.style.left = `${(t / duration) * 100}%`;
+    };
+    place(usePlayhead.getState().time);
+    return usePlayhead.subscribe((s, prev) => {
+      if (s.time !== prev.time) place(s.time);
+    });
+  }, [duration]);
+  return <div className="tl-playhead" ref={ref} />;
 }
 
 function TimeReadout() {
-  const time = usePlayhead((s) => s.time);
+  // Text only needs ~10 updates per second.
+  const time = usePlayhead((s) => Math.round(s.time * 10) / 10);
   const duration = useDoc((s) => s.doc.timeline.duration);
   return (
     <span className="tl-time" data-testid="time">

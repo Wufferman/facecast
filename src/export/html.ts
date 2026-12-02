@@ -71,7 +71,7 @@ export async function exportHtmlViewer(opts: ViewerPayload['options']): Promise<
 html,body{margin:0;height:100%;background:${bg};overflow:hidden;font:13px system-ui,sans-serif;color:#e6e9f0}
 #facecast{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
 .fc-bar{position:absolute;left:12px;bottom:12px;display:flex;gap:8px;align-items:center}
-.fc-bar button{background:#0009;color:#fff;border:1px solid #fff3;border-radius:16px;padding:6px 12px;cursor:pointer;backdrop-filter:blur(6px)}
+.fc-bar button{background:#000c;color:#fff;border:1px solid #fff3;border-radius:16px;padding:6px 12px;cursor:pointer;}
 .fc-bar button.on{background:#fff;color:#111}
 .fc-brand{position:absolute;right:12px;bottom:12px;color:#fff8;text-decoration:none;font-size:11px}
 .fc-loading{position:absolute;inset:0;display:grid;place-items:center;color:#fff8}

@@ -25,6 +25,7 @@ interface UIState {
   loading: string | null;
   toasts: Toast[];
   hoverInfo: string | null;
+  perfHud: boolean;
   set(patch: Partial<UIState>): void;
   setSelection(parts: SurfacePart[]): void;
   selectSurface(id: string | null, layerId?: string | null): void;
@@ -49,6 +50,7 @@ export const useUI = create<UIState>((set, get) => ({
   loading: null,
   toasts: [],
   hoverInfo: null,
+  perfHud: typeof location !== 'undefined' && new URLSearchParams(location.search).has('perf'),
   set: (patch) => set(patch),
   setSelection: (selection) => set({ selection }),
   selectSurface: (id, layerId = null) => set({ selectedSurfaceId: id, selectedLayerId: layerId }),

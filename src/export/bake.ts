@@ -23,6 +23,10 @@ export async function withBakedSurfaces<T>(engine: Engine, doc: Doc, t: number, 
     restore.push(() => (engine.pivot.rotation.y = rot));
     engine.setHighlightVisible(false);
     restore.push(() => engine.setHighlightVisible(true));
+    // Exported files keep every part, including the ones hidden from the preview.
+    const hid = engine.hideInternal;
+    engine.setInternalHidden(false);
+    restore.push(() => engine.setInternalHidden(hid));
 
     for (const s of doc.surfaces) {
       const visual = engine.surfaceVisual(s.id);

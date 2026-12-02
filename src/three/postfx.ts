@@ -12,9 +12,14 @@ export class PostFX {
   composer: EffectComposer;
   renderPass: RenderPass;
   bloom: BloomEffect;
-  tone: ToneMappingEffect;
-  bloomPass: EffectPass;
-  tonePass: EffectPass;
+  /**
+   * Two alternative final passes, so each frame does a single full-screen effect pass:
+   * bloom + tone mapping merged (postprocessing combines effects into one shader), or
+   * tone mapping alone when bloom is off or nothing glowing is visible.
+   */
+  glowPass: EffectPass;
+  plainPass: EffectPass;
+  private tones: ToneMappingEffect[];
   private bloomWanted = true;
   private bloomActive = true;
 
@@ -23,12 +28,22 @@ export class PostFX {
     this.composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType, multisampling: 4 });
     this.renderPass = new RenderPass(scene, camera);
     this.bloom = new BloomEffect({ mipmapBlur: true, luminanceThreshold: 0.9, luminanceSmoothing: 0.2, intensity: 1, radius: 0.6 });
-    this.tone = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
-    this.bloomPass = new EffectPass(camera, this.bloom);
-    this.tonePass = new EffectPass(camera, this.tone);
+    this.tones = [new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }), new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC })];
+    this.glowPass = new EffectPass(camera, this.bloom, this.tones[0]);
+    this.plainPass = new EffectPass(camera, this.tones[1]);
     this.composer.addPass(this.renderPass);
-    this.composer.addPass(this.bloomPass);
-    this.composer.addPass(this.tonePass);
+    this.composer.addPass(this.glowPass);
+    this.composer.addPass(this.plainPass);
+    this.updatePasses();
+  }
+
+  private updatePasses() {
+    const glow = this.bloomWanted && this.bloomActive;
+    this.glowPass.enabled = glow;
+    this.plainPass.enabled = !glow;
+    // Only the active final pass may draw to the screen (the composer marks just the last one).
+    this.glowPass.renderToScreen = glow;
+    this.plainPass.renderToScreen = !glow;
   }
 
   apply(s: SceneSettings) {
@@ -36,16 +51,20 @@ export class PostFX {
     this.bloom.luminanceMaterial.threshold = s.bloom.threshold;
     (this.bloom.mipmapBlurPass as unknown as { radius: number }).radius = s.bloom.radius;
     this.bloomWanted = s.bloom.enabled;
-    this.bloomPass.enabled = this.bloomWanted && this.bloomActive;
+    this.updatePasses();
     // ToneMappingEffect reads exposure from the renderer.
     this.renderer.toneMappingExposure = s.exposure;
+  }
+
+  setToneMode(mode: ToneMappingMode) {
+    for (const t of this.tones) if (t.mode !== mode) t.mode = mode;
   }
 
   /** Skips the bloom passes when nothing that could glow is visible. */
   setBloomActive(active: boolean) {
     if (active === this.bloomActive) return;
     this.bloomActive = active;
-    this.bloomPass.enabled = this.bloomWanted && active;
+    this.updatePasses();
   }
 
   /** Preview vs. export quality: MSAA samples and bloom resolution. */

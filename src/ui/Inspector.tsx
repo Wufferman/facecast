@@ -175,7 +175,7 @@ function SurfaceInspector({ surface }: { surface: Surface }) {
 }
 
 function EmissiveControl({ surface }: { surface: Surface }) {
-  const time = usePlayhead((s) => (surface.tracks.emissive?.length ? s.time : 0));
+  const time = usePlayhead((s) => (surface.tracks.emissive?.length ? Math.round(s.time * 15) / 15 : 0));
   const fps = useDoc((s) => s.doc.timeline.fps);
   const animated = !!surface.tracks.emissive?.length;
   const value = animated ? ((evaluateTrack(surface.tracks.emissive, time) as number) ?? surface.material.emissive) : surface.material.emissive;

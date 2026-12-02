@@ -215,3 +215,20 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   textures; Export dialog open — main thread 100% → 61%.
 - Not done: per-object GPU occlusion queries. With a handful of meshes, three.js's front-to-back
   opaque sorting plus the GPU's early depth test already avoid shading hidden pixels.
+
+## Hidden internals and per-frame leftovers
+- **Internal parts.** After a model loads, every mesh is drawn in a unique ID colour from 26
+  orthographic views (192 px) around the model; meshes that never show up are hidden from the
+  preview (not drawn, no shadow casting). Safety: transparent/transmissive parts never occlude,
+  parts smaller than 6 px in the test views are never hidden, and exports (GLB, USDZ, HTML)
+  temporarily show everything so files stay complete. A toggle in the Model panel shows them.
+- **One full-screen effect pass per frame:** bloom and tone mapping are merged into one
+  EffectPass, with a tone-mapping-only pass used when bloom is off or nothing glowing is visible.
+  Only the active final pass renders to screen (the composer marks just the last added pass —
+  getting that wrong produced blank frames, now covered by an e2e test).
+- **No per-frame mixer resets**, and static models stop recomposing local matrices every frame.
+- **No `backdrop-filter` over the 3D view** (it forces the browser to re-blur on every frame).
+- **Playhead and time display** update the DOM directly / at ~10–15 Hz instead of re-rendering
+  React components every frame.
+- **Performance overlay** (`?perf` or Scene & lighting → Performance stats): renders/s, CPU
+  ms per frame, texture uploads, draw calls, triangles, visible surfaces, hidden parts, DPR.

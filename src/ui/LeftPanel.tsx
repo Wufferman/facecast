@@ -10,7 +10,8 @@ import { detectLowEnd, useQuality, type QualityMode } from '../three/quality';
 function useModelVersion() {
   const [v, setV] = useState(engine.modelVersion);
   useEffect(() => {
-    const off = engine.onChange(() => setV(engine.modelVersion));
+    // Counter, not the version: the engine also emits when internal parts are detected.
+    const off = engine.onChange(() => setV((n) => n + 1));
     return () => {
       off();
     };
@@ -24,6 +25,7 @@ function ModelSection() {
   const animation = useDoc((s) => s.doc.animation);
   const mutate = useDoc((s) => s.mutate);
   useModelVersion();
+  const [, setTick] = useState(0);
   const clips = engine.clips;
   const name = !model ? 'No model' : model.kind === 'sample' ? `Sample: ${model.id}` : model.name;
   return (
@@ -32,6 +34,18 @@ function ModelSection() {
         {name}
         <span className="muted"> · {engine.meshes.length} meshes</span>
       </div>
+      {engine.hiddenMeshes.size > 0 && (
+        <Field label="Internal parts" title="Parts that can't be seen from outside the model are not drawn and cast no shadows. Exports still include them.">
+          <Toggle
+            value={!engine.hideInternal}
+            onChange={(show) => {
+              engine.setInternalHidden(!show);
+              setTick((n) => n + 1);
+            }}
+            label={`${engine.hiddenMeshes.size} hidden${engine.hideInternal ? '' : ' (shown)'}`}
+          />
+        </Field>
+      )}
       <Field label="Up axis">
         <Segmented
           value={upAxis}
@@ -140,6 +154,7 @@ function SceneSection() {
   const m = (fn: (s: typeof scene) => void) => mutate((d) => fn(d.scene));
   const hdriRef = useRef<HTMLInputElement>(null);
   const qualityMode = useQuality((s) => s.mode);
+  const perfHud = useUI((s) => s.perfHud);
   const setQualityMode = useQuality((s) => s.setMode);
   const autoLow = detectLowEnd();
   const hdriName = useDoc((s) => s.doc.assets.find((a) => a.id === s.doc.scene.hdri)?.name ?? null);
@@ -207,6 +222,9 @@ function SceneSection() {
             { value: 'low', label: 'Low' },
           ]}
         />
+      </Field>
+      <Field label="Performance stats" title="Live overlay with renders/s, CPU time per frame, texture uploads and draw calls. Also via ?perf in the URL.">
+        <Toggle value={perfHud} onChange={(v) => useUI.getState().set({ perfHud: v })} />
       </Field>
       <Field label="Ground shadow">
         <Toggle value={scene.shadow} onChange={(v) => m((s) => void (s.shadow = v))} />

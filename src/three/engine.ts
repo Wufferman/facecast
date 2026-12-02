@@ -16,6 +16,7 @@ import { SurfaceVisual, autoResolution } from './surfaceVisual';
 import { buildHighlightGeometry, buildSurfaceGeometry } from './overlay';
 import { collectMeshes, loadModel } from './loaders';
 import { createSample } from './samples';
+import { findHiddenMeshes } from './hiddenParts';
 import type { Stage } from './stage';
 import type { PostFX } from './postfx';
 import { PROFILES, type QualityProfile } from './qualityProfiles';
@@ -164,6 +165,39 @@ export class Engine {
   /** Frames left to render even if nothing else changed (render-on-demand). */
   private pendingFrames = 2;
   private shadowKey = '';
+  /** Running counters for the performance overlay (reset by the reader). */
+  stats = { renders: 0, cpuMs: 0, uploads: 0, visibleSurfaces: 0, totalSurfaces: 0, calls: 0, triangles: 0 };
+
+  /** Meshes that can't be seen from outside the model (internal parts). */
+  hiddenMeshes = new Set<THREE.Mesh>();
+  /** Don't draw internal parts (no rendering, no shadow casting). */
+  hideInternal = true;
+  private internalCheckedFor = -1;
+  private lastClip: string | null | undefined = undefined;
+  private lastClipTime = NaN;
+
+  /** Runs the internal-part detection once per loaded model (needs the renderer). */
+  refreshInternalParts() {
+    if (!this.gl || !this.scene || !this.model || this.internalCheckedFor === this.modelVersion) return;
+    this.internalCheckedFor = this.modelVersion;
+    for (const m of this.hiddenMeshes) m.visible = true;
+    this.hiddenMeshes = this.meshes.length > 1 ? findHiddenMeshes(this.gl, this.scene, this.model, this.meshes) : new Set();
+    this.applyInternalVisibility();
+    this.emit();
+  }
+
+  /** Shows or hides the internal parts (exports show them so files stay complete). */
+  setInternalHidden(hide: boolean) {
+    this.hideInternal = hide;
+    this.applyInternalVisibility();
+  }
+
+  private applyInternalVisibility() {
+    for (const m of this.hiddenMeshes) m.visible = !this.hideInternal;
+    this.shadowKey = '';
+    this.invalidate();
+  }
+
   /** Skip work for Surfaces the camera can't see. Off during AR (the XR camera differs). */
   culling = true;
   private frustum = new THREE.Frustum();
@@ -299,7 +333,21 @@ export class Engine {
     this.setUpAxis(upAxis);
     this.modelVersion++;
     this.shadowKey = '';
+    this.hiddenMeshes = new Set();
+    this.lastClip = undefined;
+    // Static models don't need their local matrices recomposed every frame.
+    if (object && !clips.length) {
+      object.traverse((o) => {
+        o.updateMatrix();
+        o.matrixAutoUpdate = false;
+      });
+    }
     this.invalidate();
+    // Detect internal parts once the first frame is out.
+    const version = this.modelVersion;
+    setTimeout(() => {
+      if (version === this.modelVersion) this.refreshInternalParts();
+    }, 200);
     this.emit();
   }
 
@@ -534,12 +582,18 @@ export class Engine {
     const tt = doc.animation.turntable;
     this.pivot.rotation.y = tt.enabled ? (Math.PI * 2 * tt.revolutions * t) / Math.max(0.01, duration) : 0;
     if (this.mixer) {
+      // Only touch the mixer when the clip or its time actually changes.
       const clip = this.clips.find((c) => c.name === doc.animation.clip);
-      this.mixer.stopAllAction();
-      if (clip) {
-        const action = this.mixer.clipAction(clip);
-        action.play();
-        this.mixer.setTime((t * doc.animation.clipSpeed) % Math.max(0.001, clip.duration));
+      const clipTime = clip ? (t * doc.animation.clipSpeed) % Math.max(0.001, clip.duration) : NaN;
+      if ((clip?.name ?? null) !== this.lastClip) {
+        this.mixer.stopAllAction();
+        if (clip) this.mixer.clipAction(clip).play();
+        this.lastClip = clip?.name ?? null;
+        this.lastClipTime = NaN;
+      }
+      if (clip && clipTime !== this.lastClipTime) {
+        this.mixer.setTime(clipTime);
+        this.lastClipTime = clipTime;
       }
     }
     // The shadow map only needs re-rendering when the model moves.
@@ -567,6 +621,7 @@ export class Engine {
       bufferHeight = this.gl!.getDrawingBufferSize(this.tmpV2).y;
     }
     let glowVisible = false;
+    let visibleCount = 0;
     const threshold = doc.scene.bloom.threshold;
     for (const s of doc.surfaces) {
       const entry = this.surfaces.get(s.id);
@@ -584,8 +639,11 @@ export class Engine {
         visual.autoRes = entry.lodRes;
         if (!glowVisible && trackOr(s.tracks, 'emissive', t, s.material.emissive) >= threshold * 0.6) glowVisible = true;
       } else glowVisible = true;
-      visual.update(s, surfaceT, duration, opts.playing, full);
+      visibleCount++;
+      if (visual.update(s, surfaceT, duration, opts.playing, full)) this.stats.uploads++;
     }
+    this.stats.visibleSurfaces = visibleCount;
+    this.stats.totalSurfaces = doc.surfaces.length;
     // Bloom only matters when something glowing is in view.
     this.postfx?.setBloomActive(glowVisible || full);
   }
@@ -595,8 +653,19 @@ export class Engine {
   }
 
   render() {
+    const gl = this.gl;
+    if (gl) {
+      // Count draw calls over all passes of this frame, not just the last one.
+      gl.info.autoReset = false;
+      gl.info.reset();
+    }
     if (this.postfx) this.postfx.render();
-    else if (this.gl && this.scene && this.camera) this.gl.render(this.scene, this.camera);
+    else if (gl && this.scene && this.camera) gl.render(this.scene, this.camera);
+    this.stats.renders++;
+    if (gl) {
+      this.stats.calls = gl.info.render.calls;
+      this.stats.triangles = gl.info.render.triangles;
+    }
   }
 }
 

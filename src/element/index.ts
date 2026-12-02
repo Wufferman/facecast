@@ -49,8 +49,8 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
   background: #fff; color: #222; font: 600 13px system-ui, sans-serif; box-shadow: 0 2px 8px rgba(0,0,0,.25); cursor: pointer; }
 .ar-btn.show { display: block; }
 .scenes { position: absolute; left: 12px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 6px; max-width: calc(100% - 120px); }
-.scenes button { border: 1px solid rgba(255,255,255,.25); background: rgba(10,14,22,.7); color: #fff; border-radius: 16px;
-  padding: 5px 12px; font: 13px system-ui, sans-serif; cursor: pointer; backdrop-filter: blur(6px); }
+.scenes button { border: 1px solid rgba(255,255,255,.25); background: rgba(10,14,22,.85); color: #fff; border-radius: 16px;
+  padding: 5px 12px; font: 13px system-ui, sans-serif; cursor: pointer; }
 .scenes button[data-active] { background: #fff; color: #111; }
 .xr-overlay { position: fixed; inset: 0; display: none; pointer-events: none; }
 .xr-overlay.active { display: block; }
@@ -724,7 +724,7 @@ export class FacecastViewerElement extends HTMLElement {
     const softness = this.getAttribute('shadow-softness');
     if (softness !== null) this.stage.key.shadow.radius = 2 + 18 * Math.min(1, Math.max(0, parseNumber(softness, 0.5)));
     const tone = (this.getAttribute('tone-mapping') ?? 'aces').toLowerCase();
-    this.postfx.tone.mode = tone === 'agx' ? ToneMappingMode.AGX : tone === 'neutral' || tone === 'commerce' ? ToneMappingMode.NEUTRAL : ToneMappingMode.ACES_FILMIC;
+    this.postfx.setToneMode(tone === 'agx' ? ToneMappingMode.AGX : tone === 'neutral' || tone === 'commerce' ? ToneMappingMode.NEUTRAL : ToneMappingMode.ACES_FILMIC);
     if (this.engine.mixer) this.doc!.animation.clip = this.getAttribute('animation-name') ?? this.doc!.animation.clip ?? this.engine.clips[0]?.name ?? null;
     void this.applySkybox();
   }
