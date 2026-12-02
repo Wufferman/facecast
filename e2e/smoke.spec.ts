@@ -529,3 +529,66 @@ test('objects slide into each other: insertion helper, auto-key, grid and motion
   expect(pz.map((k: any) => k.t)).toEqual(expect.arrayContaining([3]));
   expect(errors).toEqual([]);
 });
+
+test('camera moves film an animation, saved as a clip that renders on its own', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.getByTestId('add-sample-object').selectOption('watch');
+  await page.waitForFunction(() => {
+    const e = (window as any).__facecast.engine;
+    return e.objects.size === 2 && [...e.objects.values()].every((o: any) => o.model);
+  }, null, { timeout: 60_000 });
+  // The watch drops in from above between 0.5 and 1.7 s.
+  await page.evaluate(() => {
+    const api = (window as any).__facecast;
+    api.ui().set({ selectedObjectId: api.doc().objects[1].id });
+    api.playhead.setState({ playing: false, time: 0.5 });
+  });
+  await page.getByTestId('insertion-open').click();
+  await page.getByTestId('insertion-create').click();
+
+  // Follow the watch while it moves, and keep the range as a clip.
+  await page.getByTestId('camera-move-open').click();
+  await page.getByTestId('camera-move-kind').selectOption('follow');
+  await page.getByTestId('camera-move-length').fill('1.2');
+  await page.getByTestId('camera-move-length').press('Enter');
+  await page.getByTestId('camera-move-asclip').locator('label').click();
+  await page.getByTestId('camera-move-clip').fill('Watch drop');
+  await page.getByTestId('camera-move-create').click();
+  const doc = await page.evaluate(() => (window as any).__facecast.doc());
+  expect(doc.cameraKeys.length).toBeGreaterThanOrEqual(5);
+  expect(doc.cameraKeys[0].t).toBeCloseTo(0.5);
+  const clip = doc.scenes.find((s: any) => s.name === 'Watch drop');
+  expect(clip).toMatchObject({ start: 0.5, loop: false });
+  expect(clip.end).toBeCloseTo(1.7);
+  // The camera target follows the watch down.
+  const targets = await page.evaluate(() => {
+    const api = (window as any).__facecast;
+    const d = api.doc();
+    const shot = (t: number) => {
+      const k = [...d.cameraKeys].sort((a: any, b: any) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
+      return d.shots.find((s: any) => s.id === k.shotId).target[1];
+    };
+    return [shot(0.5), shot(1.7)];
+  });
+  expect(targets[0]).toBeGreaterThan(targets[1] + 0.1);
+
+  // A second move: a full orbit afterwards, replacing nothing before it.
+  await page.evaluate(() => (window as any).__facecast.playhead.setState({ time: 2 }));
+  await page.getByTestId('camera-move-open').click();
+  await page.getByTestId('camera-move-kind').selectOption('orbit');
+  await page.getByTestId('camera-move-create').click();
+  const after = await page.evaluate(() => (window as any).__facecast.doc().cameraKeys.map((k: any) => k.t));
+  expect(after.filter((t: number) => t <= 1.71).length).toBe(doc.cameraKeys.length);
+  expect(Math.max(...after)).toBeGreaterThan(4.9);
+
+  // Export just the clip.
+  await page.getByTestId('export-open').click();
+  await page.getByTestId('res-720p').click();
+  await page.getByTestId('export-range').selectOption({ label: 'Clip: Watch drop (0.5–1.7 s)' });
+  await expect(page.getByTestId('movie-duration')).toHaveCount(0);
+  const download = page.waitForEvent('download');
+  await page.getByTestId('render-movie').click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/watch-drop-1280x720\.(mp4|webm)$/);
+  expect(errors).toEqual([]);
+});

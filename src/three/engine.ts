@@ -709,6 +709,24 @@ export class Engine {
   }
 
   /** Puts every animated thing at time t. Deterministic apart from live video playback. */
+  /**
+   * World-space bounding sphere of an object (or of everything) at timeline time t. Moves
+   * objects to that time temporarily — call restoreTime() afterwards.
+   */
+  boundsAt(doc: Doc, objectId: string | null, t: number): { center: [number, number, number]; radius: number } {
+    const tt = doc.animation.turntable;
+    this.pivot.rotation.y = tt.enabled ? (Math.PI * 2 * tt.revolutions * t) / Math.max(0.01, doc.timeline.duration) : 0;
+    this.applyObjectTransforms(doc, t);
+    this.pivot.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    const entry = objectId ? this.objects.get(objectId) : undefined;
+    if (entry?.model) box.setFromObject(entry.model);
+    else for (const e of this.objects.values()) if (e.model) box.expandByObject(e.model);
+    if (box.isEmpty()) return { center: [0, 0.5, 0], radius: 1 };
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    return { center: sphere.center.toArray() as [number, number, number], radius: sphere.radius };
+  }
+
   applyTime(doc: Doc, t: number, opts: { playing: boolean; followCamera: boolean; full?: boolean }) {
     const { duration } = doc.timeline;
     const full = opts.full || this.exporting;

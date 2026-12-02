@@ -356,3 +356,19 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   playhead, so a single drag already produces a move rather than a constant.
 - Grid (0.1 cells, 6 × 6 units), motion path and gizmo are `engine.editorOnly`: hidden in
   every export and excluded from picking.
+
+## Camera moves and clips
+
+- Moves are generated as ordinary camera keys and shots (`core/cameraMoves.ts`), so they
+  play the same in the editor, exports, `<facecast-viewer>` and HTML, and stay editable.
+  Generated shots are named "↝ …" and removed once no key uses them.
+- Camera keys interpolate on a sphere around the target, the short way round, so sweeps
+  are split into segments under 100°. Segment keys are placed at the times where the
+  chosen easing reaches each step, with linear segments in between, so the whole move
+  eases once instead of stopping at every key.
+- A move with a focus object tracks it: the target follows the object's world-space
+  bounds (sampled by moving only the objects, not redrawing Surfaces), with a key every
+  ~0.25 s when the object moves.
+- Clips reuse scenes (named time ranges) instead of a new concept; the movie and GIF
+  exports can render one clip, a custom range, or every clip as separate files, with the
+  soundtrack cut to the same range.

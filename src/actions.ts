@@ -1,5 +1,6 @@
 import type { Doc, LayerKind, SampleId } from './types';
 import { insertionKeys, type InsertOptions } from './core/insertion';
+import { CAMERA_MOVES, cameraMoveKeys, type CameraMoveOptions, type Focus } from './core/cameraMoves';
 import { useDoc, keyAt, upsertKey } from './state/store';
 import { objectTransformAt } from './three/sceneObject';
 import { fontFamilyValue, isFontFile } from './content/fonts';
@@ -331,6 +332,57 @@ export function addCameraKey() {
   });
   useUI.getState().set({ cameraFollow: true });
   toast(`Camera shot saved at ${t.toFixed(2)}s`, 'success');
+}
+
+/** Name prefix of shots made by camera moves; unused ones are cleaned up. */
+const MOVE_SHOT = '↝ ';
+
+/**
+ * Turns the current view into a camera move between `start` and `start + duration`,
+ * replacing the camera keys in that range. With `focus`, the move centres on that object
+ * (and "follow" tracks it). With `clip`, the range is also saved as a named scene, which
+ * the movie export can render on its own.
+ */
+export function createCameraMove(opts: CameraMoveOptions & { focus: string | null; focusAll?: boolean; clip?: string }) {
+  const doc = useDoc.getState().doc;
+  const base = engine.currentPose();
+  const needsFocus = opts.focus !== null || !!opts.focusAll || opts.kind === 'follow' || opts.kind === 'close-up';
+  let focus: Focus | undefined;
+  if (needsFocus) {
+    const cache = new Map<number, ReturnType<typeof engine.boundsAt>>();
+    const at = (t: number) => {
+      const k = Math.round(t * 1000);
+      if (!cache.has(k)) cache.set(k, engine.boundsAt(doc, opts.focus, t));
+      return cache.get(k)!;
+    };
+    focus = { center: (t) => at(t).center, radius: at(opts.start).radius };
+  }
+  const keys = cameraMoveKeys(base, opts, focus);
+  // Put the objects back where the playhead is.
+  engine.applyTime(doc, usePlayhead.getState().time, { playing: false, followCamera: false });
+  const label = CAMERA_MOVES.find((m) => m.value === opts.kind)?.label ?? 'Move';
+  const end = opts.start + Math.max(0.1, opts.duration);
+  const eps = 0.5 / doc.timeline.fps;
+  useDoc.getState().mutate((d) => {
+    d.timeline.duration = Math.max(d.timeline.duration, Math.min(600, Math.ceil(end * 2) / 2));
+    const kept = d.cameraKeys.filter((k) => k.t < opts.start - eps || k.t > end + eps);
+    const added = keys.map((k, i) => {
+      const shotId = uid('c');
+      d.shots.push({ id: shotId, name: `${MOVE_SHOT}${label} ${i + 1}`, position: k.pose.position, target: k.pose.target, fov: k.pose.fov });
+      return { id: uid('k'), t: k.t, shotId, ease: k.ease };
+    });
+    d.cameraKeys = [...kept, ...added].sort((a, b) => a.t - b.t);
+    const used = new Set(d.cameraKeys.map((k) => k.shotId));
+    d.shots = d.shots.filter((s) => used.has(s.id) || !s.name.startsWith(MOVE_SHOT));
+    if (opts.clip) {
+      const existing = d.scenes.find((s) => s.name === opts.clip);
+      if (existing) Object.assign(existing, { start: opts.start, end });
+      else d.scenes.push({ id: uid('sc'), name: opts.clip, start: opts.start, end, loop: false, next: null });
+    }
+  });
+  useUI.getState().set({ cameraFollow: true });
+  usePlayhead.setState({ time: opts.start, playing: false });
+  toast(`${label}: ${keys.length} camera keys, ${opts.start.toFixed(1)}–${end.toFixed(1)} s${opts.clip ? ` · clip "${opts.clip}"` : ''}`, 'success');
 }
 
 export function gotoShot(shotId: string) {

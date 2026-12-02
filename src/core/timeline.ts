@@ -67,7 +67,7 @@ export interface CameraPose {
   fov: number;
 }
 
-function toSpherical(p: Vec3, c: Vec3): [number, number, number] {
+export function toSpherical(p: Vec3, c: Vec3): [number, number, number] {
   const x = p[0] - c[0];
   const y = p[1] - c[1];
   const z = p[2] - c[2];
@@ -75,7 +75,7 @@ function toSpherical(p: Vec3, c: Vec3): [number, number, number] {
   return [r, Math.atan2(x, z), Math.acos(Math.min(1, Math.max(-1, y / r)))];
 }
 
-function fromSpherical([r, theta, phi]: [number, number, number], c: Vec3): Vec3 {
+export function fromSpherical([r, theta, phi]: [number, number, number], c: Vec3): Vec3 {
   return [
     c[0] + r * Math.sin(phi) * Math.sin(theta),
     c[1] + r * Math.cos(phi),

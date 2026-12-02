@@ -1310,7 +1310,7 @@ pre.snippet {
   color: var(--muted);
   padding: 4px 8px 6px;
 }
-.menu button {
+.menu > button {
   display: flex;
   gap: 8px;
   align-items: center;
@@ -1321,7 +1321,7 @@ pre.snippet {
   padding: 6px 8px;
   cursor: pointer;
 }
-.menu button:hover {
+.menu > button:hover {
   background: var(--line);
 }
 .menu .check {
@@ -1384,4 +1384,17 @@ body.popout #popout-root {
   background: #4a1620;
   border-color: var(--err);
   color: #ffb3ba;
+}
+.menu.up {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+.menu.camera-move {
+  width: 320px;
+  max-height: 70vh;
+  overflow-y: auto;
+  gap: 2px;
+}
+.menu.camera-move .hint {
+  margin: 0 0 4px;
 }

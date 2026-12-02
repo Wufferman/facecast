@@ -9,6 +9,7 @@ import { uid } from '../core/ids';
 import { EASES } from '../core/easing';
 import { Icon } from './icons';
 import { viewOf } from './popout';
+import { CameraMoveButton } from './CameraMove';
 import { base64ToBytes } from '../core/audio';
 import type { Soundtrack } from '../types';
 
@@ -461,6 +462,7 @@ export function Timeline() {
         <button className="btn" onClick={addScene} title="Add a named scene at the playhead. Viewers can activate scenes with buttons." data-testid="add-scene">
           <Icon name="plus" /> Scene
         </button>
+        <CameraMoveButton />
         <button className="btn" onClick={addCameraKey} title="Save the current view as a camera shot at the playhead" data-testid="add-camera-key">
           <Icon name="camera" /> Add camera key
         </button>

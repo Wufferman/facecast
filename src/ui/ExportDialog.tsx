@@ -83,13 +83,52 @@ function resolve(presets: Res[], id: string, custom: [number, number]): [number,
   return p ? [p.w, p.h] : custom;
 }
 
+/**
+ * What part of the timeline to render: all of it, one clip (a named scene, e.g. made with
+ * Camera move → Save as clip) or a custom start and length.
+ */
+function useClipRange(initialDuration: number, durationTestId?: string, maxDuration = 600) {
+  const scenes = useDoc((s) => s.doc.scenes);
+  const [range, setRange] = useState('all');
+  const [start, setStart] = useState(0);
+  const [duration, setDuration] = useState(initialDuration);
+  const scene = scenes.find((s) => s.id === range);
+  const eff = scene ? { start: scene.start, duration: Math.max(0.05, scene.end - scene.start), name: scene.name } : { start: range === 'custom' ? start : 0, duration, name: null as string | null };
+  const fields = (
+    <>
+      {scenes.length > 0 && (
+        <Field label="Range" title="Render one clip (a named scene on the timeline) or a custom part">
+          <Select
+            value={range}
+            onChange={setRange}
+            options={[{ value: 'all', label: 'From the start' }, ...scenes.map((s) => ({ value: s.id, label: `Clip: ${s.name} (${s.start.toFixed(1)}–${s.end.toFixed(1)} s)` })), { value: 'custom', label: 'Custom range' }]}
+            testId="export-range"
+          />
+        </Field>
+      )}
+      {range === 'custom' && (
+        <Field label="Start (s)">
+          <NumberInput value={start} min={0} max={600} step={0.1} slider={false} onChange={setStart} testId="export-start" />
+        </Field>
+      )}
+      {!scene && (
+        <Field label="Duration (s)">
+          <NumberInput value={duration} min={0.1} max={maxDuration} step={0.1} slider={false} onChange={setDuration} testId={durationTestId} />
+        </Field>
+      )}
+    </>
+  );
+  return { ...eff, fields, scenes };
+}
+
 function MovieTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
   const doc = useDoc((s) => s.doc);
   const [format, setFormat] = useState<'mp4' | 'webm' | 'png'>('mp4');
   const [res, setRes] = useState('1080p');
   const [custom, setCustom] = useState<[number, number]>([1600, 900]);
   const [fps, setFps] = useState(doc.timeline.fps);
-  const [duration, setDuration] = useState(doc.timeline.duration);
+  const range = useClipRange(doc.timeline.duration, 'movie-duration');
+  const { duration } = range;
   const [transparent, setTransparent] = useState(false);
   const [support, setSupport] = useState<{ mp4: boolean; webm: boolean } | null>(null);
   const [w, h] = resolve(MOVIE_PRESETS, res, custom);
@@ -105,22 +144,36 @@ function MovieTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
   }, [support, format]);
   const frames = Math.max(1, Math.round(duration * fps));
   const alphaOk = format !== 'mp4';
-  const go = () =>
-    run(`${format.toUpperCase()} export`, frames, async (signal, progress) => {
-      const job = { width: w, height: h, fps, start: 0, frames, transparent: transparent && alphaOk, signal, onProgress: progress };
-      const name = `${slug(doc.name)}-${w}x${h}`;
-      if (format === 'png') {
-        const { renderPngSequence } = await import('../export/images');
-        downloadBlob(await renderPngSequence(job, slug(doc.name)), `${name}-png.zip`);
-      } else {
-        const { encodeVideo } = await import('../export/video');
-        const a = doc.audio;
-        const audioBlob = a?.assetId ? getAssetBlob(a.assetId) : null;
-        const out = await encodeVideo(format, job, a && audioBlob ? { blob: audioBlob, offset: a.offset, volume: a.volume } : null);
-        if (audioBlob && !out.audio) useUI.getState().toast('This browser cannot encode audio here, so the video has no sound.');
-        downloadBlob(out.blob, `${name}.${format}`);
+  /** Renders one range and downloads it. */
+  const renderRange = async (start: number, length: number, clipName: string | null, signal: AbortSignal, progress: (d: number, t: number) => void) => {
+    const n = Math.max(1, Math.round(length * fps));
+    const job = { width: w, height: h, fps, start, frames: n, transparent: transparent && alphaOk, signal, onProgress: progress };
+    const name = `${slug(doc.name)}${clipName ? `-${slug(clipName)}` : ''}-${w}x${h}`;
+    if (format === 'png') {
+      const { renderPngSequence } = await import('../export/images');
+      downloadBlob(await renderPngSequence(job, slug(doc.name)), `${name}-png.zip`);
+    } else {
+      const { encodeVideo } = await import('../export/video');
+      const a = doc.audio;
+      const audioBlob = a?.assetId ? getAssetBlob(a.assetId) : null;
+      const out = await encodeVideo(format, job, a && audioBlob ? { blob: audioBlob, offset: a.offset, volume: a.volume } : null);
+      if (audioBlob && !out.audio) useUI.getState().toast('This browser cannot encode audio here, so the video has no sound.');
+      downloadBlob(out.blob, `${name}.${format}`);
+    }
+  };
+  const go = () => run(`${format.toUpperCase()} export`, frames, (signal, progress) => renderRange(range.start, duration, range.name, signal, progress));
+  const goAll = () => {
+    const clips = range.scenes;
+    const total = clips.reduce((n, c) => n + Math.max(1, Math.round((c.end - c.start) * fps)), 0);
+    return run(`${clips.length} clips`, total, async (signal, progress) => {
+      let done = 0;
+      for (const c of clips) {
+        const n = Math.max(1, Math.round((c.end - c.start) * fps));
+        await renderRange(c.start, c.end - c.start, c.name, signal, (d) => progress(done + d, total));
+        done += n;
       }
     });
+  };
   return (
     <>
       <Field label="Format">
@@ -141,9 +194,7 @@ function MovieTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
       <Field label="Frame rate">
         <Select value={String(fps)} onChange={(v) => setFps(Number(v))} options={['24', '25', '30', '50', '60'].map((v) => ({ value: v, label: `${v} fps` }))} />
       </Field>
-      <Field label="Duration (s)">
-        <NumberInput value={duration} min={0.1} max={600} step={0.1} slider={false} onChange={setDuration} testId="movie-duration" />
-      </Field>
+      {range.fields}
       <Field label="Transparent">
         <Toggle value={transparent && alphaOk} onChange={setTransparent} label={alphaOk ? 'Alpha channel' : 'Not available for MP4'} />
       </Field>
@@ -152,8 +203,13 @@ function MovieTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
       </p>
       <div className="export-actions">
         <button className="btn primary" onClick={go} disabled={format !== 'png' && support !== null && !support[format]} data-testid="render-movie">
-          <Icon name="film" /> Render {format === 'png' ? 'PNG sequence' : format.toUpperCase()}
+          <Icon name="film" /> Render {range.name ? `“${range.name}”` : format === 'png' ? 'PNG sequence' : format.toUpperCase()}
         </button>
+        {range.scenes.length > 1 && (
+          <button className="btn" onClick={goAll} disabled={format !== 'png' && support !== null && !support[format]} title="Render every clip (named scene) as its own file" data-testid="render-all-clips">
+            Render all {range.scenes.length} clips
+          </button>
+        )}
       </div>
     </>
   );
@@ -196,7 +252,8 @@ function GifTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
   const [width, setWidth] = useState(480);
   const [aspect, setAspect] = useState<'1:1' | '16:9' | '9:16' | '4:5'>('1:1');
   const [fps, setFps] = useState(20);
-  const [duration, setDuration] = useState(Math.min(doc.timeline.duration, 3));
+  const range = useClipRange(Math.min(doc.timeline.duration, 3), undefined, 20);
+  const { duration } = range;
   const [transparent, setTransparent] = useState(false);
   const ratio = { '1:1': 1, '16:9': 9 / 16, '9:16': 16 / 9, '4:5': 5 / 4 }[aspect];
   const h = Math.round((width * ratio) / 2) * 2;
@@ -204,8 +261,8 @@ function GifTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
   const go = () =>
     run('GIF export', frames, async (signal, progress) => {
       const { renderGif } = await import('../export/images');
-      const blob = await renderGif({ width, height: h, fps, start: 0, frames, transparent, signal, onProgress: progress });
-      downloadBlob(blob, `${slug(doc.name)}-${width}x${h}.gif`);
+      const blob = await renderGif({ width, height: h, fps, start: range.start, frames, transparent, signal, onProgress: progress });
+      downloadBlob(blob, `${slug(doc.name)}${range.name ? `-${slug(range.name)}` : ''}-${width}x${h}.gif`);
     });
   return (
     <>
@@ -219,9 +276,7 @@ function GifTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
       <Field label="Frame rate">
         <Select value={String(fps)} onChange={(v) => setFps(Number(v))} options={['10', '12', '15', '20', '25', '30'].map((v) => ({ value: v, label: `${v} fps` }))} />
       </Field>
-      <Field label="Duration (s)">
-        <NumberInput value={duration} min={0.1} max={20} step={0.1} slider={false} onChange={setDuration} />
-      </Field>
+      {range.fields}
       <Field label="Transparent">
         <Toggle value={transparent} onChange={setTransparent} label="1-bit transparency" />
       </Field>
