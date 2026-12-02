@@ -5,6 +5,8 @@
  * apply its answer back.
  */
 import type {
+  AudioBand,
+  AudioLink,
   BlendMode,
   Doc,
   EaseName,
@@ -77,6 +79,8 @@ export interface SetupLayer {
   keyframes?: Record<string, SetupKey[]>;
   /** Motion presets (entrance/exit/loop), combined. */
   motion?: Motion[];
+  /** Reactions to the soundtrack. */
+  audio?: AudioLink[];
 }
 
 export interface SetupSurface {
@@ -155,6 +159,8 @@ export interface ModelInfo {
   surfaces?: { name: string; aspect: number }[];
   clips: string[];
   assets: { name: string; kind: string }[];
+  /** The project's soundtrack, if any. */
+  soundtrack?: { name: string; duration: number; offset: number } | null;
 }
 
 // ------------------------------------------------------------------ doc → setup
@@ -219,6 +225,7 @@ export function docToSetup(doc: Doc): Setup {
         params: fontNamesOut(l.params),
         span: l.span ? { ...l.span } : null,
         ...(l.motion?.length ? { motion: structuredClone(l.motion) } : {}),
+        ...(l.audio?.length ? { audio: structuredClone(l.audio) } : {}),
         keyframes: keysOut(l.tracks),
       })),
       keyframes: keysOut(s.tracks),
@@ -271,6 +278,7 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 **Layer**:
 - \`name\`, \`kind\` (a generator below, or a media kind "image" | "video" | "gif" | "lottie" — media only with \`asset\` set to an existing asset name; you cannot add new files).
 - \`visible\` (bool), \`opacity\` (0–1), \`blend\` ("normal" | "multiply" | "screen" | "overlay" | "lighten" | "darken" | "add" | "difference"), \`fit\` ("fit" | "fill" | "stretch", media).
+- \`audio\` (optional, needs a soundtrack): \`[{ "band": "bass", "target": "scale", "min": 1, "max": 1.15 }]\` drives a value from the music — value = min + (max − min) × loudness (0–1) of \`band\` ("level" | "bass" | "mid" | "treble"). \`target\` is "opacity" (multiplies the layer's opacity), "scale" (around the centre) or "p.<param>" for any numeric parameter (e.g. "p.size", "p.speed"). Bars and line charts with \`source\` "audio" show the spectrum / level directly. Use it for beat pulses, glowing speakers, equalisers and lights that follow the music.
 - \`matte\` (optional): "alpha" shows this layer only inside the layer directly below it (the previous entry in \`layers\`); "invert" shows it only outside. That layer below then works as a mask and is not drawn itself. Use it for reveals (a shape growing under an image), wipes, cut-outs and screen-in-screen (a rounded rect under a video).
 - \`params\`: generator parameters (below). Omitted params use the default.
 - \`span\`: when the layer is active, \`{ "start": s, "end": s, "fadeIn": s, "fadeOut": s }\`, or null for the whole timeline. Inside the span the generator's own clock starts at 0 (typewriter text starts typing, progress starts filling).
@@ -363,7 +371,7 @@ ${model.objects && model.objects.length > 1 ? `Objects: ${model.objects.map((o) 
 |---|---|---|---|---|---|
 ${meshes}
 
-${model.surfaces?.length ? `Surface canvases (aspect = width / height, use it for basic-layer layouts): ${model.surfaces.map((s) => `"${s.name}" ${r3(s.aspect)}${s.aspect < 0.95 ? ' (portrait)' : s.aspect > 1.05 ? ' (landscape)' : ' (square)'}`).join(', ')}. New Surfaces get the aspect of their faces.\n` : ''}Animation clips: ${model.clips.length ? model.clips.map((c) => `"${c}"`).join(', ') : 'none'}.
+${model.surfaces?.length ? `Surface canvases (aspect = width / height, use it for basic-layer layouts): ${model.surfaces.map((s) => `"${s.name}" ${r3(s.aspect)}${s.aspect < 0.95 ? ' (portrait)' : s.aspect > 1.05 ? ' (landscape)' : ' (square)'}`).join(', ')}. New Surfaces get the aspect of their faces.\n` : ''}${model.soundtrack ? `Soundtrack: "${model.soundtrack.name}", ${r3(model.soundtrack.duration)} s, starting at ${r3(model.soundtrack.offset)} s on the timeline. Layers can react to it (see "audio" links).\n` : ''}Animation clips: ${model.clips.length ? model.clips.map((c) => `"${c}"`).join(', ') : 'none'}.
 Assets you may reference in media layers: ${model.assets.filter((a) => a.kind !== 'font').length ? model.assets.filter((a) => a.kind !== 'font').map((a) => `"${a.name}" (${a.kind})`).join(', ') : 'none'}.${model.assets.some((a) => a.kind === 'font') ? `\nUploaded fonts (use the file name as the "font" parameter of text and label layers): ${model.assets.filter((a) => a.kind === 'font').map((a) => `"${a.name}"`).join(', ')}.` : ''}`;
 }
 
@@ -701,9 +709,24 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
         if (m.y !== undefined) mm.y = clamp(m.y, -100, 200, 50);
         motion.push(mm);
       }
+      const audio: AudioLink[] = [];
+      for (const a of Array.isArray(sl.audio) ? sl.audio : []) {
+        const band = (['level', 'bass', 'mid', 'treble'] as AudioBand[]).includes(a?.band) ? a.band : null;
+        const target = typeof a?.target === 'string' ? a.target : '';
+        const pdef = target.startsWith('p.') ? defs.find((d) => d.key === target.slice(2)) : undefined;
+        if (!band || !(target === 'opacity' || target === 'scale' || pdef?.type === 'number')) {
+          warnings.push(`${where}: audio link ${JSON.stringify(a)} skipped. Use band level|bass|mid|treble and target opacity|scale|p.<numeric param>.`);
+          continue;
+        }
+        const lo = pdef?.min ?? (target === 'scale' ? 0 : 0);
+        const hi = pdef?.max ?? (target === 'scale' ? 5 : 1);
+        const dflt = target === 'scale' ? [1, 1.2] : target === 'opacity' ? [0.3, 1] : [lo, hi];
+        audio.push({ band, target: target as AudioLink['target'], min: clamp(a.min, lo, hi, dflt[0]), max: clamp(a.max, lo, hi, dflt[1]) });
+      }
       layers.push({
         id: uid('l'),
         motion,
+        ...(audio.length ? { audio } : {}),
         name: String(sl.name ?? kind).slice(0, 80),
         kind,
         visible: typeof sl.visible === 'boolean' ? sl.visible : true,
@@ -744,7 +767,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       else {
         // Compare everything except ids to see whether anything else changed.
         const strip = (x: { layers: Layer[]; tracks: Tracks; material: unknown; uv: unknown; visible: boolean; resolution: number }) =>
-          JSON.stringify([x.material, x.uv, x.visible, x.resolution, x.layers.map((l) => [l.name, l.kind, l.visible, l.opacity, l.blend, l.matte ?? null, l.fit, l.assetId ?? null, Object.entries(l.params).sort(), l.span ?? null, l.motion ?? [], Object.entries(l.tracks).sort().map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])])]), Object.fromEntries(Object.entries(x.tracks).map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])]))]);
+          JSON.stringify([x.material, x.uv, x.visible, x.resolution, x.layers.map((l) => [l.name, l.kind, l.visible, l.opacity, l.blend, l.matte ?? null, l.fit, l.assetId ?? null, Object.entries(l.params).sort(), l.span ?? null, l.motion ?? [], l.audio ?? [], Object.entries(l.tracks).sort().map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])])]), Object.fromEntries(Object.entries(x.tracks).map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])]))]);
         if (strip(existing) !== strip({ layers, tracks: surfTracks, material, uv, visible: typeof ss.visible === 'boolean' ? ss.visible : true, resolution: [256, 512, 1024, 2048].includes(Number(ss.resolution)) ? Number(ss.resolution) : existing.resolution }))
           summary.push(`"${name}": settings updated`);
       }

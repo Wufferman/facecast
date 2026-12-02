@@ -1,3 +1,4 @@
+import type { AudioReader } from '../core/audio';
 import type { Layer } from '../types';
 import { num, bool } from './types';
 
@@ -289,6 +290,8 @@ export class MediaRegistry {
   private sources = new Map<string, { assetId: string; source: MediaSource }>();
   /** Fired when any source has new pixels outside of normal timeline playback. */
   onUpdate: () => void = () => undefined;
+  /** Soundtrack analysis shared by every Surface (audio-reactive layers). */
+  audio: AudioReader | null = null;
   constructor(public assets: AssetResolver) {}
 
   get(layer: Layer): MediaSource | null {

@@ -8,6 +8,8 @@ import type { Doc, EaseName, Keyframe, Layer, LayerSpan, Scene } from '../types'
 import { uid } from '../core/ids';
 import { EASES } from '../core/easing';
 import { Icon } from './icons';
+import { base64ToBytes } from '../core/audio';
+import type { Soundtrack } from '../types';
 
 interface KeyRef {
   kind: 'camera' | 'surface' | 'layer' | 'object';
@@ -311,7 +313,7 @@ export function Timeline() {
     window.addEventListener('pointerup', up);
   };
 
-  const rows: { id: string; label: string; cls?: string; keys: KeyRef[]; onClick?: () => void; span?: { surfaceId: string; layer: Layer }; scenes?: boolean }[] = [];
+  const rows: { id: string; label: string; cls?: string; keys: KeyRef[]; onClick?: () => void; span?: { surfaceId: string; layer: Layer }; scenes?: boolean; audio?: boolean }[] = [];
   rows.push({ id: 'scenes', label: 'Scenes', cls: 'scenes', keys: [], scenes: true });
   rows.push({
     id: 'camera',
@@ -319,6 +321,7 @@ export function Timeline() {
     cls: 'camera',
     keys: doc.cameraKeys.map((k) => ({ kind: 'camera' as const, id: k.id, t: k.t })),
   });
+  if (doc.audio) rows.push({ id: 'audio', label: `♪ ${doc.audio.name}`, cls: 'audio', keys: [], audio: true });
   // Objects (only worth a row when there are several or they are animated).
   for (const o of doc.objects) {
     if (doc.objects.length < 2 && !Object.keys(o.tracks).length) continue;
@@ -508,6 +511,14 @@ export function Timeline() {
                     <span className="tl-span-handle end" onPointerDown={(e) => dragScene(e, sc, 'end')} />
                   </div>
                 ))}
+              {r.audio && doc.audio && (
+                <AudioClip
+                  audio={doc.audio}
+                  duration={duration}
+                  timeAt={timeAt}
+                  onOffset={(v) => mutate((d) => void (d.audio && (d.audio.offset = v)))}
+                />
+              )}
               {r.keys.map((k) => key(k, r.cls?.split(' ')[0]))}
             </div>
           ))}
@@ -515,5 +526,58 @@ export function Timeline() {
         </div>
       </div>
     </footer>
+  );
+}
+
+/** The soundtrack as a waveform clip; drag it sideways to change where the audio starts. */
+function AudioClip({ audio, duration, timeAt, onOffset }: { audio: Soundtrack; duration: number; timeAt: (x: number) => number; onOffset: (v: number) => void }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const level = audio.envelope?.level;
+  useEffect(() => {
+    const c = canvasRef.current;
+    if (!c || !level) return;
+    const bytes = base64ToBytes(level);
+    const w = (c.width = Math.max(1, Math.min(4096, Math.round(c.clientWidth * devicePixelRatio))));
+    const h = (c.height = Math.max(1, Math.round(c.clientHeight * devicePixelRatio)));
+    const g = c.getContext('2d')!;
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = '#7fd4ff';
+    for (let x = 0; x < w; x++) {
+      const a = Math.floor((x / w) * bytes.length);
+      const b = Math.max(a + 1, Math.floor(((x + 1) / w) * bytes.length));
+      let m = 0;
+      for (let i = a; i < b && i < bytes.length; i++) m = Math.max(m, bytes[i]);
+      const bh = Math.max(1, (m / 255) * h);
+      g.fillRect(x, (h - bh) / 2, 1, bh);
+    }
+  }, [level, audio.duration, duration]);
+  const drag = (e: RPointerEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const o0 = audio.offset;
+    const t0 = timeAt(e.clientX);
+    let moved = false;
+    const move = (ev: PointerEvent) => {
+      moved = true;
+      onOffset(Math.round((o0 + timeAt(ev.clientX) - t0) * 100) / 100);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      if (!moved) usePlayhead.setState({ time: Math.max(0, Math.min(duration, o0)), playing: false });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  return (
+    <div
+      className="tl-audio"
+      style={{ left: `${(audio.offset / duration) * 100}%`, width: `${(audio.duration / duration) * 100}%` }}
+      title={`${audio.name}: starts at ${audio.offset.toFixed(2)}s · drag to move`}
+      onPointerDown={drag}
+      data-testid="audio-clip"
+    >
+      <canvas ref={canvasRef} />
+    </div>
   );
 }

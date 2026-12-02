@@ -7,6 +7,7 @@ import { Icon } from './icons';
 import { downloadBlob } from '../export/download';
 import { slug, saveProject, loadProjectFile } from '../actions';
 import { AbortedError } from '../export/render';
+import { getAssetBlob } from '../state/assets';
 
 type Res = { id: string; label: string; w: number; h: number };
 const MOVIE_PRESETS: Res[] = [
@@ -113,7 +114,11 @@ function MovieTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
         downloadBlob(await renderPngSequence(job, slug(doc.name)), `${name}-png.zip`);
       } else {
         const { encodeVideo } = await import('../export/video');
-        downloadBlob(await encodeVideo(format, job), `${name}.${format}`);
+        const a = doc.audio;
+        const audioBlob = a?.assetId ? getAssetBlob(a.assetId) : null;
+        const out = await encodeVideo(format, job, a && audioBlob ? { blob: audioBlob, offset: a.offset, volume: a.volume } : null);
+        if (audioBlob && !out.audio) useUI.getState().toast('This browser cannot encode audio here, so the video has no sound.');
+        downloadBlob(out.blob, `${name}.${format}`);
       }
     });
   return (
@@ -270,7 +275,7 @@ function ThreeDTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
         <button className="btn" onClick={() => navigator.clipboard?.writeText((document.querySelector('.snippet') as HTMLElement).innerText)}>
           Copy snippet
         </button>
-        <button className="btn primary" onClick={saveProject}>
+        <button className="btn primary" onClick={() => saveProject({ forViewer: true })}>
           <Icon name="download" /> Save .facecast
         </button>
       </div>
@@ -323,8 +328,18 @@ function ProjectTab() {
             e.target.value = '';
           }}
         />
-        <button className="btn primary" onClick={saveProject}>
+        <button className="btn primary" onClick={() => saveProject()}>
           <Icon name="download" /> Save project
+        </button>
+      </div>
+      <h3>For &lt;facecast-viewer&gt;</h3>
+      <p className="muted small">
+        The same file, minus anything a viewer doesn't need to download. The soundtrack follows its “In viewers” setting (Embed, Link or Leave out); its small
+        reaction data is always kept, so visuals still move to the music.
+      </p>
+      <div className="export-actions">
+        <button className="btn" onClick={() => saveProject({ forViewer: true })} data-testid="save-for-viewer">
+          <Icon name="download" /> Save for viewer
         </button>
       </div>
     </>

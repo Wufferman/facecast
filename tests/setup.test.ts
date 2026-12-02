@@ -213,3 +213,32 @@ describe('masks', () => {
     expect(applySetup(d, bad, ctx).doc.surfaces[0].layers[0].matte).toBeUndefined();
   });
 });
+
+describe('audio links', () => {
+  it('apply valid sound reactions, skip invalid ones and round-trip them', () => {
+    const d = doc();
+    const s = docToSetup(d);
+    s.surfaces[0].layers = [
+      {
+        name: 'Dot',
+        kind: 'shape',
+        audio: [
+          { band: 'bass', target: 'scale', min: 1, max: 1.3 },
+          { band: 'level', target: 'p.w', min: 10, max: 40 },
+          // Unknown band and non-numeric parameter: skipped with warnings.
+          { band: 'sub' as never, target: 'opacity', min: 0, max: 1 },
+          { band: 'mid', target: 'p.color' as never, min: 0, max: 1 },
+        ],
+      },
+    ];
+    const r = applySetup(d, s, ctx);
+    expect(r.errors).toEqual([]);
+    const audio = r.doc.surfaces[0].layers[0].audio;
+    expect(audio).toEqual([
+      { band: 'bass', target: 'scale', min: 1, max: 1.3 },
+      { band: 'level', target: 'p.w', min: 10, max: 40 },
+    ]);
+    expect(r.warnings.filter((w) => w.includes('audio link')).length).toBe(2);
+    expect(docToSetup(r.doc).surfaces[0].layers[0].audio).toEqual(audio);
+  });
+});

@@ -322,3 +322,103 @@ test('adds a second 3D object, parents it and animates them together; HTML expor
   await expect(viewer.locator('.fc-bar button')).toBeVisible({ timeout: 120_000 });
   expect(viewerErrors).toEqual([]);
 });
+
+/** A mono 16-bit WAV: a bass thump every 0.5 s over a quiet high tone. */
+function beatWav(seconds: number, rate = 22050) {
+  const n = seconds * rate;
+  const buf = Buffer.alloc(44 + n * 2);
+  buf.write('RIFF', 0);
+  buf.writeUInt32LE(36 + n * 2, 4);
+  buf.write('WAVEfmt ', 8);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(rate, 24);
+  buf.writeUInt32LE(rate * 2, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write('data', 36);
+  buf.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) {
+    const t = i / rate;
+    const beat = Math.exp(-((t % 0.5) * 12)) * Math.sin(2 * Math.PI * 60 * t);
+    const v = 0.7 * beat + 0.1 * Math.sin(2 * Math.PI * 3000 * t);
+    buf.writeInt16LE(Math.round(Math.max(-1, Math.min(1, v)) * 32767), 44 + i * 2);
+  }
+  return buf;
+}
+
+test('soundtrack: analysis, sound reactions, and small viewer exports', async ({ page, context }, testInfo) => {
+  const errors = await openApp(page);
+  const wav = beatWav(20);
+  await page.getByTestId('open-file').locator('xpath=following-sibling::input').setInputFiles({ name: 'beat.wav', mimeType: 'audio/wav', buffer: wav });
+  await page.waitForFunction(() => !!(window as any).__facecast.doc().audio?.envelope, null, { timeout: 30_000 });
+  const audio = await page.evaluate(() => (window as any).__facecast.doc().audio);
+  expect(audio.duration).toBeGreaterThan(19.5);
+  // The reaction data is tiny compared with the audio itself.
+  expect(audio.envelope.level.length + audio.envelope.spectrum.length).toBeLessThan(wav.length / 40);
+  await expect(page.getByTestId('audio-clip')).toBeVisible();
+  await expect(page.getByTestId('audio-size')).toContainText('reaction data');
+
+  // Make a layer pulse to the bass.
+  await page.getByTestId('surface-list').locator('li').first().click();
+  await page.getByTestId('layer-list').locator('li').first().click();
+  await page.getByTestId('add-audio-link').click();
+  await expect(page.getByTestId('audio-link')).toHaveCount(1);
+  const links = await page.evaluate(() => (window as any).__facecast.doc().surfaces[0].layers.flatMap((l: any) => l.audio ?? []));
+  expect(links[0]).toMatchObject({ band: 'bass', target: 'scale' });
+
+  const exportHtml = async () => {
+    await page.getByTestId('export-open').click();
+    await page.getByTestId('tab-3d').click();
+    const download = page.waitForEvent('download');
+    await page.getByTestId('export-html').click();
+    const html = readFileSync((await (await download).path())!, 'utf8');
+    await page.getByTestId('export-dialog').getByLabel('Close').click();
+    return html;
+  };
+  // Leave out: no audio bytes at all, reactions still present.
+  await page.getByRole('radio', { name: 'Leave out' }).click();
+  const without = await exportHtml();
+  expect(without).not.toContain('data:audio');
+  expect(without).toContain('"spectrum"');
+  // Embed: the audio goes in compressed when the browser can encode it.
+  await page.getByRole('radio', { name: 'Embed' }).click();
+  const withAudio = await exportHtml();
+  const embedded = withAudio.match(/data:audio\/[^"]+/)![0];
+  expect(embedded.length).toBeLessThan((wav.length * 4) / 3);
+  const canEncode = await page.evaluate(async () => {
+    try {
+      return (await AudioEncoder.isConfigSupported({ codec: 'opus', sampleRate: 48000, numberOfChannels: 1, bitrate: 48000 })).supported;
+    } catch {
+      return false;
+    }
+  });
+  if (canEncode) expect(embedded.length).toBeLessThan(wav.length / 3);
+
+  // Movie exports carry the soundtrack.
+  await page.getByTestId('export-open').click();
+  await page.getByTestId('tab-movie').click();
+  await page.getByTestId('res-720p').click();
+  await page.getByTestId('movie-duration').fill('0.5');
+  await page.getByTestId('movie-duration').press('Enter');
+  const movie = page.waitForEvent('download');
+  await page.getByTestId('render-movie').click();
+  const bytes = readFileSync((await (await movie).path())!);
+  if (canEncode) expect(bytes.includes('soun') || bytes.includes('A_OPUS')).toBe(true);
+  await page.getByTestId('export-dialog').getByLabel('Close').click();
+  expect(errors).toEqual([]);
+
+  const htmlPath = testInfo.outputPath('sound.html');
+  writeFileSync(htmlPath, withAudio);
+  await page.close();
+  const viewer = await context.newPage();
+  const viewerErrors: string[] = [];
+  viewer.on('pageerror', (e) => viewerErrors.push(e.message));
+  await viewer.goto(pathToFileURL(htmlPath).href, { waitUntil: 'domcontentloaded' });
+  const sound = viewer.locator('.fc-bar .fc-sound');
+  await expect(sound).toHaveText('Sound off', { timeout: 120_000 });
+  await sound.click();
+  await expect(sound).toHaveText('Sound on');
+  expect(viewerErrors).toEqual([]);
+});

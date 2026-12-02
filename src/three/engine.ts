@@ -23,6 +23,7 @@ import type { Stage } from './stage';
 import type { PostFX } from './postfx';
 import { PROFILES, type QualityProfile } from './qualityProfiles';
 import { ensureFonts, fontsReady } from '../content/fonts';
+import { audioReader } from '../core/audio';
 
 /**
  * BVH-accelerated raycasting keeps picking fast on multi-million-triangle CAD
@@ -537,6 +538,11 @@ export class Engine {
 
   syncSurfaces(doc: Doc) {
     this.invalidate();
+    const reader = audioReader(doc);
+    if (reader !== this.media.audio) {
+      this.media.audio = reader;
+      for (const e of this.surfaces.values()) e.visual.invalidate();
+    }
     ensureFonts(doc.assets, (id) => this.assets.url(id), () => {
       for (const e of this.surfaces.values()) e.visual.invalidate();
       this.invalidate();

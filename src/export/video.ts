@@ -51,7 +51,36 @@ export async function supportedVideoFormats(width: number, height: number, fps: 
   };
 }
 
-export async function encodeVideo(format: VideoFormat, job: FrameJob): Promise<Blob> {
+export interface VideoAudio {
+  blob: Blob;
+  /** Timeline time where the audio starts. */
+  offset: number;
+  volume: number;
+}
+
+const AUDIO_RATE = 48000;
+
+/** Decodes the soundtrack and picks an encoder; null when the browser can't encode audio for this container. */
+async function prepareAudio(format: VideoFormat, audio: VideoAudio) {
+  const { audioEncoderSupports } = await import('../audio/encode');
+  const codecs: ('aac' | 'opus')[] = format === 'mp4' ? ['aac', 'opus'] : ['opus'];
+  let codec: 'aac' | 'opus' | null = null;
+  for (const c of codecs) if (await audioEncoderSupports(c, AUDIO_RATE, 2, 128000)) { codec = c; break; }
+  if (!codec) return null;
+  const { decodeAudioAt } = await import('../audio/decode');
+  const buf = await decodeAudioAt(await audio.blob.arrayBuffer(), AUDIO_RATE, 2);
+  const channels = [0, 1].map((c) => {
+    const src = buf.getChannelData(Math.min(c, buf.numberOfChannels - 1));
+    if (audio.volume === 1) return src;
+    const out = new Float32Array(src.length);
+    for (let i = 0; i < src.length; i++) out[i] = src[i] * audio.volume;
+    return out;
+  });
+  return { codec, channels };
+}
+
+/** Encodes a video; with `audio`, adds the soundtrack (cut to the exported range) when the browser can encode it. */
+export async function encodeVideo(format: VideoFormat, job: FrameJob, audio?: VideoAudio | null): Promise<{ blob: Blob; audio: boolean }> {
   const width = even(job.width);
   const height = even(job.height);
   const alphaWanted = job.transparent && format === 'webm';
@@ -63,12 +92,23 @@ export async function encodeVideo(format: VideoFormat, job: FrameJob): Promise<B
   }
   if (!config) throw new Error(`${format.toUpperCase()} encoding is not supported in this browser at ${width}×${height}.`);
 
-  const mp4 = format === 'mp4' ? new Mp4Muxer({ target: new Mp4Target(), video: { codec: 'avc', width, height, frameRate: job.fps }, fastStart: 'in-memory' }) : null;
+  const pcm = audio ? await prepareAudio(format, audio).catch(() => null) : null;
+  const audioCfg = pcm ? { numberOfChannels: 2, sampleRate: AUDIO_RATE } : null;
+  const mp4 =
+    format === 'mp4'
+      ? new Mp4Muxer({
+          target: new Mp4Target(),
+          video: { codec: 'avc', width, height, frameRate: job.fps },
+          ...(audioCfg && pcm ? { audio: { codec: pcm.codec, ...audioCfg } } : {}),
+          fastStart: 'in-memory',
+        })
+      : null;
   const webm =
     format === 'webm'
       ? new WebmMuxer({
           target: new WebmTarget(),
           video: { codec: config.codec.startsWith('vp8') ? 'V_VP8' : 'V_VP9', width, height, frameRate: job.fps, alpha },
+          ...(audioCfg ? { audio: { codec: 'A_OPUS', ...audioCfg } } : {}),
         })
       : null;
   let error: Error | null = null;
@@ -94,10 +134,17 @@ export async function encodeVideo(format: VideoFormat, job: FrameJob): Promise<B
   } finally {
     if (encoder.state !== 'closed') encoder.close();
   }
+  if (pcm && audio) {
+    const { encodePcm } = await import('../audio/encode');
+    // Sample in the decoded audio that lines up with the first exported frame.
+    const from = Math.round((job.start - audio.offset) * AUDIO_RATE);
+    const length = Math.round((job.frames / job.fps) * AUDIO_RATE);
+    await encodePcm(pcm.codec, pcm.channels, AUDIO_RATE, 128000, (chunk, meta) => (mp4 ? mp4.addAudioChunk(chunk, meta) : webm!.addAudioChunk(chunk, meta)), { from, length });
+  }
   if (mp4) {
     mp4.finalize();
-    return new Blob([mp4.target.buffer], { type: 'video/mp4' });
+    return { blob: new Blob([mp4.target.buffer], { type: 'video/mp4' }), audio: !!pcm };
   }
   webm!.finalize();
-  return new Blob([webm!.target.buffer], { type: 'video/webm' });
+  return { blob: new Blob([webm!.target.buffer], { type: 'video/webm' }), audio: !!pcm };
 }

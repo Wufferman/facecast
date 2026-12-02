@@ -23,6 +23,8 @@ interface UIState {
   selectedObjectId: string | null;
   /** Handle shown on the selected object in the viewport. */
   gizmoMode: 'translate' | 'rotate' | 'scale';
+  /** Mutes the soundtrack in the editor (doesn't change the project). */
+  audioMuted: boolean;
   exportOpen: ExportTab | null;
   helpOpen: boolean;
   aiOpen: boolean;
@@ -51,6 +53,7 @@ export const useUI = create<UIState>((set, get) => ({
   selectedScene: null,
   selectedObjectId: null,
   gizmoMode: 'translate',
+  audioMuted: false,
   exportOpen: null,
   helpOpen: false,
   aiOpen: false,

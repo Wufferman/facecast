@@ -109,7 +109,8 @@ export function modelInfo(engine: Engine, doc: Doc): ModelInfo {
   const modelName = doc.objects.length ? doc.objects.map(label).join(', ') : 'none';
   const surfaces = doc.surfaces.map((s) => ({ name: s.name, aspect: engine.surfaceVisual(s.id)?.aspect ?? 1 }));
   const objects = doc.objects.map((o) => ({ name: o.name, file: o.source.kind === 'sample' ? `sample ${o.source.id}` : o.source.name, parent: doc.objects.find((p) => p.id === o.parent)?.name ?? null }));
-  return { name: modelName, meshes, surfaces, objects, clips: engine.clipNames, assets };
+  const soundtrack = doc.audio ? { name: doc.audio.name, duration: doc.audio.duration, offset: doc.audio.offset } : null;
+  return { name: modelName, meshes, surfaces, objects, clips: engine.clipNames, assets, soundtrack };
 }
 
 /** Resolves { mesh, facing, tolerance } to triangles of the loaded model. */

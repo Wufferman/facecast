@@ -1,4 +1,4 @@
-import type { GeneratorKind, ParamValue } from '../types';
+import type { AudioBand, GeneratorKind, ParamValue } from '../types';
 
 export type Params = Record<string, ParamValue>;
 
@@ -21,6 +21,15 @@ export interface FrameInfo {
   t: number;
   /** Timeline duration in seconds. */
   duration: number;
+  /** Soundtrack analysis at this moment, when the project has a soundtrack. */
+  audio?: AudioFrame;
+}
+
+export interface AudioFrame {
+  /** Log-spaced spectrum bands (low → high), 0–1. */
+  spectrum: Float32Array;
+  /** Loudness of a band dt seconds from now (negative = the past), 0–1. */
+  at(band: AudioBand, dt: number): number;
 }
 
 /** Per-layer scratch space a generator may use to cache parsed data. */

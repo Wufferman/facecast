@@ -9,7 +9,7 @@ import { SAMPLES } from '../three/samples';
 import { TextInput } from './controls';
 import { useQuality } from '../three/quality';
 
-export const ACCEPT = '.glb,.gltf,.obj,.stl,.step,.stp,.facecast,.hdr,.exr,.png,.jpg,.jpeg,.webp,.svg,.gif,.mp4,.webm,.mov,.json,.ttf,.otf,.woff,.woff2';
+export const ACCEPT = '.glb,.gltf,.obj,.stl,.step,.stp,.facecast,.hdr,.exr,.png,.jpg,.jpeg,.webp,.svg,.gif,.mp4,.webm,.mov,.json,.ttf,.otf,.woff,.woff2,.mp3,.m4a,.aac,.ogg,.opus,.wav,.flac';
 
 export function TopBar() {
   const name = useDoc((s) => s.doc.name);
@@ -65,7 +65,7 @@ export function TopBar() {
           ))}
           <option value="new">Empty project</option>
         </select>
-        <button className="btn" onClick={saveProject} title="Save project (.facecast)">
+        <button className="btn" onClick={() => saveProject()} title="Save project (.facecast)">
           <Icon name="download" /> Save
         </button>
       </div>

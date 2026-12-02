@@ -2,7 +2,8 @@ import { useRef, useState } from 'react';
 import { useDoc, upsertKey } from '../state/store';
 import { useUI, selectionCount } from '../state/ui';
 import { usePlayhead } from '../state/playhead';
-import type { BlendMode, EaseName, FitMode, Keyframe, KeyValue, Layer, Motion, MotionType, Projection, ScreenLook, Surface, Tracks } from '../types';
+import type { AudioBand, AudioLink, BlendMode, EaseName, FitMode, Keyframe, KeyValue, Layer, Motion, MotionType, Projection, ScreenLook, Surface, Tracks } from '../types';
+import { AUDIO_BAND_LABELS } from '../core/audio';
 import { MOTION_INFO, MOTION_TYPES } from '../content/motion';
 import { addPressKeys } from '../core/timeline';
 import { DEFAULT_PRESS_DEPTH } from '../three/press';
@@ -369,6 +370,7 @@ function LayerInspector({ surface, layer }: { surface: Surface; layer: Layer }) 
       </Section>
       <TimingSection surface={surface} layer={layer} />
       <MotionSection surface={surface} layer={layer} />
+      <AudioSection surface={surface} layer={layer} />
       <Section title={gen ? 'Parameters' : 'Playback'}>
         {error && <pre className="error-box">{error}</pre>}
         {defs.map((def) => (
@@ -452,6 +454,56 @@ function InteractionSection({ surface }: { surface: Surface }) {
 const PIVOT_TYPES = new Set<MotionType>(['pop-in', 'zoom-in', 'shrink-out', 'pulse', 'spin', 'wiggle']);
 
 /** Motion presets: entrances, exits and loops for the whole layer. */
+/** "React to sound": values driven by the soundtrack's loudness. */
+function AudioSection({ surface, layer }: { surface: Surface; layer: Layer }) {
+  const hasAudio = useDoc((s) => !!s.doc.audio?.envelope);
+  const links = layer.audio ?? [];
+  if (!hasAudio && !links.length) return null;
+  const ul = (fn: (l: Layer) => void) => useDoc.getState().updateLayer(surface.id, layer.id, fn);
+  const edit = (i: number, patch: Partial<AudioLink>) => ul((l) => void (l.audio = (l.audio ?? []).map((x, j) => (j === i ? { ...x, ...patch } : x))));
+  const numeric = isGenerator(layer.kind) ? GENERATORS[layer.kind].params.filter((p) => p.type === 'number') : [];
+  const targets = [
+    { value: 'opacity', label: 'Opacity' },
+    { value: 'scale', label: 'Size' },
+    ...numeric.map((p) => ({ value: `p.${p.key}`, label: p.label })),
+  ];
+  const defaults = (target: string): Pick<AudioLink, 'min' | 'max'> => {
+    if (target === 'opacity') return { min: 0.25, max: 1 };
+    if (target === 'scale') return { min: 1, max: 1.25 };
+    const def = numeric.find((p) => `p.${p.key}` === target);
+    const v = Number(layer.params[target.slice(2)] ?? def?.default ?? 0);
+    const max = def?.max ?? v * 2;
+    return { min: v, max: Math.min(max, v + Math.max(1, (max - (def?.min ?? 0)) * 0.4)) };
+  };
+  return (
+    <Section title={`React to sound${links.length ? ` (${links.length})` : ''}`}>
+      {links.map((link, i) => (
+        <div key={i} className="motion-row" data-testid="audio-link">
+          <div className="row">
+            <Select value={link.target} onChange={(v) => edit(i, { target: v, ...defaults(v) })} options={targets} />
+            <Select<AudioBand> value={link.band} onChange={(v) => edit(i, { band: v })} options={(Object.keys(AUDIO_BAND_LABELS) as AudioBand[]).map((b) => ({ value: b, label: AUDIO_BAND_LABELS[b] }))} />
+            <IconButton icon="trash" title="Remove" onClick={() => ul((l) => void (l.audio = (l.audio ?? []).filter((_, j) => j !== i)))} />
+          </div>
+          <Field label="Quiet → loud" title="The value when the band is silent, and when it is at its loudest">
+            <div className="row">
+              <NumberInput slider={false} value={link.min} step={0.01} onChange={(v) => edit(i, { min: v })} />
+              <NumberInput slider={false} value={link.max} step={0.01} onChange={(v) => edit(i, { max: v })} />
+            </div>
+          </Field>
+        </div>
+      ))}
+      {hasAudio ? (
+        <button className="btn wide" onClick={() => ul((l) => void (l.audio = [...(l.audio ?? []), { band: 'bass', target: 'scale', ...defaults('scale') }]))} data-testid="add-audio-link">
+          <Icon name="sound" /> Add reaction
+        </button>
+      ) : (
+        <p className="hint">The project has no soundtrack; these reactions do nothing until one is added.</p>
+      )}
+      <p className="hint">Tip: Bar graph and Line chart layers can also show the soundtrack directly (Data → Soundtrack).</p>
+    </Section>
+  );
+}
+
 function MotionSection({ surface, layer }: { surface: Surface; layer: Layer }) {
   const motions = layer.motion ?? [];
   const ul = (fn: (l: Layer) => void) => useDoc.getState().updateLayer(surface.id, layer.id, fn);

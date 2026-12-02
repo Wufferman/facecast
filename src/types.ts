@@ -188,6 +188,57 @@ export interface Layer {
    * 'alpha' shows this layer where the matte is opaque; 'invert' where it is transparent.
    */
   matte?: MatteMode | null;
+  /** Values driven by the soundtrack (audio-reactive). */
+  audio?: AudioLink[];
+}
+
+/** Frequency bands of the soundtrack analysis. */
+export type AudioBand = 'level' | 'bass' | 'mid' | 'treble';
+
+/**
+ * Drives a value from the soundtrack: value = min + (max − min) × band loudness (0–1).
+ * target: 'opacity' (multiplies the layer opacity), 'scale' (around the centre) or
+ * 'p.<param>' for any numeric generator parameter.
+ */
+export interface AudioLink {
+  band: AudioBand;
+  target: string;
+  min: number;
+  max: number;
+}
+
+/**
+ * Compact loudness analysis of the soundtrack, stored in the project so audio-reactive
+ * visuals work everywhere (exports, viewers) without the audio file or Web Audio.
+ * Each band is a base64 string of 8-bit values sampled `rate` times per second.
+ */
+export interface AudioEnvelope {
+  rate: number;
+  /** Overall loudness. */
+  level: string;
+  /** Spectrum: AUDIO_BANDS log-spaced bands from ~40 Hz to ~16 kHz, interleaved per frame. */
+  spectrum: string;
+  bands: number;
+}
+
+/** How the soundtrack reaches viewers (.facecast for <facecast-viewer>, HTML export). */
+export type AudioDelivery = 'embed' | 'link' | 'none';
+
+export interface Soundtrack {
+  /** The audio file in the project (original compressed format). */
+  assetId: string | null;
+  name: string;
+  /** Length of the audio in seconds. */
+  duration: number;
+  /** Timeline time where the audio starts (may be negative to skip an intro). */
+  offset: number;
+  /** 0–1. */
+  volume: number;
+  /** Embed the file, link to `url`, or leave it out; audio-reactive visuals work in every case. */
+  delivery: AudioDelivery;
+  /** Public URL of the audio, for delivery 'link'. */
+  url: string;
+  envelope: AudioEnvelope | null;
 }
 
 export type MatteMode = 'alpha' | 'invert';
@@ -288,4 +339,6 @@ export interface Doc {
   animation: AnimationSettings;
   scene: SceneSettings;
   assets: AssetMeta[];
+  /** Background audio, optional. */
+  audio?: Soundtrack | null;
 }

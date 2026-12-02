@@ -1,5 +1,7 @@
 const paths: Record<string, string> = {
   play: 'M7 5v14l11-7z',
+  sound: 'M3 9h4l5-4v14l-5-4H3zm13.5 3a4.5 4.5 0 00-2.5-4v8a4.5 4.5 0 002.5-4zM14 3.2v2.1a7 7 0 010 13.4v2.1a9 9 0 000-17.6z',
+  mute: 'M3 9h4l5-4v14l-5-4H3zm13.6.3L18 7.9l2 2 2-2 1.4 1.4-2 2 2 2-1.4 1.4-2-2-2 2-1.4-1.4 2-2z',
   pause: 'M7 5h4v14H7zM13 5h4v14h-4z',
   plus: 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z',
   trash: 'M9 3h6l1 2h4v2H4V5h4zM6 9h12l-1 12H7z',

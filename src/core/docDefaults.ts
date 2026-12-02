@@ -1,4 +1,4 @@
-import type { AnimationSettings, Doc, Layer, ModelSource, SceneObject, SceneSettings, Surface, SurfaceMaterial, TimelineSettings } from '../types';
+import type { AnimationSettings, Doc, Layer, ModelSource, SceneObject, SceneSettings, Soundtrack, Surface, SurfaceMaterial, TimelineSettings } from '../types';
 import { DEFAULT_UV } from './uv';
 
 export const DEFAULT_SCENE: SceneSettings = {
@@ -45,6 +45,20 @@ export function emptyDoc(): Doc {
     animation: structuredClone(DEFAULT_ANIMATION),
     scene: structuredClone(DEFAULT_SCENE),
     assets: [],
+    audio: null,
+  };
+}
+
+function fillSoundtrack(a: Partial<Soundtrack>): Soundtrack {
+  return {
+    assetId: a.assetId ?? null,
+    name: a.name ?? 'Audio',
+    duration: a.duration ?? 0,
+    offset: a.offset ?? 0,
+    volume: a.volume ?? 1,
+    delivery: a.delivery === 'link' || a.delivery === 'none' ? a.delivery : 'embed',
+    url: a.url ?? '',
+    envelope: a.envelope ?? null,
   };
 }
 
@@ -63,6 +77,7 @@ function fillLayer(l: Partial<Layer>): Layer {
     span: l.span ?? null,
     motion: l.motion ?? [],
     ...(l.matte === 'alpha' || l.matte === 'invert' ? { matte: l.matte } : {}),
+    ...(l.audio?.length ? { audio: l.audio } : {}),
   };
 }
 
@@ -134,5 +149,6 @@ export function migrateDoc(input: Partial<Doc>): Doc {
     cameraKeys: input.cameraKeys ?? [],
     scenes: input.scenes ?? [],
     assets: input.assets ?? [],
+    audio: input.audio ? fillSoundtrack(input.audio) : null,
   };
 }

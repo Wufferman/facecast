@@ -1,9 +1,9 @@
 import { exportGlb } from './glb';
 import { useDoc } from '../state/store';
-import { getAssetBlob } from '../state/assets';
 import { fontAssetIds } from '../content/fonts';
 import { engine } from '../three/engine';
 import type { Doc } from '../types';
+import { docForViewer, viewerAssetBlob } from '../actions';
 
 export interface ViewerPayload {
   doc: Doc;
@@ -43,14 +43,15 @@ async function loadRuntime(): Promise<string> {
 
 /** Builds a single self-contained HTML file: runtime + GLB + surfaces + assets inline. */
 export async function exportHtmlViewer(opts: ViewerPayload['options']): Promise<Blob> {
-  const doc = structuredClone(useDoc.getState().doc);
+  const doc = structuredClone(docForViewer(useDoc.getState().doc));
   const glb = await exportGlb(0, { bake: false });
   const usedAssets = new Set(doc.surfaces.flatMap((s) => s.layers.map((l) => l.assetId).filter(Boolean) as string[]));
   if (doc.scene.hdri) usedAssets.add(doc.scene.hdri);
   for (const id of fontAssetIds(doc.surfaces)) usedAssets.add(id);
+  if (doc.audio?.assetId) usedAssets.add(doc.audio.assetId);
   const assets: Record<string, string> = {};
   for (const id of usedAssets) {
-    const blob = getAssetBlob(id);
+    const blob = await viewerAssetBlob(doc, id);
     if (blob) assets[id] = await blobToDataUrl(blob);
   }
   // The viewer does not need triangle lists — the GLB already contains the overlay meshes.

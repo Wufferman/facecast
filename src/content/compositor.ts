@@ -5,6 +5,28 @@ import { GENERATORS, isGenerator } from './generators';
 import type { LayerCache } from './types';
 import type { MediaRegistry } from './media';
 import { evaluateMotion, isIdentity, motionKey } from './motion';
+import type { AudioFrame } from './types';
+import { linkValue, type AudioReader } from '../core/audio';
+
+/** Audio frame for generators at timeline time t. */
+function audioFrame(reader: AudioReader | null, t: number): AudioFrame | undefined {
+  if (!reader) return undefined;
+  return { spectrum: reader.spectrumAt(t), at: (band, dt) => reader.value(band, t + dt) };
+}
+
+/** Values a layer's audio links produce at time t: opacity/scale multipliers and parameter overrides. */
+function audioMods(layer: Layer, reader: AudioReader | null, t: number) {
+  let opacity = 1;
+  let scale = 1;
+  let params: Record<string, number> | null = null;
+  for (const link of layer.audio ?? []) {
+    const v = linkValue(link, reader, t);
+    if (link.target === 'opacity') opacity *= Math.max(0, v);
+    else if (link.target === 'scale') scale *= v;
+    else if (link.target.startsWith('p.')) (params ??= {})[link.target.slice(2)] = v;
+  }
+  return { opacity, scale, params };
+}
 
 const BLEND: Record<BlendMode, GlobalCompositeOperation> = {
   normal: 'source-over',
@@ -115,7 +137,7 @@ export class SurfaceCompositor {
   }
 
   /** Draws a layer's content into the scratch canvas. Returns false when there is nothing to draw. */
-  private renderContent(layer: Layer, t: number, localT: number, localDuration: number, playing: boolean): boolean {
+  private renderContent(layer: Layer, t: number, localT: number, localDuration: number, playing: boolean, paramMods: Record<string, number> | null = null): boolean {
     const { sctx } = this;
     const w = this.canvas.width;
     const h = this.canvas.height;
@@ -125,9 +147,10 @@ export class SurfaceCompositor {
     sctx.clearRect(0, 0, w, h);
     if (isGenerator(layer.kind)) {
       const params = evaluateParams(layer.params, layer.tracks, t);
+      if (paramMods) Object.assign(params, paramMods);
       sctx.save();
       try {
-        GENERATORS[layer.kind].draw(sctx, w, h, { t: localT, duration: localDuration }, params, this.cache(layer.id));
+        GENERATORS[layer.kind].draw(sctx, w, h, { t: localT, duration: localDuration, audio: audioFrame(this.media.audio, t) }, params, this.cache(layer.id));
       } catch (e) {
         console.warn('Generator failed', layer.kind, e);
       }
@@ -149,10 +172,11 @@ export class SurfaceCompositor {
   }
 
   /** Draws the scratch canvas onto target with the layer's opacity and motion. */
-  private stamp(target: CanvasRenderingContext2D, layer: Layer, opacity: number, localT: number, localDuration: number, op: GlobalCompositeOperation) {
+  private stamp(target: CanvasRenderingContext2D, layer: Layer, opacity: number, localT: number, localDuration: number, op: GlobalCompositeOperation, scale = 1) {
     const w = this.canvas.width;
     const h = this.canvas.height;
-    const mo = evaluateMotion(layer.motion, localT, localDuration);
+    let mo = evaluateMotion(layer.motion, localT, localDuration);
+    if (scale !== 1) mo = { ...mo, sx: mo.sx * scale, sy: mo.sy * scale };
     target.globalCompositeOperation = op;
     if (isIdentity(mo)) {
       target.globalAlpha = opacity;
@@ -198,21 +222,26 @@ export class SurfaceCompositor {
     layers.forEach((layer, i) => {
       // A layer used as the matte of the one above is not drawn by itself.
       if (layers[i + 1]?.matte) return;
-      const { visible, opacity, localT, localDuration } = layerState(layer, t, duration);
+      const state = layerState(layer, t, duration);
+      const { visible, localT, localDuration } = state;
+      const mods = audioMods(layer, this.media.audio, t);
+      const opacity = state.opacity * Math.min(1, mods.opacity);
       if (!visible || opacity <= 0) return;
       const matte = i > 0 ? layer.matte : null;
       if (!matte) {
-        if (this.renderContent(layer, t, localT, localDuration, playing)) this.stamp(ctx, layer, opacity, localT, localDuration, BLEND[layer.blend] ?? 'source-over');
+        if (this.renderContent(layer, t, localT, localDuration, playing, mods.params)) this.stamp(ctx, layer, opacity, localT, localDuration, BLEND[layer.blend] ?? 'source-over', mods.scale);
         return;
       }
       // Track matte: layer → A, matte → B, then keep A where B is (or isn't) opaque.
-      if (!this.renderContent(layer, t, localT, localDuration, playing)) return;
+      if (!this.renderContent(layer, t, localT, localDuration, playing, mods.params)) return;
       const a = this.matteCtx('A');
-      this.stamp(a, layer, opacity, localT, localDuration, 'source-over');
+      this.stamp(a, layer, opacity, localT, localDuration, 'source-over', mods.scale);
       const b = this.matteCtx('B');
       const ml = layers[i - 1];
       const ms = layerState(ml, t, duration);
-      if (ms.visible && ms.opacity > 0 && this.renderContent(ml, t, ms.localT, ms.localDuration, playing)) this.stamp(b, ml, ms.opacity, ms.localT, ms.localDuration, 'source-over');
+      const mm = audioMods(ml, this.media.audio, t);
+      const mOpacity = ms.opacity * Math.min(1, mm.opacity);
+      if (ms.visible && mOpacity > 0 && this.renderContent(ml, t, ms.localT, ms.localDuration, playing, mm.params)) this.stamp(b, ml, mOpacity, ms.localT, ms.localDuration, 'source-over', mm.scale);
       a.globalCompositeOperation = matte === 'invert' ? 'destination-out' : 'destination-in';
       a.drawImage(b.canvas, 0, 0);
       ctx.globalCompositeOperation = BLEND[layer.blend] ?? 'source-over';
@@ -253,7 +282,9 @@ export class SurfaceCompositor {
         src.update(localT, playing, layer);
         k = `${layer.assetId}:${src.frameKey()}`;
       }
-      key += `|${layer.id}:${Math.round(opacity * 1000)}:${layer.blend}:${layer.fit}:${layer.matte ?? ''}:${k}:${motionKey(evaluateMotion(layer.motion, localT, localDuration))}`;
+      // Audio-reactive layers change whenever the soundtrack does.
+      const audioKey = layer.audio?.length || (isGenerator(layer.kind) && layer.params.source === 'audio') ? (this.media.audio?.key(t) ?? 0) : '';
+      key += `|${layer.id}:${Math.round(opacity * 1000)}:${layer.blend}:${layer.fit}:${layer.matte ?? ''}:${k}:${motionKey(evaluateMotion(layer.motion, localT, localDuration))}:${audioKey}`;
     }
     return key;
   }

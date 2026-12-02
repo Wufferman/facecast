@@ -1,7 +1,8 @@
 import { useDoc } from '../state/store';
 import { selectionCount, useUI } from '../state/ui';
 import { Field, IconButton, NumberInput, Section, Segmented, Select, TextInput, Toggle, ColorInput } from './controls';
-import { addObjectFile, addSampleObject, createSurfaceFromSelection, removeObject, setHdri } from '../actions';
+import { addObjectFile, addSampleObject, createSurfaceFromSelection, removeObject, setHdri, setSoundtrack } from '../actions';
+import { createAsset, getAssetBlob } from '../state/assets';
 import { Icon } from './icons';
 import { KeyButton } from './KeyButton';
 import { usePlayhead } from '../state/playhead';
@@ -395,12 +396,137 @@ function SceneSection() {
   );
 }
 
+/** Expected size of a soundtrack compressed for the web (64 kbps), in bytes. */
+const compressedSize = (seconds: number) => (seconds * 64000) / 8 + 2000;
+const mb = (bytes: number) => (bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} kB`);
+
+/** Soundtrack: file, timing, volume, how viewers get it, and optional compression. */
+function SoundtrackSection() {
+  const audio = useDoc((s) => s.doc.audio);
+  const asset = useDoc((s) => s.doc.assets.find((a) => a.id === s.doc.audio?.assetId));
+  const muted = useUI((s) => s.audioMuted);
+  const set = useUI((s) => s.set);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [canCompress, setCanCompress] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void import('../audio/encode').then((m) => m.canCompressAudio()).then(setCanCompress);
+  }, []);
+  const edit = (fn: (a: NonNullable<typeof audio>) => void) =>
+    useDoc.getState().mutate((d) => {
+      if (d.audio) fn(d.audio);
+    });
+  const envelopeBytes = audio?.envelope ? Math.round(((audio.envelope.level.length + audio.envelope.spectrum.length) * 3) / 4) : 0;
+  return (
+    <Section key={audio ? "with" : "without"} title="Soundtrack" defaultOpen={!!audio}>
+      <input
+        ref={fileRef}
+        type="file"
+        hidden
+        accept=".mp3,.m4a,.aac,.ogg,.oga,.opus,.wav,.flac,.weba"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) void setSoundtrack(f);
+        }}
+        data-testid="audio-file"
+      />
+      {!audio ? (
+        <>
+          <p className="hint">Add music or sound effects. Layers can react to it (Inspector → React to sound), and movie exports include it.</p>
+          <button className="btn wide" onClick={() => fileRef.current?.click()} data-testid="add-audio">
+            <Icon name="sound" /> Add audio…
+          </button>
+        </>
+      ) : (
+        <>
+          <div className="row">
+            <span className="grow ellipsis" title={audio.name}>
+              {audio.name}
+            </span>
+            <span className="muted small">
+              {audio.duration.toFixed(1)} s{asset ? ` · ${mb(asset.size)}` : ''}
+            </span>
+            <IconButton icon={muted ? 'mute' : 'sound'} title={muted ? 'Unmute in the editor' : 'Mute in the editor'} onClick={() => set({ audioMuted: !muted })} />
+            <IconButton icon="upload" title="Replace audio" onClick={() => fileRef.current?.click()} />
+            <IconButton icon="trash" title="Remove audio" onClick={() => void setSoundtrack(null)} />
+          </div>
+          <Field label="Starts at (s)" title="Timeline time where the audio starts; negative skips the beginning of the file">
+            <NumberInput value={audio.offset} min={-600} max={600} step={0.05} onChange={(v) => edit((a) => void (a.offset = v))} testId="audio-offset" />
+          </Field>
+          <Field label="Volume">
+            <NumberInput value={audio.volume} min={0} max={1} step={0.05} onChange={(v) => edit((a) => void (a.volume = v))} />
+          </Field>
+          <Field label="In viewers" title="How <facecast-viewer> projects and HTML exports get the audio. Audio-reactive visuals work in every case.">
+            <Segmented
+              value={audio.delivery}
+              onChange={(v) => edit((a) => void (a.delivery = v))}
+              options={[
+                { value: 'embed', label: 'Embed', title: 'The audio file travels inside the exported file' },
+                { value: 'link', label: 'Link', title: 'Viewers stream it from a URL, only once someone turns sound on' },
+                { value: 'none', label: 'Leave out', title: 'No audio in viewers; visuals still react to it' },
+              ]}
+            />
+          </Field>
+          {audio.delivery === 'link' && (
+            <Field label="Audio URL" title="Where the viewer streams the audio from (same file, uploaded next to your page)">
+              <TextInput value={audio.url} onChange={(v) => edit((a) => void (a.url = v.trim()))} testId="audio-url" />
+            </Field>
+          )}
+          <p className="hint" data-testid="audio-size">
+            Viewer files grow by {audio.delivery === 'embed' && asset ? `${canCompress ? `~${mb(Math.min(asset.size, compressedSize(audio.duration)))}` : mb(asset.size)} (audio${canCompress && compressedSize(audio.duration) < asset.size ? ', compressed for viewers automatically' : ''}) + ` : ''}
+            {mb(envelopeBytes)} (reaction data){audio.delivery === 'link' ? '; the audio streams on demand' : ''}.
+          </p>
+          {canCompress && asset && asset.mime !== 'audio/mp4' && (
+            <button
+              className="btn wide"
+              disabled={busy}
+              title="Re-encode the project's copy as mono AAC/Opus (.m4a), about half to a third of a 128 kbps MP3. Viewer exports are compressed automatically either way; this also shrinks the project file."
+              onClick={async () => {
+                const blob = getAssetBlob(asset.id);
+                if (!blob) return;
+                setBusy(true);
+                try {
+                  const { compressAudio } = await import('../audio/encode');
+                  const small = await compressAudio(blob);
+                  if (small.size >= blob.size) {
+                    useUI.getState().toast('The audio is already small; kept the original.', 'info');
+                    return;
+                  }
+                  const name = audio.name.replace(/\.[^.]+$/, '') + '.m4a';
+                  const meta = createAsset(small, name);
+                  useDoc.getState().mutate((d) => {
+                    if (!d.audio) return;
+                    d.assets = d.assets.filter((a) => a.id !== d.audio!.assetId);
+                    d.assets.push(meta);
+                    d.audio.assetId = meta.id;
+                    d.audio.name = name;
+                  });
+                  useUI.getState().toast(`Audio compressed: ${mb(blob.size)} → ${mb(small.size)}`, 'success');
+                } catch (e) {
+                  useUI.getState().toast(`Could not compress the audio: ${(e as Error).message}`, 'error');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              data-testid="compress-audio"
+            >
+              {busy ? 'Compressing…' : `Compress project copy (${mb(asset.size)} → ~${mb(compressedSize(audio.duration))})`}
+            </button>
+          )}
+        </>
+      )}
+    </Section>
+  );
+}
+
 export function LeftPanel() {
   return (
     <aside className="panel left">
       <SelectionSection />
       <SurfacesSection />
       <ObjectsSection />
+      <SoundtrackSection />
       <SceneSection />
     </aside>
   );

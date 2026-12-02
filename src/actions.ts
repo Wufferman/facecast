@@ -2,6 +2,7 @@ import type { Doc, LayerKind, SampleId } from './types';
 import { useDoc, keyAt, upsertKey } from './state/store';
 import { objectTransformAt } from './three/sceneObject';
 import { fontFamilyValue, isFontFile } from './content/fonts';
+import { analyseFile, isAudioFile } from './audio/import';
 import { useUI } from './state/ui';
 import { usePlayhead } from './state/playhead';
 import { createAsset, getAssetBlob, putAsset, clearAssets } from './state/assets';
@@ -127,9 +128,43 @@ export async function openFile(file: File) {
   }
   if (/\.(hdr|exr)$/i.test(name)) return setHdri(file);
   if (isFontFile(name)) return void addFont(file);
+  if (isAudioFile(name)) return setSoundtrack(file);
   const kind = mediaKindFromName(name);
   if (kind) return addMediaLayer(file, kind);
   toast(`Unsupported file: ${name}`, 'error');
+}
+
+/**
+ * Sets the project's soundtrack. The file is kept in its original (compressed) format;
+ * a small loudness analysis is stored with the project for audio-reactive visuals.
+ */
+export async function setSoundtrack(file: Blob | null, name = (file as File | null)?.name ?? 'Audio') {
+  const store = useDoc.getState();
+  if (!file) {
+    store.mutate((d) => {
+      d.assets = d.assets.filter((a) => a.id !== d.audio?.assetId);
+      d.audio = null;
+    });
+    return;
+  }
+  useUI.getState().set({ loading: 'Analysing audio…' });
+  try {
+    const { envelope, duration } = await analyseFile(file);
+    const meta = createAsset(file, name);
+    store.mutate((d) => {
+      const prev = d.audio;
+      d.assets = d.assets.filter((a) => a.id !== prev?.assetId);
+      d.assets.push(meta);
+      d.audio = { assetId: meta.id, name, duration, offset: prev?.offset ?? 0, volume: prev?.volume ?? 1, delivery: prev?.delivery ?? 'embed', url: prev?.url ?? '', envelope };
+      // A soundtrack longer than the timeline usually means the timeline should cover it.
+      if (!prev && duration > d.timeline.duration && duration <= 600) d.timeline.duration = Math.ceil(duration * 10) / 10;
+    });
+    toast(`Soundtrack: ${name} (${(file.size / 1e6).toFixed(1)} MB)`, 'success');
+  } catch (e) {
+    toast(`Could not read the audio file: ${(e as Error).message}`, 'error');
+  } finally {
+    useUI.getState().set({ loading: null });
+  }
 }
 
 /** Adds a font file to the project; applies it to the selected text/label layer, if any. Returns the font-family value. */
@@ -252,11 +287,37 @@ export function gotoShot(shotId: string) {
   engine.applyPose({ position: s.position, target: s.target, fov: s.fov });
 }
 
-export async function projectBytes(): Promise<Uint8Array> {
-  const doc = useDoc.getState().doc;
+/**
+ * Applies the soundtrack's viewer delivery to a copy of the doc: 'link' and 'none' leave the
+ * audio file out (the small reaction envelope stays, so visuals still move to the music).
+ */
+export function docForViewer(src: Doc): Doc {
+  const a = src.audio;
+  if (!a?.assetId || a.delivery === 'embed') return src;
+  const doc = structuredClone(src);
+  doc.assets = doc.assets.filter((x) => x.id !== a.assetId);
+  doc.audio = { ...a, assetId: null };
+  return doc;
+}
+
+/**
+ * An asset's bytes as they go into a viewer export: an embedded soundtrack is compressed
+ * when that makes it meaningfully smaller.
+ */
+export async function viewerAssetBlob(doc: Doc, id: string): Promise<Blob | undefined> {
+  const blob = getAssetBlob(id);
+  if (!blob || id !== doc.audio?.assetId) return blob;
+  const { audioForViewer } = await import('./audio/encode');
+  return audioForViewer(blob);
+}
+
+/** The project as .facecast bytes. `forViewer` applies the soundtrack's viewer delivery. */
+export async function projectBytes(opts: { forViewer?: boolean } = {}): Promise<Uint8Array> {
+  const doc = opts.forViewer ? structuredClone(docForViewer(useDoc.getState().doc)) : useDoc.getState().doc;
   const assets: AssetBytes[] = [];
   for (const a of doc.assets) {
-    const blob = getAssetBlob(a.id);
+    const blob = opts.forViewer ? await viewerAssetBlob(doc, a.id) : getAssetBlob(a.id);
+    if (blob && opts.forViewer && blob.type && blob.type !== a.mime) Object.assign(a, { mime: blob.type, size: blob.size });
     if (blob) assets.push({ id: a.id, data: new Uint8Array(await blob.arrayBuffer()) });
   }
   const { serializeProject } = await import('./core/project');
@@ -266,11 +327,11 @@ export async function projectBytes(): Promise<Uint8Array> {
   return serializeProject(doc, assets, poster);
 }
 
-export async function saveProject() {
+export async function saveProject(opts: { forViewer?: boolean } = {}) {
   const doc = useDoc.getState().doc;
-  const bytes = await projectBytes();
-  downloadBlob(new Blob([bytes as BlobPart], { type: 'application/zip' }), `${slug(doc.name)}${PROJECT_EXT}`);
-  toast('Project saved', 'success');
+  const bytes = await projectBytes(opts);
+  downloadBlob(new Blob([bytes as BlobPart], { type: 'application/zip' }), `${slug(doc.name)}${opts.forViewer ? '-viewer' : ''}${PROJECT_EXT}`);
+  toast(opts.forViewer ? `Saved for viewers (${(bytes.length / 1048576).toFixed(2)} MB)` : 'Project saved', 'success');
 }
 
 export async function loadProjectBytes(bytes: Uint8Array) {

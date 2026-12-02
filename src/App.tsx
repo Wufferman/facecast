@@ -10,6 +10,7 @@ import { useUI } from './state/ui';
 import { startAutosave, restoreAutosave } from './state/autosave';
 import { loadSample } from './actions';
 import { installTestApi } from './testApi';
+import { startEditorAudio } from './audio/editorAudio';
 
 const ExportDialog = lazy(() => import('./ui/ExportDialog'));
 const AiDialog = lazy(() => import('./ui/AiDialog'));
@@ -34,7 +35,11 @@ export function App() {
       }
     })();
     installTestApi();
-    return () => stop?.();
+    const stopAudio = startEditorAudio();
+    return () => {
+      stop?.();
+      stopAudio();
+    };
   }, []);
 
   return (

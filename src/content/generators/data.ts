@@ -1,6 +1,6 @@
 import { rgba } from '../../core/color';
 import { noise1 } from '../random';
-import { bool, num, str, type GeneratorDef } from '../types';
+import { bool, num, str, type AudioFrame, type GeneratorDef } from '../types';
 
 const bgParam = { key: 'background', label: 'Background', type: 'color' as const, default: '#0a0f1a' };
 
@@ -144,7 +144,15 @@ export const spinner: GeneratorDef = {
 };
 
 /** Sample at x (0..1 across the chart) for the given data source. */
-export function series(source: string, x: number, t: number, seed: number, csv: number[]): number {
+export function series(source: string, x: number, t: number, seed: number, csv: number[], audio?: AudioFrame): number {
+  if (source === 'audio') {
+    if (!audio) return 0.05;
+    // The spectrum, low → high, interpolated across x.
+    const s = audio.spectrum;
+    const pos = x * (s.length - 1);
+    const i = Math.min(s.length - 2, Math.floor(pos));
+    return 0.05 + 0.9 * (s[i] + (s[i + 1] - s[i]) * (pos - i));
+  }
   if (source === 'sine') return 0.5 + 0.4 * Math.sin(x * Math.PI * 4 - t * 2);
   if (source === 'csv' && csv.length > 1) {
     const max = Math.max(...csv);
@@ -173,6 +181,7 @@ const sourceParam = {
     { value: 'random', label: 'Random (smooth)' },
     { value: 'sine', label: 'Sine' },
     { value: 'csv', label: 'Custom values' },
+    { value: 'audio', label: 'Soundtrack' },
   ],
 };
 const csvParam = { key: 'values', label: 'Values (comma separated)', type: 'textarea' as const, default: '3, 5, 4, 8, 6, 9, 7, 12, 10, 14' };
@@ -265,7 +274,7 @@ export const bars: GeneratorDef = {
     const t = f.t * num(p, 'speed', 1);
     for (let i = 0; i < n; i++) {
       const x = (i + 0.5) / n;
-      const v = series(str(p, 'source', 'random'), x, t, num(p, 'seed', 1) + i * 13, csv);
+      const v = series(str(p, 'source', 'random'), x, t, num(p, 'seed', 1) + i * 13, csv, f.audio);
       const bh = v * h * 0.9;
       ctx.fillRect(i * (bw + gap) + gap / 2, h - bh, bw, bh);
     }
@@ -305,7 +314,13 @@ export const linechart: GeneratorDef = {
     for (let i = 0; i <= steps; i++) {
       const x = i / steps;
       // Custom values reveal progressively instead of scrolling.
-      const v = source === 'csv' ? series(source, x, 0, 0, csv) : series(source, x, t, num(p, 'seed', 3), csv);
+      // Soundtrack: loudness over the last 4 s, newest on the right.
+      const v =
+        source === 'audio'
+          ? 0.05 + 0.9 * (f.audio?.at('level', (x - 1) * 4) ?? 0)
+          : source === 'csv'
+            ? series(source, x, 0, 0, csv)
+            : series(source, x, t, num(p, 'seed', 3), csv);
       pts.push([x * w, h - v * h]);
     }
     let reveal = pts.length;

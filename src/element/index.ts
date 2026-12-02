@@ -19,6 +19,7 @@ import { emptyDoc, migrateDoc } from '../core/docDefaults';
 import { advancePlayback, evaluateCamera, findScene, type CameraPose } from '../core/timeline';
 import { bakeGlb } from '../export/bake';
 import type { Doc, SceneSettings } from '../types';
+import { SoundtrackPlayer, soundtrackSource } from '../audio/player';
 import { parseDuration, parseFov, parseNumber, parseOrbit, parseVector, parseLength, deg, type Length } from './parse';
 import { openQuickLook, quickLookSupported, runWebXR, webxrSupported, type ArMode } from './ar';
 
@@ -52,12 +53,20 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .scenes button { border: 1px solid rgba(255,255,255,.25); background: rgba(10,14,22,.85); color: #fff; border-radius: 16px;
   padding: 5px 12px; font: 13px system-ui, sans-serif; cursor: pointer; }
 .scenes button[data-active] { background: #fff; color: #111; }
+.sound-btn { position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; border-radius: 50%; border: 1px solid rgba(255,255,255,.25);
+  background: rgba(10,14,22,.75); color: #fff; display: grid; place-items: center; cursor: pointer; padding: 0; }
+.sound-btn[hidden] { display: none; }
+.sound-btn svg { width: 18px; height: 18px; }
 .xr-overlay { position: fixed; inset: 0; display: none; pointer-events: none; }
 .xr-overlay.active { display: block; }
 .xr-overlay button { pointer-events: auto; position: absolute; top: 16px; right: 16px; border: none; border-radius: 50%;
   width: 40px; height: 40px; background: rgba(0,0,0,.5); color: #fff; font-size: 20px; }
 .xr-overlay .hint { position: absolute; bottom: 40px; width: 100%; text-align: center; color: #fff; font: 15px system-ui; text-shadow: 0 1px 3px #000; }
 `;
+
+const SPEAKER = `<path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/>`;
+const SOUND_ON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">${SPEAKER}<path d="M16 9a4 4 0 010 6M18.5 6.5a7.5 7.5 0 010 11"/></svg>`;
+const SOUND_OFF = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">${SPEAKER}<path d="M16 9l5 6M21 9l-5 6"/></svg>`;
 
 const HAND = `<svg class="hand" viewBox="0 0 24 24" fill="#fff" stroke="#333" stroke-width=".6"><path d="M9 11V5.5a1.5 1.5 0 013 0V10h.5V3.5a1.5 1.5 0 013 0V10h.5V5a1.5 1.5 0 013 0v9.5c0 4-2.5 7.5-7 7.5-3.3 0-5-1.6-6.7-4.3L3 13.3a1.4 1.4 0 012.2-1.7L7.5 14V7.5a1.5 1.5 0 013 0V11z"/></svg>`;
 
@@ -144,6 +153,11 @@ export class FacecastViewerElement extends HTMLElement {
   private sceneBar: HTMLDivElement;
   private canAR = false;
   private dirty = true;
+  private soundBtn: HTMLButtonElement;
+  /** Soundtrack: nothing is downloaded until sound is turned on. */
+  private soundUrl: string | null = null;
+  private player: SoundtrackPlayer | null = null;
+  private soundOn = false;
 
   constructor() {
     super();
@@ -156,6 +170,7 @@ export class FacecastViewerElement extends HTMLElement {
   <div class="progress" part="default-progress-bar"><slot name="progress-bar"><div class="bar" part="default-progress-mask"></div></slot></div>
   <div class="prompt" part="default-interaction-prompt"><slot name="interaction-prompt">${HAND}</slot></div>
   <div class="scenes" part="scene-buttons"></div>
+  <button class="sound-btn" part="audio-button" type="button" hidden></button>
   <slot name="ar-button"><button class="ar-btn" part="default-ar-button" type="button" aria-label="View in your space">View in AR</button></slot>
   <slot></slot>
   <div class="xr-overlay"><button type="button" aria-label="Exit AR">✕</button><div class="hint">Point at the floor, then tap to place</div></div>
@@ -170,6 +185,9 @@ export class FacecastViewerElement extends HTMLElement {
     this.hotspotLayer = $('.hotspots');
     this.xrOverlay = $('.xr-overlay');
     this.sceneBar = $('.scenes');
+    this.soundBtn = $('.sound-btn');
+    this.soundBtn.addEventListener('click', () => (this.muted = this.soundOn));
+    this.renderSoundButton();
     this.sceneBar.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest('button');
       if (b) this.playScene(b.dataset.scene || null);
@@ -217,6 +235,7 @@ export class FacecastViewerElement extends HTMLElement {
 
   disconnectedCallback() {
     document.removeEventListener('click', this.onDocumentClick);
+    this.player?.el.pause();
     this.resizeObserver?.disconnect();
     this.intersectionObserver?.disconnect();
     this.visible = false;
@@ -376,6 +395,49 @@ export class FacecastViewerElement extends HTMLElement {
     mk('All', '');
     for (const s of this.doc.scenes) mk(s.name, s.name);
     this.markSceneTriggers();
+  }
+
+  /** Sound is off (muted) by default; setting this to false from a click turns the soundtrack on. */
+  get muted() {
+    return !this.soundOn;
+  }
+
+  set muted(m: boolean) {
+    const on = !m && !!this.soundUrl;
+    if (on === this.soundOn) return;
+    this.soundOn = on;
+    if (on && !this.player) {
+      this.player = new SoundtrackPlayer();
+      this.player.setSource(this.soundUrl);
+    }
+    this.player?.retryNow();
+    this.syncSound();
+    this.renderSoundButton();
+    this.dispatch('sound', { on });
+  }
+
+  /** True when the project has a soundtrack this viewer can play. */
+  get hasSound() {
+    return !!this.soundUrl;
+  }
+
+  private renderSoundButton() {
+    this.soundBtn.hidden = !this.soundUrl;
+    this.soundBtn.innerHTML = this.soundOn ? SOUND_ON : SOUND_OFF;
+    this.soundBtn.setAttribute('aria-label', this.soundOn ? 'Turn sound off' : 'Turn sound on');
+    this.soundBtn.setAttribute('aria-pressed', String(this.soundOn));
+  }
+
+  private syncSound() {
+    this.player?.update(this.time, this.playing && this.started, this.doc?.audio ?? null, !this.soundOn);
+  }
+
+  private resetSound() {
+    this.player?.dispose();
+    this.player = null;
+    this.soundOn = false;
+    this.soundUrl = this.doc ? soundtrackSource(this.doc.audio, (id) => this.assetUrl(id)) : null;
+    this.renderSoundButton();
   }
 
   play(options?: { repetitions?: number }) {
@@ -612,6 +674,7 @@ export class FacecastViewerElement extends HTMLElement {
       this.dirty = true;
       this.sceneId = null;
       if (this.hasAttribute('autoplay')) this.playing = true;
+      this.resetSound();
       this.renderSceneButtons();
       const initial = this.getAttribute('scene');
       if (initial) this.playScene(initial);
@@ -881,6 +944,7 @@ export class FacecastViewerElement extends HTMLElement {
     this.started = run;
     this.lastTs = 0;
     this.renderer?.setAnimationLoop(run ? (ts) => this.frame(ts) : null);
+    if (!run) this.player?.el.pause();
   }
 
   private onUserInteraction() {
@@ -937,6 +1001,7 @@ export class FacecastViewerElement extends HTMLElement {
     const threshold = parseDuration(this.getAttribute('interaction-prompt-threshold'), 3000);
     this.promptEl.classList.toggle('show', promptOn && performance.now() - this.loadedAt > threshold);
     const pending = this.engine!.consumeFrame();
+    this.syncSound();
     if (!this.playing && !this.dirty && !pending && !this.goal && !c.autoRotate) return;
     this.dirty = false;
     this.advance(dt);

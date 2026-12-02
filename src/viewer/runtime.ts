@@ -16,6 +16,8 @@ import { advancePlayback, evaluateCamera } from '../core/timeline';
 import type { ViewerPayload } from '../export/html';
 import { autoProfile } from '../three/qualityProfiles';
 import { ensureFonts } from '../content/fonts';
+import { audioReader } from '../core/audio';
+import { SoundtrackPlayer, soundtrackSource } from '../audio/player';
 
 function base64ToBuffer(b64: string): ArrayBuffer {
   const bin = atob(b64.trim());
@@ -54,6 +56,7 @@ export async function mount(canvas: HTMLCanvasElement) {
   });
   const pivot = root.getObjectByName('facecast-pivot') ?? root;
   const media = new MediaRegistry({ url: (id) => assets[id] });
+  media.audio = audioReader(doc);
   const visuals = new Map<string, SurfaceVisual>();
   // Uploaded fonts; text redraws once each has loaded.
   ensureFonts(doc.assets, (id) => assets[id], () => {
@@ -129,6 +132,31 @@ export async function mount(canvas: HTMLCanvasElement) {
   };
   label();
   bar.appendChild(btn);
+  // Sound: off until the viewer asks for it, and the audio file is only fetched then.
+  const soundUrl = soundtrackSource(doc.audio, (id) => assets[id]);
+  let player: SoundtrackPlayer | null = null;
+  let on = false;
+  const syncSound = () => player?.update(time, playing, doc.audio ?? null, !on);
+  if (soundUrl) {
+    const sb = document.createElement('button');
+    const sLabel = () => {
+      sb.textContent = on ? 'Sound on' : 'Sound off';
+      sb.classList.toggle('on', on);
+    };
+    sb.onclick = () => {
+      on = !on;
+      if (on && !player) {
+        player = new SoundtrackPlayer();
+        player.setSource(soundUrl);
+      }
+      player?.retryNow();
+      sLabel();
+      syncSound();
+    };
+    sLabel();
+    sb.className = 'fc-sound';
+    bar.appendChild(sb);
+  }
   // Scene buttons: each activates a named section of the timeline.
   let sceneId: string | null = null;
   const sceneButtons: HTMLButtonElement[] = [];
@@ -205,6 +233,7 @@ export async function mount(canvas: HTMLCanvasElement) {
     timer.update(ts);
     const dt = Math.min(0.1, timer.getDelta());
     controls.update();
+    syncSound();
     if (!playing && pending <= 0) return;
     pending = Math.max(0, pending - 1);
     if (playing) {
