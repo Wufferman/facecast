@@ -277,6 +277,8 @@ export class Engine {
   lowRes = false;
   /** Editor helpers (transform handles) that never appear in exports. */
   editorOnly = new Set<THREE.Object3D>();
+  /** Called when a font of the project can't be used (damaged file, not a font). */
+  onFontError: ((name: string) => void) | null = null;
   /** Edit view: frames skip the post-processing chain (see PostFX.renderDirect). */
   editMode = false;
 
@@ -544,10 +546,15 @@ export class Engine {
       this.media.audio = reader;
       for (const e of this.surfaces.values()) e.visual.invalidate();
     }
-    ensureFonts(doc.assets, (id) => this.assets.url(id), () => {
-      for (const e of this.surfaces.values()) e.visual.invalidate();
-      this.invalidate();
-    });
+    ensureFonts(
+      doc.assets,
+      (id) => this.assets.url(id),
+      () => {
+        for (const e of this.surfaces.values()) e.visual.invalidate();
+        this.invalidate();
+      },
+      (name) => this.onFontError?.(name),
+    );
     const seen = new Set<string>();
     const layerIds = new Set<string>();
     for (const s of doc.surfaces) {

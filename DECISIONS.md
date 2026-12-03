@@ -535,3 +535,17 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   the previous editor then watches the new one. A watcher who is watched passes changes on.
 - Plain HTTP inside the network: simple and dependency-free. Encryption without a way to verify
   the other side would not stop an attacker on the same network, so it is documented instead.
+
+## Fonts
+
+- Built-in families are stacks of fonts that ship with common operating systems, ending in a
+  generic family, rather than web fonts: nothing is downloaded from a third party, exports stay
+  self-contained, and every computer shows something close. Projects store the stack; the
+  setup format and the AI reference use the family's name ("Slab serif").
+- The four original stacks keep their exact values so saved projects render as before.
+- A font picked from the computer's installed fonts (Local Font Access, Chromium) is embedded
+  like an upload, one asset per style, so projects look the same elsewhere. The picker
+  reminds the user to check the font's license allows embedding.
+- Variable fonts are recognised by their `fvar` table (or their file name for WOFF2, whose
+  tables are compressed) and registered for weights 1–1000, so the Weight parameter selects
+  real weights instead of synthetic bold.

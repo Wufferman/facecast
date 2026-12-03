@@ -71,7 +71,12 @@ Everything runs locally in the browser. Nothing is uploaded.
 - **Interaction:** a **Touch** layer shows a fingertip tapping, long-pressing or swiping the screen with a ripple. A **physical press** moves a real button into the device (press track with down–hold–up keys and adjustable depth).
 - Material per Surface: emissive strength, reflective glass cover, roughness, and **LCD subpixel / OLED dot / pixel-grid looks**.
 - **Selective bloom**: only emissive surfaces glow, the rest of the scene stays crisp.
-- **Uploaded fonts** (`.ttf`, `.otf`, `.woff`, `.woff2`) for text, labels and the UI mock; they travel inside projects and HTML exports.
+- **Typography:** 16 built-in font families (sans, grotesque, geometric, humanist, rounded, industrial, several
+  serifs, slab, typewriter, handwritten), all from fonts already on the computer; weights from Thin to Black,
+  italic, upper/lower/title case, letter spacing, line height, outline and shadow, for text, labels and the UI mock.
+- **Your own fonts:** upload `.ttf`, `.otf`, `.woff` or `.woff2`, or pick any font installed on your computer
+  (*Font → Font on this computer…*, in Chromium-based browsers). They are embedded, so they travel inside projects,
+  shares and exports; variable fonts get real weights.
 - **Masks (track mattes):** a layer can show only inside (or outside) the layer below it, for reveals, wipes, cut-outs and screen-in-screen.
 - **Presets**: Phone screen, Status LED blink, Charging pulse, Notification, Scrolling ticker, Equalizer, Shader art.
 

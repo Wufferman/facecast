@@ -36,6 +36,7 @@ import { isHexColor } from './color';
 import { uid } from './ids';
 import { MOTION_INFO, MOTION_TYPES } from '../content/motion';
 import { fontAssetOf, fontFamilyValue, isFontAsset } from '../content/fonts';
+import { FONT_OPTIONS } from '../content/typography';
 
 export const SETUP_FORMAT = 'facecast-setup';
 
@@ -186,6 +187,8 @@ export function docToSetup(doc: Doc): Setup {
     const id = typeof out.font === 'string' ? fontAssetOf(out.font) : undefined;
     const name = id && assetName(id);
     if (name) out.font = name;
+    // Built-in families by name rather than their long list of fonts.
+    else if (typeof out.font === 'string') out.font = FONT_OPTIONS.find((o) => o.value === out.font)?.label ?? out.font;
     return out;
   };
   const shotName = new Map(doc.shots.map((s) => [s.id, s.name]));
@@ -253,7 +256,8 @@ export function docToSetup(doc: Doc): Setup {
 function paramLine(p: ParamDef): string {
   const parts: string[] = [`\`${p.key}\` (${p.type === 'textarea' || p.type === 'code' ? 'string' : p.type}`];
   if (p.type === 'number' && (p.min !== undefined || p.max !== undefined)) parts.push(` ${p.min ?? '…'}–${p.max ?? '…'}`);
-  if (p.type === 'select') parts.push(`: ${p.options!.map((o) => `"${o.value}"`).join(' | ')}`);
+  // Fonts by name (their values are long font lists); any other choice by value.
+  if (p.type === 'select') parts.push(`: ${p.options!.map((o) => `"${p.key === 'font' ? o.label : o.value}"`).join(' | ')}${p.key === 'font' ? ' | an uploaded font file name' : ''}`);
   parts.push(`, default ${JSON.stringify(p.type === 'code' || p.type === 'textarea' ? String(p.default).slice(0, 60) + (String(p.default).length > 60 ? '…' : '') : p.default)}`);
   if (isAnimatable(p)) parts.push(', animatable');
   parts.push(')');
@@ -670,7 +674,10 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
             const font = k === 'font' ? doc.assets.find((a) => isFontAsset(a) && typeof v === 'string' && a.name.toLowerCase() === v.trim().toLowerCase()) : undefined;
             if (font) params[k] = fontFamilyValue(font.id);
             else if (def.options!.some((o) => o.value === v)) params[k] = String(v);
-            else warnings.push(`${where}: "${k}" must be one of ${def.options!.map((o) => o.value).join(', ')}; default used.`);
+            // Options can also be given by their label ("Slab serif", "Bold").
+            else if (typeof v === 'string' && def.options!.some((o) => o.label.toLowerCase() === v.trim().toLowerCase()))
+              params[k] = def.options!.find((o) => o.label.toLowerCase() === v.trim().toLowerCase())!.value;
+            else warnings.push(`${where}: "${k}" must be one of ${def.options!.map((o) => (k === 'font' ? o.label : o.value)).join(', ')}; default used.`);
           } else params[k] = typeof v === 'string' ? v : JSON.stringify(v);
         }
       } else if (kind && MEDIA.has(kind)) {

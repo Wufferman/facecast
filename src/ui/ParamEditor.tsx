@@ -5,24 +5,43 @@ import { ColorInput, Field, NumberInput, Select, TextInput, Toggle } from './con
 import { KeyButton } from './KeyButton';
 import { usePlayhead } from '../state/playhead';
 import { evaluateTrack } from '../core/timeline';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
+import { LocalFontPicker, canPickLocalFonts, localFontFile } from './FontPicker';
+import { useUI } from '../state/ui';
 import { useDoc } from '../state/store';
 import { fontFamilyValue, isFontAsset } from '../content/fonts';
 import { createAsset } from '../state/assets';
 
-/** Font menu: built-in families, fonts uploaded to the project, and "Upload font…". */
+/** Adds a font file to the project as an asset; returns the font-family value for layers. */
+function addFontAsset(file: File) {
+  const meta = createAsset(file, file.name);
+  useDoc.getState().mutate((d) => void d.assets.push(meta));
+  return fontFamilyValue(meta.id);
+}
+
+/** Font menu: built-in families, the project's own fonts, "Upload a font file…" and "Font on this computer…". */
 function FontSelect({ def, value, onChange }: { def: ParamDef; value: string; onChange: (v: ParamValue) => void }) {
   const assets = useDoc((s) => s.doc.assets);
   const fileRef = useRef<HTMLInputElement>(null);
-  const fonts = assets.filter(isFontAsset).map((a) => ({ value: fontFamilyValue(a.id), label: a.name.replace(/\.[^.]+$/, '') }));
-  const options = [...(def.options ?? []), ...fonts, { value: '__upload', label: 'Upload font… (.ttf, .otf, .woff)' }];
+  const [picking, setPicking] = useState(false);
+  const fonts = assets.filter(isFontAsset).map((a) => ({ value: fontFamilyValue(a.id), label: `★ ${a.name.replace(/\.[^.]+$/, '')}` }));
+  const known = [...(def.options ?? []), ...fonts].some((o) => o.value === value);
+  const options = [
+    ...fonts,
+    ...(def.options ?? []),
+    ...(known ? [] : [{ value, label: value.split(',')[0].replace(/"/g, '') }]),
+    { value: '__upload', label: 'Upload a font file… (.ttf, .otf, .woff, .woff2)' },
+    ...(canPickLocalFonts() ? [{ value: '__local', label: 'Font on this computer…' }] : []),
+  ];
   return (
     <>
       <Select
         value={value}
         options={options}
+        testId="font-select"
         onChange={(v) => {
           if (v === '__upload') fileRef.current?.click();
+          else if (v === '__local') setPicking(true);
           else onChange(v);
         }}
       />
@@ -34,13 +53,24 @@ function FontSelect({ def, value, onChange }: { def: ParamDef; value: string; on
         onChange={(e) => {
           const file = e.target.files?.[0];
           e.target.value = '';
-          if (!file) return;
-          const meta = createAsset(file, file.name);
-          useDoc.getState().mutate((d) => void d.assets.push(meta));
-          onChange(fontFamilyValue(meta.id));
+          if (file) onChange(addFontAsset(file));
         }}
         data-testid="font-upload"
       />
+      {picking && (
+        <LocalFontPicker
+          onClose={() => setPicking(false)}
+          onPick={(f) => {
+            setPicking(false);
+            void localFontFile(f)
+              .then((file) => {
+                onChange(addFontAsset(file));
+                useUI.getState().toast(`${f.fullName} is now part of this project.`, 'success');
+              })
+              .catch((e: Error) => useUI.getState().toast(`Could not use ${f.fullName}: ${e.message}`, 'error'));
+          }}
+        />
+      )}
     </>
   );
 }

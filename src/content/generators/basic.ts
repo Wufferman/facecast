@@ -9,7 +9,7 @@
  */
 import type { GeneratorDef, LayerCache, ParamDef, Params } from '../types';
 import { bool, num, str } from '../types';
-import { FONT_OPTIONS } from './text';
+import { applyCase, textStyle, typeParams } from '../typography';
 import { rgba as rgbaColor } from '../../core/color';
 import { ICONS, ICON_NAMES } from './icons';
 
@@ -189,15 +189,12 @@ export const label: GeneratorDef = {
     ...pos(),
     { key: 'size', label: 'Size (% of short side)', type: 'number', default: 10, min: 0.5, max: 200, step: 0.1 },
     { key: 'color', label: 'Color', type: 'color', default: '#ffffff' },
-    { key: 'font', label: 'Font', type: 'select', default: FONT_OPTIONS[0].value, options: FONT_OPTIONS },
-    { key: 'weight', label: 'Weight', type: 'select', default: '600', options: ['300', '400', '500', '600', '700', '800', '900'].map((v) => ({ value: v, label: v })) },
+    ...typeParams({ weight: '600', lineHeight: false }),
     { key: 'align', label: 'Anchor', type: 'select', default: 'center', options: [
       { value: 'left', label: 'Left edge at x' },
       { value: 'center', label: 'Centred on x' },
       { value: 'right', label: 'Right edge at x' },
     ] },
-    { key: 'spacing', label: 'Letter spacing (em)', type: 'number', default: 0, min: -0.2, max: 1, step: 0.01 },
-    { key: 'italic', label: 'Italic', type: 'bool', default: false, animatable: false },
     rotation,
     glow,
   ],
@@ -206,13 +203,12 @@ export const label: GeneratorDef = {
     const { m } = place(ctx, w, h, p);
     const size = (num(p, 'size', 10) / 100) * m;
     const color = str(p, 'color', '#fff');
-    ctx.font = `${bool(p, 'italic') ? 'italic ' : ''}${str(p, 'weight', '600')} ${size}px ${str(p, 'font', FONT_OPTIONS[0].value)}`;
+    const fill = textStyle(ctx, p, size, { weight: '600' });
     ctx.textAlign = str(p, 'align', 'center') as CanvasTextAlign;
     ctx.textBaseline = 'middle';
-    (ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = `${num(p, 'spacing', 0) * size}px`;
     ctx.fillStyle = color;
-    setGlow(ctx, color, num(p, 'glow', 0), m);
-    ctx.fillText(str(p, 'text', ''), 0, 0);
+    if (num(p, 'glow', 0) > 0) setGlow(ctx, color, num(p, 'glow', 0), m);
+    fill(applyCase(str(p, 'text', ''), str(p, 'case', 'none')), 0, 0);
   },
 };
 

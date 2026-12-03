@@ -1,4 +1,5 @@
 import { rgba } from '../../core/color';
+import { FONT_OPTIONS } from '../typography';
 import { noise1 } from '../random';
 import { str, type GeneratorDef, type LayerCache } from '../types';
 
@@ -35,7 +36,7 @@ interface Row {
 }
 
 interface Template {
-  theme?: { background?: string; foreground?: string; accent?: string; muted?: string };
+  theme?: { background?: string; foreground?: string; accent?: string; muted?: string; font?: string };
   clock?: string;
   battery?: AnimatedValue;
   rows?: Row[];
@@ -95,6 +96,7 @@ export const uimock: GeneratorDef = {
   params: [
     { key: 'template', label: 'Template (JSON)', type: 'code', default: DEFAULT_UI_TEMPLATE },
     { key: 'scale', label: 'Text scale', type: 'number', default: 1, min: 0.3, max: 3, step: 0.05 },
+    { key: 'font', label: 'Font', type: 'select', default: 'system-ui, sans-serif', options: [{ value: 'system-ui, sans-serif', label: 'Sans (system)' }, ...FONT_OPTIONS.slice(1)] },
   ],
   draw(ctx, w, h, f, p, cache) {
     const tpl = parse(cache, str(p, 'template', DEFAULT_UI_TEMPLATE));
@@ -107,6 +109,8 @@ export const uimock: GeneratorDef = {
       return;
     }
     const theme = { background: '#0b1020', foreground: '#eef1ff', accent: '#4cc9f0', muted: '#8590b8', ...(tpl.theme ?? {}) };
+    // theme.font in the template wins over the Font parameter.
+    const family = typeof tpl.theme?.font === 'string' && tpl.theme.font.trim() ? tpl.theme.font : str(p, 'font', 'system-ui, sans-serif');
     ctx.fillStyle = theme.background;
     ctx.fillRect(0, 0, w, h);
     const rows = tpl.rows ?? [];
@@ -128,7 +132,7 @@ export const uimock: GeneratorDef = {
       ctx.textAlign = 'left';
       switch (row.type) {
         case 'status': {
-          ctx.font = `600 ${fs(0.45)}px system-ui, sans-serif`;
+          ctx.font = `600 ${fs(0.45)}px ${family}`;
           ctx.fillStyle = theme.foreground;
           ctx.fillText(fill(row.left ?? '{time}'), pad, cy);
           ctx.textAlign = 'right';
@@ -136,28 +140,28 @@ export const uimock: GeneratorDef = {
           break;
         }
         case 'title': {
-          ctx.font = `700 ${fs(0.6)}px system-ui, sans-serif`;
+          ctx.font = `700 ${fs(0.6)}px ${family}`;
           ctx.fillStyle = theme.foreground;
           ctx.fillText(fill(row.text), pad, cy);
           break;
         }
         case 'text': {
-          ctx.font = `400 ${fs(0.45)}px system-ui, sans-serif`;
+          ctx.font = `400 ${fs(0.45)}px ${family}`;
           ctx.fillStyle = theme.muted;
           ctx.fillText(fill(row.text), pad, cy);
           break;
         }
         case 'value': {
-          ctx.font = `500 ${fs(0.32)}px system-ui, sans-serif`;
+          ctx.font = `500 ${fs(0.32)}px ${family}`;
           ctx.fillStyle = theme.muted;
           ctx.fillText(fill(row.label), pad, y + rh * 0.25);
-          ctx.font = `700 ${fs(0.62)}px system-ui, sans-serif`;
+          ctx.font = `700 ${fs(0.62)}px ${family}`;
           ctx.fillStyle = accent;
           const v = String(resolveValue(row.value, f.t, f.duration, i * 31 + 5));
           ctx.fillText(v, pad, y + rh * 0.64);
           if (row.unit) {
             const vw = ctx.measureText(v).width;
-            ctx.font = `500 ${fs(0.32)}px system-ui, sans-serif`;
+            ctx.font = `500 ${fs(0.32)}px ${family}`;
             ctx.fillStyle = theme.muted;
             ctx.fillText(` ${row.unit}`, pad + vw, y + rh * 0.68);
           }
@@ -165,7 +169,7 @@ export const uimock: GeneratorDef = {
         }
         case 'bar': {
           const v = Number(resolveValue(row.value ?? 50, f.t, f.duration, i * 17 + 3)) || 0;
-          ctx.font = `500 ${fs(0.32)}px system-ui, sans-serif`;
+          ctx.font = `500 ${fs(0.32)}px ${family}`;
           ctx.fillStyle = theme.muted;
           ctx.fillText(fill(row.label), pad, y + rh * 0.28);
           ctx.textAlign = 'right';
@@ -212,7 +216,7 @@ export const uimock: GeneratorDef = {
           ctx.stroke();
           ctx.fillStyle = accent;
           ctx.textAlign = 'center';
-          ctx.font = `700 ${fs(0.4)}px system-ui, sans-serif`;
+          ctx.font = `700 ${fs(0.4)}px ${family}`;
           ctx.fillText(fill(row.text), w / 2, cy);
           break;
         }

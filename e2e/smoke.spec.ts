@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1235,4 +1235,51 @@ test('people on the same network send, hand over and watch projects through thei
     await hB.stop();
     await ctxB.close();
   }
+});
+
+test('text layers take font families, weights and styles, and fonts the user adds', async ({ page }) => {
+  const errors = await openApp(page);
+  const api = (m: string, p: Record<string, unknown>) => page.evaluate(([a, b]) => (window as any).__facecast.agent(a, b), [m, p] as const);
+  const screen = (await page.evaluate(() => (window as any).__facecast.doc())).surfaces[0].name;
+  // Built-in families and styles by name, as an agent or the AI dialog would write them.
+  const applied = await api('apply_setup', {
+    patch: true,
+    setup: { surfaces: { [screen]: { layers: { Headline: { kind: 'text', params: { text: 'Big news', mode: 'static', font: 'Slab serif', weight: 'Black', italic: true, case: 'upper', spacing: 0.1, outline: 4, outlineColor: '#ff0066', shadow: 20 } } } } } },
+  });
+  expect((applied.result as any).errors).toEqual([]);
+  const layer = async () => (await page.evaluate(() => (window as any).__facecast.doc())).surfaces[0].layers.find((l: any) => l.name === 'Headline');
+  const p = (await layer()).params;
+  expect(p.font).toContain('Rockwell');
+  expect(p.weight).toBe('900');
+  expect([p.italic, p.case, p.outline]).toEqual([true, 'upper', 4]);
+  // The setup names fonts by name, not by their list of fonts.
+  const seen = ((await api('get_scene', { parts: false })).result as any).setup;
+  expect(seen.surfaces[0].layers.find((l: any) => l.name === 'Headline').params.font).toBe('Slab serif');
+  const shot = await api('render_frame', { width: 320, height: 180 });
+  expect((shot.result as any).image.length).toBeGreaterThan(1000);
+
+  // A font file of the user's own: uploaded from the Font menu, embedded in the project, and used.
+  // A valid TrueType file that is always installed with the test tools.
+  const fontFile = ['recorder/assets', 'dashboard/assets', 'traceViewer']
+    .map((d) => `node_modules/playwright-core/lib/vite/${d}/codicon-DCmgc-ay.ttf`)
+    .concat(readdirSync('node_modules/playwright-core/lib/vite/traceViewer').filter((f) => f.endsWith('.ttf')).map((f) => `node_modules/playwright-core/lib/vite/traceViewer/${f}`))
+    .find((f) => existsSync(f))!;
+  await page.evaluate(() => {
+    const d = (window as any).__facecast.doc();
+    const s = d.surfaces[0];
+    (window as any).__facecast.ui().set({ selectedSurfaceId: s.id, selectedLayerId: s.layers.find((l: any) => l.name === 'Headline').id });
+  });
+  await expect(page.getByTestId('font-select')).toBeVisible();
+  await expect(page.getByTestId('font-select').locator('option', { hasText: 'Didone' })).toHaveCount(1);
+  await page.getByTestId('font-upload').setInputFiles(fontFile);
+  await expect.poll(async () => (await layer()).params.font).toMatch(/fc-font-/);
+  const fontAsset = (await page.evaluate(() => (window as any).__facecast.doc())).assets.find((a: any) => /\.ttf$/.test(a.name));
+  expect(fontAsset).toBeTruthy();
+  await expect.poll(() => page.evaluate((id) => document.fonts.check(`12px "fc-font-${id}"`) && [...document.fonts].some((f) => f.family.includes(id) && f.status === 'loaded'), fontAsset.id)).toBe(true);
+  await expect(page.getByTestId('font-select').locator('option:checked')).toContainText('★');
+  // It travels with the project.
+  const bytes: number[] = await page.evaluate(async () => Array.from(await (window as any).__facecast.saveBytes()));
+  await page.evaluate(async (b) => (window as any).__facecast.loadBytes(new Uint8Array(b)), bytes);
+  expect((await page.evaluate(() => (window as any).__facecast.doc())).assets.some((a: any) => a.id === fontAsset.id)).toBe(true);
+  expect(errors).toEqual([]);
 });

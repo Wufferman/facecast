@@ -1,11 +1,7 @@
 import { num, str, bool, type GeneratorDef } from '../types';
+import { applyCase, textStyle, typeParams } from '../typography';
 
-export const FONT_OPTIONS = [
-  { value: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif', label: 'Sans' },
-  { value: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', label: 'Mono' },
-  { value: 'Georgia, Times New Roman, serif', label: 'Serif' },
-  { value: 'Impact, Haettenschweiler, Arial Narrow Bold, sans-serif', label: 'Condensed' },
-];
+export { FONT_OPTIONS } from '../typography';
 
 export const text: GeneratorDef = {
   kind: 'text',
@@ -20,14 +16,8 @@ export const text: GeneratorDef = {
       { value: 'scrollUp', label: 'Scroll up (credits)' },
       { value: 'typed', label: 'Typewriter' },
     ] },
-    { key: 'font', label: 'Font', type: 'select', default: FONT_OPTIONS[0].value, options: FONT_OPTIONS },
     { key: 'size', label: 'Size (% of height)', type: 'number', default: 40, min: 2, max: 200, step: 1 },
-    { key: 'weight', label: 'Weight', type: 'select', default: '700', options: [
-      { value: '400', label: 'Regular' },
-      { value: '600', label: 'Semibold' },
-      { value: '700', label: 'Bold' },
-      { value: '900', label: 'Black' },
-    ] },
+    ...typeParams({ weight: '700' }),
     { key: 'color', label: 'Color', type: 'color', default: '#ffffff' },
     { key: 'background', label: 'Background', type: 'color', default: '#00000000' },
     { key: 'speed', label: 'Speed', type: 'number', default: 1, min: 0, max: 10, step: 0.05, hint: 'Screens per second for scrolling, characters ×10/s for typing' },
@@ -53,17 +43,17 @@ export const text: GeneratorDef = {
       ctx.fillRect(0, 0, w, h);
     }
     const size = (num(p, 'size', 40) / 100) * h;
-    ctx.font = `${str(p, 'weight', '700')} ${size}px ${str(p, 'font', FONT_OPTIONS[0].value)}`;
+    const fill = textStyle(ctx, p, size, { weight: '700' });
     ctx.fillStyle = str(p, 'color', '#fff');
     ctx.textBaseline = 'middle';
-    const content = str(p, 'text');
+    const content = applyCase(str(p, 'text'), str(p, 'case', 'none'));
     const mode = str(p, 'mode', 'scroll');
     const speed = num(p, 'speed', 1);
     const align = str(p, 'align', 'center') as CanvasTextAlign;
     const pad = w * 0.05;
     const ax = align === 'left' ? pad : align === 'right' ? w - pad : w / 2;
     const lines = content.split('\n');
-    const lh = size * 1.2;
+    const lh = size * num(p, 'lineHeight', 1.2);
 
     if (mode === 'scroll') {
       const line = content.replace(/\n/g, '   ');
@@ -74,15 +64,15 @@ export const text: GeneratorDef = {
       // Seamless repeat when the text is shorter than the canvas.
       if (tw < w) {
         x = -((f.t * travel) % tw);
-        for (let k = 0; x + k * tw < w; k++) ctx.fillText(line, x + k * tw, h / 2);
-      } else ctx.fillText(line, x, h / 2);
+        for (let k = 0; x + k * tw < w; k++) fill(line, x + k * tw, h / 2);
+      } else fill(line, x, h / 2);
       return;
     }
     ctx.textAlign = align;
     if (mode === 'scrollUp') {
       const total = lines.length * lh + h;
       const y0 = h - ((f.t * speed * h * 0.25) % total);
-      lines.forEach((l, i) => ctx.fillText(l, ax, y0 + i * lh + lh / 2));
+      lines.forEach((l, i) => fill(l, ax, y0 + i * lh + lh / 2));
       return;
     }
     let visible = lines;
@@ -101,7 +91,7 @@ export const text: GeneratorDef = {
     let lastLine = 0;
     visible.forEach((l, i) => {
       if (l.length > 0 || i === 0) lastLine = i;
-      ctx.fillText(l, ax, y0 + i * lh);
+      fill(l, ax, y0 + i * lh);
     });
     if (showCursor) {
       const l = visible[lastLine];

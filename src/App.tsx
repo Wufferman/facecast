@@ -13,6 +13,9 @@ import { loadSample } from './actions';
 import { installTestApi } from './testApi';
 import { startEditorAudio } from './audio/editorAudio';
 import { Dockable } from './ui/popout';
+import { engine } from './three/engine';
+
+engine.onFontError = (name) => useUI.getState().toast(`The font ${name} can't be used: the file is damaged or not a font. Text falls back to the built-in font.`, 'error');
 
 const ExportDialog = lazy(() => import('./ui/ExportDialog'));
 const AiDialog = lazy(() => import('./ui/AiDialog'));
