@@ -24,14 +24,18 @@ export function yuvSize(width: number, height: number, layout: YuvLayout) {
 }
 
 /** Converts straight (non-premultiplied) RGBA pixels; alpha is ignored. */
-export function rgbaToYuv(rgba: Uint8ClampedArray | Uint8Array, width: number, height: number, layout: YuvLayout, out?: Uint8Array): Uint8Array {
+export function rgbaToYuv(rgba: Uint8ClampedArray | Uint8Array, width: number, height: number, layout: YuvLayout, out?: Uint8Array, flipY = false): Uint8Array {
   const { size, cw, ch } = yuvSize(width, height, layout);
   const buf = out && out.length >= size ? out : new Uint8Array(size);
   const uOff = width * height;
   const vOff = uOff + cw * ch;
+  // WebGL reads rows bottom-up.
+  const row = (y: number) => (flipY ? height - 1 - y : y) * width;
   // Luma for every pixel.
-  for (let i = 0, p = 0; i < width * height; i++, p += 4) {
-    buf[i] = Math.round(16 + YS * (KR * rgba[p] + KG * rgba[p + 1] + KB * rgba[p + 2]));
+  for (let y = 0; y < height; y++) {
+    for (let x = 0, i = y * width, p = row(y) * 4; x < width; x++, i++, p += 4) {
+      buf[i] = Math.round(16 + YS * (KR * rgba[p] + KG * rgba[p + 1] + KB * rgba[p + 2]));
+    }
   }
   const chroma = (r: number, g: number, b: number, at: number) => {
     const y = KR * r + KG * g + KB * b;
@@ -41,7 +45,9 @@ export function rgbaToYuv(rgba: Uint8ClampedArray | Uint8Array, width: number, h
     buf[vOff + at] = v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
   };
   if (layout === 'I444') {
-    for (let i = 0, p = 0; i < width * height; i++, p += 4) chroma(rgba[p], rgba[p + 1], rgba[p + 2], i);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0, i = y * width, p = row(y) * 4; x < width; x++, i++, p += 4) chroma(rgba[p], rgba[p + 1], rgba[p + 2], i);
+    }
     return buf;
   }
   // 4:2:0 — chroma from the average of each 2×2 block (edge blocks use what exists).
@@ -51,10 +57,10 @@ export function rgbaToYuv(rgba: Uint8ClampedArray | Uint8Array, width: number, h
     for (let cx = 0; cx < cw; cx++) {
       const x0 = cx * 2;
       const x1 = Math.min(x0 + 1, width - 1);
-      const a = (y0 * width + x0) * 4;
-      const b = (y0 * width + x1) * 4;
-      const c = (y1 * width + x0) * 4;
-      const d = (y1 * width + x1) * 4;
+      const a = (row(y0) + x0) * 4;
+      const b = (row(y0) + x1) * 4;
+      const c = (row(y1) + x0) * 4;
+      const d = (row(y1) + x1) * 4;
       chroma(
         (rgba[a] + rgba[b] + rgba[c] + rgba[d]) / 4,
         (rgba[a + 1] + rgba[b + 1] + rgba[c + 1] + rgba[d + 1]) / 4,

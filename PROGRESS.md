@@ -60,7 +60,8 @@
 - **Scene transitions:** buttons play a scene's own animation from its start, whenever they are pressed, and blend in from what is on screen (camera, objects, turntable, screen content and glow) over a per-scene transition (*blend in* 0.3–3 s or *cut in*). Works in the editor, `<facecast-viewer>` and the HTML viewer, and for scenes handing over to their next scene.
 - **Smoother agent connection:** pair once (the token survives server restarts and open tabs reconnect by themselves), raw-byte transfers instead of base64, MCP progress notifications for long jobs, structured results, tool titles and read-only hints, and `batch` with a final preview render.
 - **Working side by side with an assistant:** whole setups from an agent or the AI dialog are applied as the assistant's own changes on top of the current project, so edits made in the editor between prompts are kept (and reported to the agent, with any conflicts).
-- **Tests:** 111 unit tests and 25 Playwright tests.
+- **Faster exports:** frames are read back asynchronously, converted on worker threads (one per spare core) while the next frames render, and encoded in order; GIF palette matching runs on all spare cores and PNG frames compress in parallel.
+- **Tests:** 113 unit tests and 25 Playwright tests.
 
 ## Verified manually (headless Chromium, software WebGL)
 - MP4 (H.264) export decodes at the right size and duration; GIF has 45 frames; GLB and

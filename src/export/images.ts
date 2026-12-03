@@ -1,6 +1,7 @@
 import { zipSync, type Zippable } from 'fflate';
-import { GIFEncoder, quantize, applyPalette } from 'gifenc';
+import { GIFEncoder, quantize } from 'gifenc';
 import { canvasToBlob, renderFrames, snapshot, type FrameJob } from './render';
+import { EncodePool, workerCount } from './workers';
 
 export async function renderStill(job: Omit<FrameJob, 'frames'>): Promise<Blob> {
   let blob: Blob | null = null;
@@ -13,10 +14,20 @@ export async function renderStill(job: Omit<FrameJob, 'frames'>): Promise<Blob> 
 export async function renderPngSequence(job: FrameJob, name: string): Promise<Blob> {
   const files: Zippable = {};
   const digits = String(job.frames).length;
+  // PNG compression runs off the main thread in the browser: keep several frames compressing
+  // at once (one per spare core) while the next ones render.
+  const inFlight = new Set<Promise<void>>();
   await renderFrames(job, async (canvas, i) => {
-    const blob = await canvasToBlob(snapshot(canvas));
-    files[`${name}_${String(i).padStart(Math.max(4, digits), '0')}.png`] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }];
+    const copy = snapshot(canvas);
+    const p: Promise<void> = canvasToBlob(copy)
+      .then(async (blob) => {
+        files[`${name}_${String(i).padStart(Math.max(4, digits), '0')}.png`] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }];
+      })
+      .finally(() => inFlight.delete(p));
+    inFlight.add(p);
+    while (inFlight.size > workerCount()) await Promise.race(inFlight);
   });
+  await Promise.all(inFlight);
   return new Blob([zipSync(files) as BlobPart], { type: 'application/zip' });
 }
 
@@ -39,10 +50,17 @@ export async function renderGif(job: FrameJob): Promise<Blob> {
   const format = job.transparent ? 'rgba4444' : 'rgb565';
   const palette = quantize(sample, 256, { format, oneBitAlpha: job.transparent });
   const transparentIndex = job.transparent ? palette.findIndex((p) => p[3] === 0) : -1;
+  // Matching every pixel to the palette is the slow part: done on all spare cores at once.
+  const pool = new EncodePool();
+  let indexed: Uint8Array[];
+  try {
+    indexed = await Promise.all(frames.map((rgba) => pool.run({ op: 'palette', rgba, palette, format }).then((r) => r.out)));
+  } finally {
+    pool.dispose();
+  }
   const gif = GIFEncoder();
   const delay = Math.round(1000 / job.fps);
-  frames.forEach((data) => {
-    const index = applyPalette(data, palette, format);
+  indexed.forEach((index) => {
     gif.writeFrame(index, width, height, {
       palette,
       delay,

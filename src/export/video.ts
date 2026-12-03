@@ -1,7 +1,8 @@
 import { Muxer as Mp4Muxer, ArrayBufferTarget as Mp4Target } from 'mp4-muxer';
 import { Muxer as WebmMuxer, ArrayBufferTarget as WebmTarget } from 'webm-muxer';
 import { renderFrames, type FrameJob } from './render';
-import { rgbaToYuv, VIDEO_COLOR_SPACE, type YuvLayout } from './yuv';
+import { VIDEO_COLOR_SPACE, type YuvLayout } from './yuv';
+import { EncodePool } from './workers';
 
 export type VideoFormat = 'mp4' | 'webm';
 export type VideoQuality = 'standard' | 'high' | 'max';
@@ -58,16 +59,94 @@ export async function pickConfig(format: VideoFormat, width: number, height: num
   return null;
 }
 
-/** Reads the rendered frame back and converts it ourselves (see yuv.ts). */
-function frameReader(width: number, height: number, layout: YuvLayout) {
-  const c = new OffscreenCanvas(width, height);
-  const g = c.getContext('2d', { willReadFrequently: true })!;
-  let buf: Uint8Array | undefined;
-  return (source: HTMLCanvasElement, timestamp: number, duration: number) => {
-    g.drawImage(source, 0, 0, width, height);
-    buf = rgbaToYuv(g.getImageData(0, 0, width, height).data, width, height, layout, buf);
-    return new VideoFrame(buf as BufferSource, { format: layout, codedWidth: width, codedHeight: height, timestamp, duration, colorSpace: VIDEO_COLOR_SPACE });
-  };
+/** Yields to the event loop without timer throttling (background tabs delay timers). */
+const yieldNow = () =>
+  new Promise<void>((r) => {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = () => r();
+    ch.port2.postMessage(null);
+  });
+
+/**
+ * Reads rendered frames back without stalling the GPU: each frame is copied into a pixel
+ * buffer and fenced, and collected a frame or two later, while the next frame is being
+ * prepared and rendered. Falls back to a plain (blocking) read where that is unavailable.
+ */
+class FrameReadback {
+  private slots: { pbo: WebGLBuffer; fence: WebGLSync | null }[] = [];
+  private next = 0;
+
+  constructor(
+    private gl: WebGL2RenderingContext | null,
+    private width: number,
+    private height: number,
+    count: number,
+  ) {
+    if (!gl || typeof gl.fenceSync !== 'function') return;
+    for (let i = 0; i < count; i++) {
+      const pbo = gl.createBuffer();
+      if (!pbo) break;
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, width * height * 4, gl.STREAM_READ);
+      this.slots.push({ pbo, fence: null });
+    }
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+  }
+
+  /** Starts copying the canvas' current frame; collect() it later, in the same order. */
+  capture(source: HTMLCanvasElement): number | Uint8Array {
+    const gl = this.gl;
+    const { width, height } = this;
+    if (!gl || !this.slots.length || source.width !== width || source.height !== height) {
+      // Plain read: through a 2D canvas (top-down rows).
+      const c = new OffscreenCanvas(width, height);
+      const g = c.getContext('2d', { willReadFrequently: true })!;
+      g.drawImage(source, 0, 0, width, height);
+      return new Uint8Array(g.getImageData(0, 0, width, height).data.buffer);
+    }
+    const i = this.next;
+    this.next = (this.next + 1) % this.slots.length;
+    const slot = this.slots[i];
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.pbo);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    slot.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    return i;
+  }
+
+  get pending() {
+    return this.slots.length;
+  }
+
+  /** Waits for a captured frame (without blocking) and copies it into `into` (bottom-up rows). */
+  async collect(i: number, into: Uint8Array) {
+    const gl = this.gl!;
+    const slot = this.slots[i];
+    if (slot.fence) {
+      for (let tries = 0; tries < 2000; tries++) {
+        const r = gl.clientWaitSync(slot.fence, 0, 0);
+        if (r === gl.ALREADY_SIGNALED || r === gl.CONDITION_SATISFIED || r === gl.WAIT_FAILED) break;
+        await yieldNow();
+      }
+      gl.deleteSync(slot.fence);
+      slot.fence = null;
+    }
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.pbo);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, into);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+  }
+
+  dispose() {
+    const gl = this.gl;
+    if (!gl) return;
+    for (const s of this.slots) {
+      if (s.fence) gl.deleteSync(s.fence);
+      gl.deleteBuffer(s.pbo);
+    }
+    this.slots = [];
+  }
 }
 
 /** Which formats this browser can encode at the given size. */
@@ -151,20 +230,64 @@ export async function encodeVideo(format: VideoFormat, job: FrameJob, audio?: Vi
   const { layout, ...encoderConfig } = config;
   encoder.configure(encoderConfig);
   const frameDuration = 1e6 / job.fps;
-  const read = layout === 'rgba' ? null : frameReader(width, height, layout);
+  const keyEvery = Math.max(1, Math.round(job.fps * 2));
+  const encode = async (frame: VideoFrame, i: number) => {
+    encoder.encode(frame, { keyFrame: i % keyEvery === 0 });
+    frame.close();
+    while (encoder.encodeQueueSize > 6) await new Promise((r) => setTimeout(r, 2));
+  };
+  const stamp = (i: number) => ({ timestamp: Math.round(i * frameDuration), duration: Math.round(frameDuration) });
+  // Pipeline: frame i is copied back from the GPU asynchronously, handed to a worker that
+  // converts it to YUV on another core while the next frames render, and the converted frames
+  // go to the encoder in order.
+  const pool = layout === 'rgba' ? null : new EncodePool();
+  const frameBytes = width * height * 4;
+  const depth = Math.max(2, Math.min(2 * (pool?.size ?? 1) + 1, Math.floor(320e6 / frameBytes)));
+  const spare: Uint8Array[] = [];
+  const pending: { i: number; yuv: Promise<Uint8Array> }[] = [];
+  const captured: { i: number; slot: number }[] = [];
+  let readback = null as FrameReadback | null;
+  const convert = (i: number, rgba: Uint8Array, flipY: boolean) => {
+    const yuv = pool!.run({ op: 'yuv', rgba, width, height, layout: layout as YuvLayout, flipY }).then((r) => {
+      if (spare.length < depth) spare.push(r.back as Uint8Array);
+      return r.out;
+    });
+    // Handled when encoded; this keeps a cancelled export from reporting stray errors.
+    yuv.catch(() => undefined);
+    pending.push({ i, yuv });
+  };
+  const collectOldest = async () => {
+    const c = captured.shift()!;
+    const rgba = spare.pop() ?? new Uint8Array(frameBytes);
+    await readback!.collect(c.slot, rgba);
+    convert(c.i, rgba, true);
+  };
+  const encodeOldest = async () => {
+    const next = pending.shift()!;
+    const yuv = await next.yuv;
+    await encode(new VideoFrame(yuv as BufferSource, { format: layout as YuvLayout, codedWidth: width, codedHeight: height, colorSpace: VIDEO_COLOR_SPACE, ...stamp(next.i) }), next.i);
+  };
   try {
     await renderFrames({ ...job, width, height, transparent: job.transparent && alpha }, async (canvas, i) => {
       if (error) throw error;
-      const ts = Math.round(i * frameDuration);
-      const dur = Math.round(frameDuration);
-      const frame = read ? read(canvas, ts, dur) : new VideoFrame(canvas, { timestamp: ts, duration: dur, alpha: alpha ? 'keep' : 'discard' });
-      encoder.encode(frame, { keyFrame: i % Math.max(1, Math.round(job.fps * 2)) === 0 });
-      frame.close();
-      while (encoder.encodeQueueSize > 6) await new Promise((r) => setTimeout(r, 2));
+      if (!pool) return encode(new VideoFrame(canvas, { ...stamp(i), alpha: alpha ? 'keep' : 'discard' }), i);
+      readback ??= new FrameReadback(canvas.getContext('webgl2'), width, height, 3);
+      const got = readback.capture(canvas);
+      if (typeof got !== 'number') convert(i, got, false);
+      else {
+        captured.push({ i, slot: got });
+        // Keep one slot free for the next frame.
+        if (captured.length >= readback.pending) await collectOldest();
+      }
+      while (pending.length >= depth) await encodeOldest();
     });
+    while (captured.length) await collectOldest();
+    while (pending.length) await encodeOldest();
     await encoder.flush();
     if (error) throw error;
   } finally {
+    readback?.dispose();
+    pool?.dispose();
     if (encoder.state !== 'closed') encoder.close();
   }
   if (pcm && audio) {

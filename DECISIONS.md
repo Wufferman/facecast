@@ -468,3 +468,19 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   agent can take it into account in its next steps.
 - In a patch, `null` removes an item from a named list; for any other field it sets null
   (as the setup format uses null for "none"), it no longer deletes the field.
+
+## Faster exports: pipelined and multi-core
+
+- Measured per frame at 1080p: render, readback, colour conversion, encode. The CPU-side work
+  (RGBA → YUV, GIF palette matching) was single-threaded and in series with rendering, and the
+  readback blocked until the GPU had finished each frame.
+- Now frames flow through a pipeline: the GPU copies frame N into a pixel buffer (PBO + fence)
+  while frame N+1 is prepared; a pool of workers (one per spare core, up to 4) converts frames
+  to YUV or matches GIF frames to the palette; converted frames are encoded in order. Buffers
+  are transferred and reused, and the number of frames in flight is capped by memory.
+- PNG sequences keep several frames compressing at once (the browser compresses off-thread).
+- Rendering itself stays on the main thread: there is one GPU, and a second WebGL context in a
+  worker would compete for it rather than add speed. The first applyTime pass per frame (which
+  creates media sources before seeking) now only runs for projects with media layers.
+- Measured on a 4-core machine: colour conversion 26 → 15 ms per 1080p frame and palette
+  matching 17 → 11 ms, both now off the main thread. Output is unchanged (same PSNR).

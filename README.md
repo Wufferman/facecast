@@ -362,6 +362,8 @@ encoder. A slow machine takes longer but never drops frames.
 - **A GLB can't hold animation on its Surfaces.** glTF has no standard way to store
   canvas, video or procedural textures, so a GLB holds one frame. Use the HTML viewer for
   live surfaces or a movie for video.
+- Exports use several CPU cores: frames are read back from the GPU asynchronously and converted (video) or
+  palette-matched (GIF) on worker threads while the next frames render. Rendering itself runs on your GPU.
 - MP4 and WebM encoding need **WebCodecs**: Chrome, Edge and other Chromium browsers, or
   recent Safari and Firefox. If a format is unavailable, the dialog says so; PNG sequences
   work everywhere.

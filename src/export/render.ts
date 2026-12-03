@@ -66,6 +66,7 @@ export async function renderFrames(job: FrameJob, onFrame: (canvas: HTMLCanvasEl
   const prevPose = engine.currentPose();
   const prevClear = gl.getClearAlpha();
   const followCamera = job.followCamera !== false && doc.cameraKeys.length > 0;
+  const hasMedia = doc.surfaces.some((s) => s.layers.some((l) => l.assetId));
   engine.exporting = true;
   engine.cancelSceneTransition();
   engine.setHighlightVisible(false);
@@ -83,7 +84,8 @@ export async function renderFrames(job: FrameJob, onFrame: (canvas: HTMLCanvasEl
     for (let i = 0; i < job.frames; i++) {
       if (job.signal?.aborted) throw new AbortedError();
       const t = job.times?.[i] ?? job.start + i / job.fps;
-      engine.applyTime(doc, t, { playing: false, followCamera });
+      // Media layers (video, GIF, Lottie) get their sources on a first pass, then seek exactly.
+      if (hasMedia || i === 0) engine.applyTime(doc, t, { playing: false, followCamera });
       await engine.prepareFrame(doc, t);
       engine.applyTime(doc, t, { playing: false, followCamera });
       // First frame: render once to compile shaders, upload textures and refresh the shadow
