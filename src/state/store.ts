@@ -61,6 +61,10 @@ export function nextSurfaceName(doc: Doc): string {
   return `Surface ${i}`;
 }
 
+let lastSet = 0;
+/** The next change starts its own undo step (agent commands, applied AI answers), even right after another. */
+export const newUndoStep = () => void (lastSet = 0);
+
 export const useDoc = create<DocState>()(
   temporal(
     (set, get) => ({
@@ -165,13 +169,10 @@ export const useDoc = create<DocState>()(
       partialize: (s) => ({ doc: s.doc }),
       equality: (a, b) => a.doc === b.doc,
       // Coalesce bursts (slider drags, typing) into one undo step.
-      handleSet: (handleSet) => {
-        let last = 0;
-        return (state) => {
-          const now = performance.now();
-          if (now - last > 500) handleSet(state);
-          last = now;
-        };
+      handleSet: (handleSet) => (state) => {
+        const now = performance.now();
+        if (now - lastSet > 500) handleSet(state);
+        lastSet = now;
       },
     },
   ),

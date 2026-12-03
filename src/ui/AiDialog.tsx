@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useUI } from '../state/ui';
-import { useDoc } from '../state/store';
+import { newUndoStep, useDoc } from '../state/store';
 import { engine } from '../three/engine';
 import { applySetup, buildPrompt, docToSetup, parseSetupText, type ApplyResult } from '../core/setup';
 import { rebaseSetup } from '../core/setupMerge';
@@ -95,7 +95,8 @@ export default function AiDialog() {
   const apply = () => {
     if (!result || result.errors.length) return;
     const next = result.doc;
-    // One undoable step.
+    // One undoable step of its own.
+    newUndoStep();
     useDoc.getState().mutate((d) => {
       Object.assign(d, structuredClone(next));
     });

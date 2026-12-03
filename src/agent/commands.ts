@@ -4,7 +4,7 @@
  * undo step and is saved like any edit.
  */
 import * as A from '../actions';
-import { useDoc, undo, redo } from '../state/store';
+import { useDoc, undo, redo, newUndoStep } from '../state/store';
 import { useUI } from '../state/ui';
 import { usePlayhead } from '../state/playhead';
 import { engine } from '../three/engine';
@@ -454,6 +454,8 @@ export async function runAgentCommand(method: string, params: Params, progress?:
       if (d) userEdits = changedPaths(d);
     }
     viewHandled = false;
+    // Each command is its own undo step, never merged into an edit made just before it.
+    newUndoStep();
     // Commands that seek the playhead or swap the project would show in-between frames: the
     // viewport shows the last frame until the result is ready, then cross-fades to it.
     const release = MUTATING.has(method) && !params.dry_run ? freezeView() : () => undefined;
