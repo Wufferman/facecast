@@ -176,10 +176,21 @@ dependencies (Node.js 18+); the editor also offers it as a download under **Agen
 Renders wait until models, fonts and media are ready, and work while the editor's tab is in the background.
 
 **How it connects.** The server listens on `127.0.0.1` only, and the editor tab polls it for commands. Every request needs
-the random token from the pairing link, which is new each time the server starts, and must come from the editor's
-origin (or localhost). Some browsers ask before a website may reach your own computer: allow it. Options:
-`--url <editor>` uses another copy of the editor (e.g. `npm run dev` at `http://localhost:5173/`), and `--port`
-changes the first port tried (default 47621).
+the token from the pairing link and must come from the editor's origin (or localhost). Some browsers ask before a
+website may reach your own computer: allow it.
+
+- **Pair once.** The token and port are kept in `~/.facecast-mcp/pairing.json` (readable only by you). When your agent
+  app restarts the server, an editor tab that is already open reconnects by itself within seconds, with no new link.
+  `--new-token` makes a fresh token, which ends access for every editor paired earlier.
+- **Fast transfers.** Renders, videos, projects and imported files travel as raw bytes, not base64 inside JSON.
+- **Progress.** Video exports, contact sheets and imports send MCP progress notifications, so clients show
+  *frame 120 of 300* and don't time out on long jobs.
+- **Client hints.** Tools carry titles and read-only / destructive hints (reading the project and rendering are
+  read-only, so clients may run them without asking), and results also come as structured JSON.
+
+Options: `--url <editor>` uses another copy of the editor (e.g. `npm run dev` at `http://localhost:5173/`), `--port`
+changes the first port tried (default 47621, or the one used last time), and `--state-dir` (or `FACECAST_STATE_DIR`)
+moves the pairing file.
 
 ## Embed on any website: `<facecast-viewer>`
 

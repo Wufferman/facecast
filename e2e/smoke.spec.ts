@@ -620,9 +620,14 @@ test('the docking example opens in the editor and plays its clips and sound in t
 });
 
 /** Talks MCP (JSON-RPC over stdio) to mcp/facecast-mcp.mjs, like an agent's MCP client. */
-function startMcp(editorUrl: string) {
-  const proc = spawn(process.execPath, ['mcp/facecast-mcp.mjs', '--url', editorUrl, '--port', '47690'], { stdio: ['pipe', 'pipe', 'pipe'] });
+function startMcp(editorUrl: string, stateDir = mkdtempSync(join(tmpdir(), 'facecast-mcp-state-'))) {
+  // Its own pairing folder: tests never touch ~/.facecast-mcp.
+  const proc = spawn(process.execPath, ['mcp/facecast-mcp.mjs', '--url', editorUrl, '--port', '47690'], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, FACECAST_STATE_DIR: stateDir },
+  });
   const pending = new Map<number, (m: any) => void>();
+  const notifications: any[] = [];
   let buf = '';
   let id = 0;
   proc.stdout.setEncoding('utf8');
@@ -632,6 +637,7 @@ function startMcp(editorUrl: string) {
     while ((nl = buf.indexOf('\n')) >= 0) {
       const msg = JSON.parse(buf.slice(0, nl));
       buf = buf.slice(nl + 1);
+      if (msg.method) notifications.push(msg);
       pending.get(msg.id)?.(msg);
       pending.delete(msg.id);
     }
@@ -642,8 +648,14 @@ function startMcp(editorUrl: string) {
       pending.set(i, resolve);
       proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: i, method, params }) + '\n');
     });
-  const tool = async (name: string, args: unknown = {}) => (await rpc('tools/call', { name, arguments: args })).result;
-  return { proc, rpc, tool };
+  const tool = async (name: string, args: unknown = {}, meta?: unknown) => (await rpc('tools/call', { name, arguments: args, ...(meta ? { _meta: meta } : {}) })).result;
+  const stop = () =>
+    new Promise<void>((r) => {
+      if (proc.exitCode !== null) return r();
+      proc.once('exit', () => r());
+      proc.kill();
+    });
+  return { proc, rpc, tool, notifications, stateDir, stop };
 }
 
 test('a local agent drives the editor through the facecast MCP server', async ({ page, baseURL }) => {
@@ -907,4 +919,55 @@ test('activating a scene plays it from its start and blends in from what is on s
   expect(steps[0]).toBeLessThan(total * 0.1);
   expect(steps.filter((s) => s > total * 0.05).length).toBeGreaterThanOrEqual(3);
   expect(errors).toEqual([]);
+});
+
+test('the agent connection survives a server restart, reports progress and sends raw bytes', async ({ page, baseURL }) => {
+  const errors = await openApp(page);
+  let mcp = startMcp(baseURL!);
+  try {
+    await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    const list = (await mcp.rpc('tools/list')).result.tools;
+    const byName = Object.fromEntries(list.map((t: any) => [t.name, t]));
+    expect(byName.get_scene.annotations.readOnlyHint).toBe(true);
+    expect(byName.apply_setup.annotations.destructiveHint).toBe(false);
+    expect(byName.export_video.annotations.destructiveHint).toBe(true);
+    expect(byName.render_frame.title).toBe('Render a frame');
+
+    const link = /(http\S+#agent=\d+:\S+)/.exec((await mcp.tool('open_editor', { launch: false, wait_seconds: 0.2 })).content[0].text)![1];
+    await page.goto(link);
+    await expect(page.getByTestId('agent-open')).toContainText('Agent connected');
+    await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+
+    // Structured results for clients that read them, compact JSON text for the rest.
+    const scene = await mcp.tool('get_scene', { detail: 'summary' });
+    expect(scene.structuredContent.summary.objects).toEqual(['Handheld']);
+    expect(JSON.parse(scene.content[0].text).summary.objects).toEqual(['Handheld']);
+
+    // Progress notifications while a video renders; the video arrives as raw bytes.
+    const dir = mkdtempSync(join(tmpdir(), 'facecast-mcp-'));
+    const video = await mcp.tool('export_video', { path: join(dir, 'clip.gif'), width: 160, height: 90, fps: 10, start: 0, end: 1 }, { progressToken: 'p1' });
+    expect(video.isError).toBeFalsy();
+    expect(readFileSync(join(dir, 'clip.gif')).subarray(0, 3).toString()).toBe('GIF');
+    const progress = mcp.notifications.filter((n) => n.method === 'notifications/progress' && n.params.progressToken === 'p1');
+    expect(progress.length).toBeGreaterThan(0);
+    expect(progress.at(-1).params.progress).toBe(progress.at(-1).params.total);
+
+    // A batch can end with a preview.
+    const batch = await mcp.tool('batch', { steps: [{ tool: 'set_playhead', arguments: { time: 1 } }], render: { width: 160, height: 90 } });
+    expect(batch.content.some((c: any) => c.type === 'image')).toBe(true);
+
+    // The agent app restarts the server: same pairing, and the open tab reconnects by itself.
+    const stateDir = mcp.stateDir;
+    await mcp.stop();
+    await expect(page.getByTestId('agent-open')).not.toContainText('Agent connected', { timeout: 30_000 });
+    mcp = startMcp(baseURL!, stateDir);
+    await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    await expect(page.getByTestId('agent-open')).toContainText('Agent connected', { timeout: 20_000 });
+    const again = await mcp.tool('get_scene', { detail: 'summary' });
+    expect(again.isError).toBeFalsy();
+    expect(again.structuredContent.summary.objects).toEqual(['Handheld']);
+    expect(errors).toEqual([]);
+  } finally {
+    await mcp.stop();
+  }
 });

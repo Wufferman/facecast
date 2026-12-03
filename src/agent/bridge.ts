@@ -1,7 +1,9 @@
 /**
  * Connection to a local agent through facecast-mcp (mcp/facecast-mcp.mjs). The server
  * listens on 127.0.0.1; this tab long-polls it for commands and posts the results back.
- * The pairing link (#agent=<port>:<token>) is kept for the session, so a reload reconnects.
+ * The pairing link (#agent=<port>:<token>) is kept for the session, so a reload reconnects,
+ * and the server keeps its token between runs, so when the agent app restarts it this tab
+ * waits and reconnects by itself. Large data goes as raw bytes; long commands report progress.
  */
 import { create } from 'zustand';
 
@@ -24,7 +26,9 @@ interface AgentState {
 export const useAgent = create<AgentState>(() => ({ status: 'off', message: '', port: null, log: [] }));
 
 const KEY = 'facecast.agent';
-let session: { port: number; token: string; tab: string; abort: AbortController } | null = null;
+/** What this editor can do beyond the basic bridge (the server says what it can do in /hello). */
+const FEATURES = ['blobs', 'progress'];
+let session: { port: number; token: string; tab: string; abort: AbortController; features: Set<string> } | null = null;
 
 export function parsePairing(text: string): { port: number; token: string } | null {
   const m = /agent=(\d{2,5}):([A-Za-z0-9_-]{8,})/.exec(text);
@@ -64,31 +68,44 @@ export function disconnectAgent(message = '') {
   useAgent.setState({ status: 'off', message, port: null });
 }
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Connects to facecast-mcp and runs its commands until disconnected. While the server is not
+ * reachable (not started yet, or restarting with the agent app) it keeps trying quietly.
+ */
 export async function connectAgent(port: number, token: string) {
   session?.abort.abort();
-  const s = { port, token, tab: Math.random().toString(36).slice(2), abort: new AbortController() };
+  const s = { port, token, tab: Math.random().toString(36).slice(2), abort: new AbortController(), features: new Set<string>() };
   session = s;
   useAgent.setState({ status: 'connecting', message: `Connecting to the agent on port ${port}…`, port });
   const base = `http://127.0.0.1:${port}`;
   const q = `token=${encodeURIComponent(token)}&tab=${s.tab}`;
   try {
-    const res = await fetch(`${base}/hello?${q}`, { signal: s.abort.signal });
-    if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`);
-  } catch (e) {
-    if (session !== s) return;
-    useAgent.setState({ status: 'error', message: `Could not reach the agent: ${(e as Error).message}. Is facecast-mcp still running? Ask the agent for a new link (open_editor).` });
-    return;
-  }
-  try {
     sessionStorage.setItem(KEY, `agent=${port}:${token}`);
   } catch {
     // ignore
   }
-  useAgent.setState({ status: 'connected', message: 'An agent can now read and edit this project.' });
   let failures = 0;
+  let hello = true;
   while (session === s) {
     let cmd: { id: number; method: string; params: Record<string, unknown> } | null = null;
     try {
+      if (hello) {
+        // (Re)claims the connection for this tab and learns what the server supports.
+        const res = await fetch(`${base}/hello?${q}&features=${FEATURES.join(',')}`, { signal: s.abort.signal });
+        if (res.status === 403) {
+          const why = (await res.json().catch(() => null))?.error ?? 'The agent refused this editor.';
+          if (session === s) disconnectAgent(`${why}. Ask the agent for a new link (open_editor).`);
+          return;
+        }
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const info = await res.json().catch(() => ({}));
+        s.features = new Set(Array.isArray(info.features) ? info.features : []);
+        hello = false;
+        failures = 0;
+        useAgent.setState({ status: 'connected', message: 'An agent can now read and edit this project.' });
+      }
       const res = await fetch(`${base}/next?${q}`, { signal: s.abort.signal });
       if (res.status === 409 || res.status === 403) {
         const why = (await res.json().catch(() => null))?.error ?? 'The agent ended this connection.';
@@ -96,18 +113,16 @@ export async function connectAgent(port: number, token: string) {
         return;
       }
       if (res.status === 200) cmd = await res.json();
-      if (failures) useAgent.setState({ status: 'connected', message: 'Reconnected.' });
-      failures = 0;
     } catch {
       if (session !== s) return;
       failures++;
-      useAgent.setState({ status: 'connecting', message: 'Lost the agent; retrying…' });
-      if (failures > 30) {
-        useAgent.setState({ status: 'error', message: 'The agent stopped (facecast-mcp is not running).' });
-        session = null;
-        return;
-      }
-      await new Promise((r) => setTimeout(r, Math.min(5000, 500 * failures)));
+      hello = true;
+      // The agent app may be restarting the server: keep trying, gently.
+      useAgent.setState({
+        status: 'connecting',
+        message: failures > 3 ? 'Waiting for the agent… (it reconnects by itself when the agent app starts facecast again)' : 'Lost the agent; retrying…',
+      });
+      await sleep(Math.min(5000, 300 * failures));
       continue;
     }
     if (!cmd) continue;
@@ -115,14 +130,65 @@ export async function connectAgent(port: number, token: string) {
   }
 }
 
+function toBase64(bytes: Uint8Array) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(out);
+}
+
+/** Files the server sent as raw bytes ({$blob}) are fetched before the command runs. */
+async function resolveParams(base: string, q: string, params: Record<string, unknown>) {
+  const out = { ...params };
+  for (const [k, v] of Object.entries(out)) {
+    const key = v && typeof v === 'object' ? (v as { $blob?: unknown }).$blob : undefined;
+    if (typeof key !== 'string') continue;
+    const res = await fetch(`${base}/fetch?${q}&key=${encodeURIComponent(key)}`);
+    if (!res.ok) throw new Error(`Could not receive ${k} from the agent (HTTP ${res.status}).`);
+    out[k] = new Uint8Array(await res.arrayBuffer());
+  }
+  return out;
+}
+
+/** Binary result fields go as raw bytes when the server takes them, else as base64 text. */
+async function packResult(s: NonNullable<typeof session>, base: string, q: string, id: number, result: unknown) {
+  if (!result || typeof result !== 'object') return result;
+  const out = { ...(result as Record<string, unknown>) };
+  for (const [k, v] of Object.entries(out)) {
+    if (!(v instanceof Uint8Array)) continue;
+    if (s.features.has('blobs')) {
+      const res = await fetch(`${base}/blob?${q}&id=${id}&key=${encodeURIComponent(k)}`, {
+        method: 'POST',
+        body: v as BlobPart,
+        headers: { 'Content-Type': 'application/octet-stream' },
+      });
+      if (!res.ok) throw new Error(`Could not send ${k} to the agent (HTTP ${res.status}).`);
+      out[k] = { $blob: k };
+    } else out[k] = toBase64(v);
+  }
+  return out;
+}
+
+/** Progress for the agent's client, at most ~4 updates a second. */
+function progressReporter(s: NonNullable<typeof session>, base: string, q: string, id: number) {
+  if (!s.features.has('progress')) return undefined;
+  let last = 0;
+  return (done: number, total?: number, message?: string) => {
+    const now = performance.now();
+    if (now - last < 250 && done !== total) return;
+    last = now;
+    void fetch(`${base}/progress?${q}&id=${id}`, { method: 'POST', body: JSON.stringify({ done, total, message }), headers: { 'Content-Type': 'text/plain' } }).catch(() => undefined);
+  };
+}
+
 async function run(s: NonNullable<typeof session>, base: string, q: string, cmd: { id: number; method: string; params: Record<string, unknown> }) {
   let body: { id: number; ok: boolean; result?: unknown; error?: string };
   let note: string | undefined;
   try {
     const { runAgentCommand } = await import('./commands');
-    const out = await runAgentCommand(cmd.method, cmd.params ?? {});
+    const params = await resolveParams(base, q, cmd.params ?? {});
+    const out = await runAgentCommand(cmd.method, params, progressReporter(s, base, q, cmd.id));
     note = out.note;
-    body = { id: cmd.id, ok: true, result: out.result };
+    body = { id: cmd.id, ok: true, result: await packResult(s, base, q, cmd.id, out.result) };
   } catch (e) {
     note = (e as Error).message;
     body = { id: cmd.id, ok: false, error: (e as Error).message };

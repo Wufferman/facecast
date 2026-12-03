@@ -435,3 +435,20 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
 - Activating a scene brings the camera back from a viewer's free orbit (blending from where
   they left it). Missing `transition` means 0.6 s ease-in-out, so older projects get smooth
   scene changes too; 0 cuts.
+
+## Agent bridge: pairing, bytes and progress
+
+- The pairing token is kept per editor origin in `~/.facecast-mcp/pairing.json` (mode 600)
+  instead of being new on every run. Desktop agent apps restart MCP servers often; with a
+  fresh token each time, every restart meant a new link and a new tab. The risk is small: the
+  bridge only listens on 127.0.0.1 and still checks the origin, and `--new-token` rotates it.
+- The editor tab keeps retrying (backing off to 5 s) while the server is gone, and re-sends
+  `/hello` when it comes back, so it reclaims the connection without the user doing anything.
+- Binary fields travel raw: the editor POSTs each to `/blob` before the JSON result, which
+  references it as `{"$blob": key}`; files for the editor are fetched from `/fetch`. Both sides
+  announce `features` in `/hello` and fall back to base64 with older counterparts.
+- Long commands POST progress to `/progress`; the server forwards it as MCP
+  `notifications/progress` (when the client sent a progress token) and restarts the command's
+  timeout, so a long export only times out when the editor goes silent.
+- Results also go out as `structuredContent` (protocol 2025-06-18 and later), with compact
+  JSON in the text for older clients; tools carry titles and read-only/destructive hints.

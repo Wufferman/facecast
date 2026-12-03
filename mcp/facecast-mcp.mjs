@@ -9,16 +9,25 @@
  *  agent ⇄ (MCP over stdio) ⇄ this server ⇄ (HTTP on 127.0.0.1, pairing token) ⇄ editor tab
  *
  * The editor tab connects itself when it is opened with the pairing link (open_editor returns
- * it, and can open it in the default browser). Every bridge request must carry the token,
- * which is random per run, and come from the editor's origin (or localhost).
+ * it, and can open it in the default browser). Every bridge request must carry the token and
+ * come from the editor's origin (or localhost). The token and port are kept per editor in
+ * ~/.facecast-mcp/pairing.json (readable only by you), so an open editor tab reconnects by
+ * itself when the agent app restarts this server. --new-token makes a fresh one.
+ *
+ * Large data (renders, videos, projects, imported files) travels as raw bytes, not base64 in
+ * JSON, and long jobs report progress to the client (MCP progress notifications).
  */
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { homedir } from 'node:os';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
+/** What this server can do beyond the basic bridge; the editor says what it can do in /hello. */
+const FEATURES = ['blobs', 'progress'];
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 // ---------------------------------------------------------------- options
@@ -28,9 +37,32 @@ const opt = (name, env, dflt) => {
   return i >= 0 && argv[i + 1] ? argv[i + 1] : process.env[env] || dflt;
 };
 const EDITOR_URL = new URL(opt('url', 'FACECAST_URL', 'https://wufferman.github.io/facecast/'));
-const FIRST_PORT = Number(opt('port', 'FACECAST_PORT', '47621'));
-const TOKEN = randomBytes(18).toString('base64url');
 const log = (...a) => console.error('[facecast-mcp]', ...a);
+
+// ---------------------------------------------------------------- pairing kept between runs
+const STATE_DIR = opt('state-dir', 'FACECAST_STATE_DIR', join(homedir(), '.facecast-mcp'));
+const PAIRING_FILE = join(STATE_DIR, 'pairing.json');
+const readPairings = () => {
+  try {
+    return JSON.parse(readFileSync(PAIRING_FILE, 'utf8')) ?? {};
+  } catch {
+    return {};
+  }
+};
+const saved = argv.includes('--new-token') ? null : readPairings()[EDITOR_URL.origin];
+const TOKEN = typeof saved?.token === 'string' && /^[A-Za-z0-9_-]{24,}$/.test(saved.token) ? saved.token : randomBytes(18).toString('base64url');
+const FIRST_PORT = Number(opt('port', 'FACECAST_PORT', String(Number.isInteger(saved?.port) ? saved.port : 47621)));
+
+function savePairing() {
+  try {
+    mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
+    const all = readPairings();
+    all[EDITOR_URL.origin] = { token: TOKEN, port };
+    writeFileSync(PAIRING_FILE, JSON.stringify(all, null, 1), { mode: 0o600 });
+  } catch (e) {
+    log(`could not save the pairing (${e.message}); the editor will need a new link after a restart`);
+  }
+}
 
 // ---------------------------------------------------------------- bridge to the editor tab
 const POLL_MS = 20_000;
@@ -39,9 +71,30 @@ let activeTab = null; // id of the editor tab that is connected
 let lastSeen = 0; // last poll from it
 let waiter = null; // a held /next response
 const queue = []; // commands waiting for the tab
-const inflight = new Map(); // id → { resolve, reject, timer }
+const inflight = new Map(); // id → { resolve, reject, timer, restart, progress, blobs }
+const outBlobs = new Map(); // key → Buffer the editor fetches (files sent to it)
+let editorFeatures = new Set();
 let nextId = 1;
 const connectWaiters = new Set();
+/** The MCP request a tool runs for (progress notifications go to it). */
+const requestContext = new AsyncLocalStorage();
+
+/** Top-level {$blob} references → the raw bytes that came with them. */
+function withBlobs(result, blobs) {
+  if (!result || typeof result !== 'object' || !blobs) return result;
+  const out = { ...result };
+  for (const [k, v] of Object.entries(out)) if (v && typeof v === 'object' && typeof v.$blob === 'string') out[k] = blobs.get(v.$blob) ?? null;
+  return out;
+}
+/** Bytes from a result field: raw (new editors) or base64 text (older ones). */
+const bytes = (v) => (Buffer.isBuffer(v) ? v : Buffer.from(String(v ?? ''), 'base64'));
+const readBody = (req) =>
+  new Promise((ok, fail) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => ok(Buffer.concat(chunks)));
+    req.on('error', fail);
+  });
 
 const connected = () => !!activeTab && Date.now() - lastSeen < POLL_MS + 15_000;
 
@@ -116,9 +169,10 @@ const server = http.createServer((req, res) => {
     if (activeTab && activeTab !== tab) dropTab('The editor was opened in another tab.');
     activeTab = tab;
     lastSeen = Date.now();
+    editorFeatures = new Set((url.searchParams.get('features') ?? '').split(',').filter(Boolean));
     for (const w of connectWaiters) w();
     log('editor connected');
-    return send(res, 200, { name: 'facecast-mcp', version: VERSION }, origin);
+    return send(res, 200, { name: 'facecast-mcp', version: VERSION, features: FEATURES }, origin);
   }
   if (tab !== activeTab) return send(res, 409, { error: 'Another editor tab is connected to this agent.' }, origin);
   lastSeen = Date.now();
@@ -142,12 +196,10 @@ const server = http.createServer((req, res) => {
     return flush();
   }
   if (url.pathname === '/result' && req.method === 'POST') {
-    const chunks = [];
-    req.on('data', (c) => chunks.push(c));
-    req.on('end', () => {
+    void readBody(req).then((body) => {
       let msg;
       try {
-        msg = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        msg = JSON.parse(body.toString('utf8'));
       } catch {
         return send(res, 400, { error: 'bad json' }, origin);
       }
@@ -155,8 +207,39 @@ const server = http.createServer((req, res) => {
       if (p) {
         inflight.delete(msg.id);
         clearTimeout(p.timer);
-        if (msg.ok) p.resolve(msg.result);
+        if (msg.ok) p.resolve(withBlobs(msg.result, p.blobs));
         else p.reject(new Error(msg.error || 'The editor reported an error.'));
+      }
+      send(res, 204, undefined, origin);
+    });
+    return;
+  }
+  // Raw bytes of one result field, sent before the result itself.
+  if (url.pathname === '/blob' && req.method === 'POST') {
+    const p = inflight.get(Number(url.searchParams.get('id')));
+    void readBody(req).then((body) => {
+      if (p) (p.blobs ??= new Map()).set(url.searchParams.get('key') ?? '', body);
+      send(res, p ? 204 : 410, undefined, origin);
+    });
+    return;
+  }
+  // A file sent to the editor (import_file), fetched as raw bytes.
+  if (url.pathname === '/fetch' && req.method === 'GET') {
+    const data = outBlobs.get(url.searchParams.get('key') ?? '');
+    if (!data) return send(res, 404, { error: 'gone' }, origin);
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': data.length, 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': origin ?? '*', Vary: 'Origin' });
+    return res.end(data);
+  }
+  // Progress of a long command: forwarded to the MCP client, and it keeps the command alive.
+  if (url.pathname === '/progress' && req.method === 'POST') {
+    const p = inflight.get(Number(url.searchParams.get('id')));
+    void readBody(req).then((body) => {
+      try {
+        const { done, total, message } = JSON.parse(body.toString('utf8'));
+        p?.restart();
+        p?.progress?.(done, total, message);
+      } catch {
+        // ignore
       }
       send(res, 204, undefined, origin);
     });
@@ -204,19 +287,44 @@ function waitForEditor(ms) {
   });
 }
 
-/** Runs a command in the editor tab. */
+/**
+ * Runs a command in the editor tab. Buffer params travel as raw bytes; timeoutMs counts from
+ * the last sign of life (progress reports restart it).
+ */
 async function call(method, params = {}, timeoutMs = 60_000) {
-  if (!connected() && !(await waitForEditor(4000))) {
+  // An editor tab that is open reconnects by itself within seconds after a restart.
+  if (!connected() && !(await waitForEditor(8000))) {
     throw new Error(`No facecast editor is connected. Call open_editor (it opens the editor in the browser), or ask the user to open this link: ${pairingUrl()}`);
   }
   const id = nextId++;
+  const keys = [];
+  const sent = { ...params };
+  for (const [k, v] of Object.entries(sent)) {
+    if (!Buffer.isBuffer(v)) continue;
+    if (editorFeatures.has('blobs')) {
+      const key = `${id}-${k}`;
+      outBlobs.set(key, v);
+      keys.push(key);
+      sent[k] = { $blob: key };
+    } else sent[k] = v.toString('base64');
+  }
+  const ctx = requestContext.getStore();
   return new Promise((ok, fail) => {
-    const timer = setTimeout(() => {
-      inflight.delete(id);
-      fail(new Error(`The editor did not answer "${method}" within ${Math.round(timeoutMs / 1000)} s.`));
-    }, timeoutMs);
-    inflight.set(id, { resolve: ok, reject: fail, timer });
-    queue.push({ id, method, params });
+    const done = (fn) => (v) => {
+      for (const k of keys) outBlobs.delete(k);
+      fn(v);
+    };
+    const entry = { resolve: done(ok), reject: done(fail), timer: null, progress: ctx?.progress, blobs: null };
+    entry.restart = () => {
+      clearTimeout(entry.timer);
+      entry.timer = setTimeout(() => {
+        inflight.delete(id);
+        entry.reject(new Error(`The editor did not answer "${method}" within ${Math.round(timeoutMs / 1000)} s.`));
+      }, timeoutMs);
+    };
+    entry.restart();
+    inflight.set(id, entry);
+    queue.push({ id, method, params: sent });
     flush();
   });
 }
@@ -235,7 +343,12 @@ function openInBrowser(url) {
 }
 
 // ---------------------------------------------------------------- tools
-const text = (t) => ({ content: [{ type: 'text', text: typeof t === 'string' ? t : JSON.stringify(t, null, 1) }] });
+let protocol = PROTOCOLS[PROTOCOLS.length - 1];
+/** Text for every client; JSON objects also as structuredContent for clients that read it. */
+const text = (t) =>
+  typeof t === 'string'
+    ? { content: [{ type: 'text', text: t }] }
+    : { content: [{ type: 'text', text: JSON.stringify(t) }], ...(protocol >= '2025-06-18' && t && typeof t === 'object' && !Array.isArray(t) ? { structuredContent: t } : {}) };
 const num = { type: 'number' };
 const vec3 = { type: 'array', items: num, minItems: 3, maxItems: 3 };
 const EASES = ['linear', 'easeIn', 'easeOut', 'easeInOut', 'step'];
@@ -318,7 +431,7 @@ const TOOLS = [
     run: async (a) => {
       const r = await call('render_frame', a, 180_000);
       const info = r.times.length > 1 ? `${r.times.length} frames (${r.cols}×${r.rows} grid, left to right): ${r.times.map((t) => `${t.toFixed(2)} s`).join(', ')}` : `t = ${r.times[0].toFixed(2)} s, ${r.width}×${r.height}`;
-      return { content: [{ type: 'image', data: r.image, mimeType: r.mime }, { type: 'text', text: info }] };
+      return { content: [{ type: 'image', data: bytes(r.image).toString('base64'), mimeType: r.mime }, { type: 'text', text: info }] };
     },
   },
   {
@@ -393,8 +506,7 @@ const TOOLS = [
       const p = absPath(path);
       const size = statSync(p).size;
       if (size > 200 * 1024 * 1024) throw new Error('Files over 200 MB are not supported.');
-      const data = readFileSync(p).toString('base64');
-      return text(await call('import_file', { name: basename(p), data, mode }, 180_000));
+      return text(await call('import_file', { name: basename(p), data: readFileSync(p), mode }, 180_000));
     },
   },
   {
@@ -410,7 +522,7 @@ const TOOLS = [
       const r = await call('save_project', { for_viewer: !!for_viewer, view_only, domains }, 180_000);
       const p = absPath(path);
       mkdirSync(dirname(p), { recursive: true });
-      writeFileSync(p, Buffer.from(r.data, 'base64'));
+      writeFileSync(p, bytes(r.data));
       return text(`Saved ${p} (${(statSync(p).size / 1024).toFixed(0)} kB).`);
     },
   },
@@ -448,9 +560,9 @@ const TOOLS = [
     run: async ({ path, ...a }) => {
       const p = absPath(path);
       const format = a.format ?? (/\.(webm|gif)$/i.exec(p)?.[1].toLowerCase() || 'mp4');
-      const r = await call('export_media', { ...a, format }, 30 * 60_000);
+      const r = await call('export_media', { ...a, format }, 120_000);
       mkdirSync(dirname(p), { recursive: true });
-      writeFileSync(p, Buffer.from(r.data, 'base64'));
+      writeFileSync(p, bytes(r.data));
       return text(`Wrote ${p}: ${r.format}, ${r.width}×${r.height}, ${r.fps} fps, ${r.start.toFixed(2)}–${r.end.toFixed(2)} s, ${(statSync(p).size / 1048576).toFixed(1)} MB.`);
     },
   },
@@ -465,7 +577,7 @@ const TOOLS = [
 TOOLS.push({
   name: 'batch',
   description:
-    'Runs several tools in one call, in order, and returns all their results (images included): e.g. apply_setup with patch, set_object, camera_move, then render_frame with times. Stops at the first error unless continue_on_error. Saves a round trip per step.',
+    'Runs several tools in one call, in order, and returns all their results (images included): e.g. apply_setup with patch, set_object, camera_move, then render_frame with times. Stops at the first error unless continue_on_error. Saves a round trip per step. render: true (or render_frame arguments, e.g. {"times": [0, 2, 4]}) adds a preview of the result at the end.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -474,10 +586,11 @@ TOOLS.push({
         items: { type: 'object', properties: { tool: { type: 'string' }, arguments: { type: 'object' } }, required: ['tool'] },
       },
       continue_on_error: { type: 'boolean' },
+      render: { description: 'true, or render_frame arguments: a preview after the steps', anyOf: [{ type: 'boolean' }, { type: 'object' }] },
     },
     required: ['steps'],
   },
-  run: async ({ steps, continue_on_error }) => {
+  run: async ({ steps, continue_on_error, render }) => {
     const content = [];
     let failed = 0;
     for (const [i, step] of (steps ?? []).entries()) {
@@ -496,9 +609,49 @@ TOOLS.push({
         }
       }
     }
+    if (render && (!failed || continue_on_error)) {
+      try {
+        const r = await TOOLS.find((t) => t.name === 'render_frame').run(typeof render === 'object' ? render : { width: 640, height: 360 });
+        for (const c of r.content) content.push(c.type === 'text' ? { type: 'text', text: `[preview] ${c.text}` } : c);
+      } catch (e) {
+        content.push({ type: 'text', text: `[preview] failed: ${e instanceof Error ? e.message : String(e)}` });
+      }
+    }
     return failed ? { content, isError: !continue_on_error } : { content };
   },
 });
+
+// Hints for clients: titles, which tools only read (often approved without asking) and which
+// change the project (undoable in the editor) or write files.
+const TITLES = {
+  open_editor: 'Open the editor',
+  get_scene: 'Read the project',
+  get_setup_reference: 'Setup format reference',
+  apply_setup: 'Apply a setup',
+  render_frame: 'Render a frame',
+  set_playhead: 'Move the playhead',
+  set_object: 'Place an object',
+  add_sample: 'Add a sample model',
+  animate_insertion: 'Animate an insertion',
+  camera_move: 'Film a camera move',
+  import_file: 'Import a file',
+  save_project: 'Save the project',
+  export_html: 'Export an HTML player',
+  export_video: 'Export a video',
+  undo: 'Undo / redo',
+  batch: 'Run several tools',
+};
+const READ_ONLY = new Set(['get_scene', 'get_setup_reference', 'render_frame']);
+const WRITES_FILES = new Set(['save_project', 'export_html', 'export_video']);
+for (const t of TOOLS) {
+  t.annotations = {
+    title: TITLES[t.name] ?? t.name,
+    readOnlyHint: READ_ONLY.has(t.name),
+    ...(READ_ONLY.has(t.name) ? {} : { destructiveHint: WRITES_FILES.has(t.name) || t.name === 'batch' }),
+    idempotentHint: READ_ONLY.has(t.name) || t.name === 'set_playhead',
+    openWorldHint: false,
+  };
+}
 
 const INSTRUCTIONS = `facecast puts live visuals on the faces of 3D models (screens, LEDs, light rings) and animates objects and the camera.
 Workflow: open_editor (if not connected) → get_scene → get_setup_reference → apply_setup / set_object / animate_insertion / camera_move → render_frame to check → save_project, export_html or export_video.
@@ -516,8 +669,9 @@ async function handle(msg) {
   switch (method) {
     case 'initialize': {
       const want = params?.protocolVersion;
+      protocol = PROTOCOLS.includes(want) ? want : PROTOCOLS[0];
       return reply(id, {
-        protocolVersion: PROTOCOLS.includes(want) ? want : PROTOCOLS[0],
+        protocolVersion: protocol,
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'facecast', title: 'facecast editor', version: VERSION },
         instructions: INSTRUCTIONS,
@@ -526,12 +680,21 @@ async function handle(msg) {
     case 'ping':
       return reply(id, {});
     case 'tools/list':
-      return reply(id, { tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
+      return reply(id, { tools: TOOLS.map(({ name, description, inputSchema, annotations }) => ({ name, title: annotations.title, description, inputSchema, annotations })) });
     case 'tools/call': {
       const tool = TOOLS.find((t) => t.name === params?.name);
       if (!tool) return reply(id, undefined, { code: -32602, message: `Unknown tool: ${params?.name}` });
       try {
-        return reply(id, await tool.run(params.arguments ?? {}));
+        // Long jobs (renders, exports, imports) report progress when the client asked for it.
+        const token = params?._meta?.progressToken;
+        const progress =
+          token === undefined
+            ? undefined
+            : (done, total, message) =>
+                process.stdout.write(
+                  JSON.stringify({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: token, progress: done, ...(total ? { total } : {}), ...(message ? { message } : {}) } }) + '\n',
+                );
+        return reply(id, await requestContext.run({ progress }, () => tool.run(params.arguments ?? {})));
       } catch (e) {
         return reply(id, { content: [{ type: 'text', text: e instanceof Error ? e.message : String(e) }], isError: true });
       }
@@ -542,6 +705,7 @@ async function handle(msg) {
 }
 
 port = await listen(FIRST_PORT);
+savePairing();
 log(`bridge on http://127.0.0.1:${port} for ${EDITOR_URL.origin}`);
 
 let buffer = '';

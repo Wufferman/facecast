@@ -14,6 +14,8 @@ import type { CameraMoveKind } from '../core/cameraMoves';
 import type { InsertDirection, InsertStyle } from '../core/insertion';
 
 type Params = Record<string, unknown>;
+/** Reports progress of a long command to the agent (done of total, optional message). */
+export type Progress = (done: number, total?: number, message?: string) => void;
 interface Out {
   result: unknown;
   /** Shown in the agent activity list. */
@@ -34,12 +36,6 @@ function objectByName(name: unknown) {
   const o = doc.objects.find((x) => x.name.toLowerCase() === s || x.id === name) ?? (doc.objects.length === 1 && !s ? doc.objects[0] : undefined);
   if (!o) throw new Error(`No object named "${String(name)}". Objects: ${doc.objects.map((x) => x.name).join(', ')}`);
   return o;
-}
-
-function toBase64(bytes: Uint8Array) {
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
 }
 
 async function seek(t: number) {
@@ -105,18 +101,19 @@ function mergeNamed(base: unknown, patch: unknown): unknown {
   return out;
 }
 
-function encodeImage(canvas: HTMLCanvasElement, png: boolean): Promise<{ data: string; mime: string }> {
+/** Image bytes (sent to the agent raw, or base64 by the bridge for older servers). */
+function encodeImage(canvas: HTMLCanvasElement, png: boolean): Promise<{ data: Uint8Array; mime: string }> {
   const mime = png ? 'image/png' : 'image/jpeg';
   return new Promise((ok, fail) =>
     canvas.toBlob(
-      async (b) => (b ? ok({ data: toBase64(new Uint8Array(await b.arrayBuffer())), mime }) : fail(new Error('Could not encode the image.'))),
+      async (b) => (b ? ok({ data: new Uint8Array(await b.arrayBuffer()), mime }) : fail(new Error('Could not encode the image.'))),
       mime,
       0.9,
     ),
   );
 }
 
-const handlers: Record<string, (p: Params) => Promise<Out>> = {
+const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>> = {
   async get_scene(p) {
     const { docToSetup } = await import('../core/setup');
     const doc = useDoc.getState().doc;
@@ -186,7 +183,7 @@ const handlers: Record<string, (p: Params) => Promise<Out>> = {
     return { result: { applied, summary: r.summary, errors: r.errors, adjusted: r.warnings }, note: r.errors.length ? `${r.errors.length} errors` : r.summary.slice(0, 2).join('; ') };
   },
 
-  async render_frame(p) {
+  async render_frame(p, progress) {
     const { renderFrames, snapshot } = await import('../export/render');
     const doc = useDoc.getState().doc;
     const clampT = (t: number) => Math.min(doc.timeline.duration, Math.max(0, t));
@@ -209,7 +206,17 @@ const handlers: Record<string, (p: Params) => Promise<Out>> = {
       ctx.fillRect(0, 0, out.width, out.height);
     }
     await renderFrames(
-      { width, height, fps: doc.timeline.fps, start: times[0], frames: times.length, times, transparent, followCamera: p.camera !== 'view' },
+      {
+        width,
+        height,
+        fps: doc.timeline.fps,
+        start: times[0],
+        frames: times.length,
+        times,
+        transparent,
+        followCamera: p.camera !== 'view',
+        onProgress: sheet ? (d, total) => progress?.(d, total, `frame ${d} of ${total}`) : undefined,
+      },
       (canvas, i, t) => {
         const x = (i % cols) * width;
         const y = Math.floor(i / cols) * height;
@@ -232,7 +239,7 @@ const handlers: Record<string, (p: Params) => Promise<Out>> = {
     };
   },
 
-  async export_media(p) {
+  async export_media(p, progress) {
     const doc = useDoc.getState().doc;
     const format = String(p.format ?? 'mp4') as 'mp4' | 'webm' | 'gif';
     const width = Math.round(Math.min(3840, Math.max(64, n(p.width, 1280))));
@@ -243,7 +250,7 @@ const handlers: Record<string, (p: Params) => Promise<Out>> = {
     const frames = Math.max(1, Math.round((end - start) * fps));
     const transparent = !!p.transparent;
     await settle(start);
-    const job = { width, height, fps, start, frames, transparent };
+    const job = { width, height, fps, start, frames, transparent, onProgress: (d: number, total: number) => progress?.(d, total, `frame ${d} of ${total}`) };
     let blob: Blob;
     if (format === 'gif') {
       const { renderGif } = await import('../export/images');
@@ -256,7 +263,8 @@ const handlers: Record<string, (p: Params) => Promise<Out>> = {
       blob = (await encodeVideo(format, job, a && audioBlob ? { blob: audioBlob, offset: a.offset, volume: a.volume } : null, quality)).blob;
     } else throw new Error(`Unknown format "${format}" (mp4, webm or gif).`);
     toast(`exported ${format.toUpperCase()}`);
-    return { result: { data: toBase64(new Uint8Array(await blob.arrayBuffer())), format, width, height, fps, start, end, frames }, note: `${format} ${(blob.size / 1048576).toFixed(1)} MB` };
+    progress?.(frames, frames, 'encoding finished');
+    return { result: { data: new Uint8Array(await blob.arrayBuffer()), format, width, height, fps, start, end, frames }, note: `${format} ${(blob.size / 1048576).toFixed(1)} MB` };
   },
 
   async set_playhead(p) {
@@ -351,12 +359,18 @@ const handlers: Record<string, (p: Params) => Promise<Out>> = {
     };
   },
 
-  async import_file(p) {
+  async import_file(p, progress) {
     const name = String(p.name);
-    const bin = atob(String(p.data));
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const file = new File([bytes], name);
+    // Raw bytes from current servers, base64 from older ones.
+    let bytes: Uint8Array;
+    if (p.data instanceof Uint8Array) bytes = p.data;
+    else {
+      const bin = atob(String(p.data));
+      bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    }
+    progress?.(0, undefined, `opening ${name}`);
+    const file = new File([bytes as BlobPart], name);
     const { formatFromName } = await import('../three/loaders');
     const is3d = !!formatFromName(name);
     const hasModel = useDoc.getState().doc.objects.length > 0;
@@ -375,7 +389,7 @@ const handlers: Record<string, (p: Params) => Promise<Out>> = {
     }
     const viewOnly = typeof p.view_only === 'boolean' ? p.view_only : undefined;
     const bytes = await A.projectBytes({ forViewer: !!p.for_viewer, viewOnly });
-    return { result: { data: toBase64(bytes) }, note: `${(bytes.length / 1024).toFixed(0)} kB` };
+    return { result: { data: bytes }, note: `${(bytes.length / 1024).toFixed(0)} kB` };
   },
 
   async export_html(p) {
@@ -391,8 +405,8 @@ const handlers: Record<string, (p: Params) => Promise<Out>> = {
   },
 };
 
-export async function runAgentCommand(method: string, params: Params): Promise<Out> {
+export async function runAgentCommand(method: string, params: Params, progress?: Progress): Promise<Out> {
   const h = handlers[method];
   if (!h) throw new Error(`Unknown command "${method}" — update facecast-mcp to match this editor.`);
-  return h(params);
+  return h(params, progress);
 }
