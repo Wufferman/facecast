@@ -572,3 +572,13 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   versions or who made them. Network sends include the history unless unticked.
 - Loading migrates a project (adds newer default fields), so stored versions are migrated the
   same way before comparing them with the loaded project.
+
+## Container image
+
+- A two-stage Dockerfile: build with Node, serve `dist/` with a small static web server running
+  unprivileged on port 8080. The app is static and runs in the browser, so the container holds
+  no data and needs no volumes.
+- Published to the repository's own package registry by a workflow on `main` and `v*` tags,
+  for amd64 and arm64; pull requests that touch the image only build it.
+- The local helper (MCP, sharing) is not in the image: it must run on the user's computer to
+  read their files and reach their network.

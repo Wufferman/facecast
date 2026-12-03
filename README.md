@@ -116,6 +116,19 @@ npm install
 npm run dev
 ```
 
+Or run your own copy in a container (no Node needed):
+
+```bash
+docker run -d --name facecast -p 8080:8080 --restart unless-stopped ghcr.io/wufferman/facecast
+```
+
+Then open http://localhost:8080/. The image is published to this repository's packages on every
+change to `main` (`latest`, plus a tag per commit and per release). It only serves the app's
+files; everything still runs in your browser, so projects stay on your computer. To build it
+yourself: `docker build -t facecast .` (add `--build-arg BASE_PATH=/facecast/` to serve it under a
+sub-path). For a local agent or network sharing, connect the helper to this address in the
+**Agent** dialog as usual: it builds the one-click bundle for whichever editor you use.
+
 Then:
 
 1. Pick **Samples → Handheld device**, or drop your own model on the window.

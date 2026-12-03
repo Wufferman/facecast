@@ -1,0 +1,12 @@
+node_modules
+dist
+playwright-report
+test-results
+.git
+.github
+*.local
+.DS_Store
+public/decoders
+public/facecast-runtime.js
+public/facecast-viewer.min.js
+public/facecast-mcp.mjs
