@@ -549,3 +549,26 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
 - Variable fonts are recognised by their `fvar` table (or their file name for WOFF2, whose
   tables are compressed) and registered for weights 1–1000, so the Weight parameter selects
   real weights instead of synthetic bold.
+
+## History
+
+- A log of versions next to undo/redo, not a replacement: undo stays the quick, linear way back;
+  the history answers "who changed what" and can take back one change out of order.
+- Entries are made from the store's changes, not from each action, so every way of editing is
+  covered. Changes in quick succession (1.5 s) by the same author form one entry; each agent
+  command is its own entry, credited through `asAuthor` around the command.
+- *Take back* is a three-way merge (`merge3(after, current, before)`): lists of things with an id
+  are matched by id, so adding, removing or reordering one doesn't touch the others. Where a
+  later edit changed the same value, the later edit wins and is reported, because silently
+  undoing someone's newer work is worse than leaving one value as it is.
+- Restore and take back add entries instead of moving a pointer, so there is no detached state
+  to explain and nothing can be lost.
+- Versions share structure in memory; they are stored as patches (id-aware diffs) in IndexedDB,
+  up to 300 entries, so a long session stays small. If the autosave is newer than the stored
+  history, the difference becomes one more entry.
+- The history travels in its own file type, `.facecast-history`: the `.facecast` zip plus a
+  `history.json` of patches and any media only earlier versions use. Ordinary `.facecast`
+  saves and viewer exports stay without it, so a published file never reveals earlier
+  versions or who made them. Network sends include the history unless unticked.
+- Loading migrates a project (adds newer default fields), so stored versions are migrated the
+  same way before comparing them with the loaded project.

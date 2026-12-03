@@ -52,6 +52,8 @@ const LABELS: Record<string, string> = {
   save_project: 'Saving the project',
   export_html: 'Exporting a viewer',
   undo: 'Undoing',
+  get_history: 'Reading the history',
+  revert_change: 'Taking back a change',
 };
 
 export function commandLabel(method: string, params: Record<string, unknown>): string {

@@ -1,7 +1,7 @@
 import type { Doc, LayerKind, SampleId } from './types';
 import { insertionKeys, type InsertOptions } from './core/insertion';
 import { CAMERA_MOVES, cameraMoveKeys, type CameraMoveOptions, type Focus } from './core/cameraMoves';
-import { useDoc, keyAt, upsertKey } from './state/store';
+import { useDoc, keyAt, upsertKey, type LoadOptions } from './state/store';
 import { objectTransformAt } from './three/sceneObject';
 import { fontFamilyValue, isFontFile } from './content/fonts';
 import { analyseFile, isAudioFile } from './audio/import';
@@ -16,6 +16,7 @@ import type { AssetBytes } from './core/project';
 
 /** Kept in sync with core/project.ts; the zip code itself is loaded on demand. */
 const PROJECT_EXT = '.facecast';
+const HISTORY_EXT = '.facecast-history';
 import { PRESETS, presetMaterial } from './presets';
 import { uid } from './core/ids';
 import { downloadBlob } from './export/download';
@@ -165,7 +166,7 @@ export async function openFiles(files: FileList | File[]) {
 
 export async function openFile(file: File) {
   const name = file.name;
-  if (name.toLowerCase().endsWith(PROJECT_EXT)) return loadProjectFile(file);
+  if (name.toLowerCase().endsWith(PROJECT_EXT) || name.toLowerCase().endsWith(HISTORY_EXT)) return loadProjectFile(file);
   const format = formatFromName(name);
   if (format) {
     const meta = createAsset(file, name);
@@ -421,7 +422,8 @@ export async function viewerAssetBlob(doc: Doc, id: string): Promise<Blob | unde
  * the project's publish setting: view-only copies are locked (see core/locked.ts) unless
  * `viewOnly` overrides it.
  */
-export async function projectBytes(opts: { forViewer?: boolean; viewOnly?: boolean } = {}): Promise<Uint8Array> {
+/** withHistory: a .facecast-history file, the project with its history (and media earlier versions use). */
+export async function projectBytes(opts: { forViewer?: boolean; viewOnly?: boolean; withHistory?: boolean } = {}): Promise<Uint8Array> {
   const source = useDoc.getState().doc;
   const doc = opts.forViewer ? structuredClone(docForViewer(source)) : source;
   if (opts.forViewer) delete doc.publish;
@@ -435,7 +437,20 @@ export async function projectBytes(opts: { forViewer?: boolean; viewOnly?: boole
   // A small still of the current view lets <facecast-viewer> show something right away.
   const still = engine.exporting ? null : await engine.capturePoster();
   const poster = still ? { data: new Uint8Array(await still.arrayBuffer()), ext: still.type === 'image/webp' ? 'webp' : 'png' } : undefined;
-  const bytes = serializeProject(doc, assets, poster);
+  let history: { data: unknown; assetIds: string[] } | undefined;
+  if (opts.withHistory && !opts.forViewer) {
+    const H = await import('./state/history');
+    const data = H.exportHistory();
+    if (data) {
+      const extra = [...H.historyAssets()].filter(([id]) => !doc.assets.some((a) => a.id === id));
+      for (const [id] of extra) {
+        const blob = getAssetBlob(id);
+        if (blob) assets.push({ id, data: new Uint8Array(await blob.arrayBuffer()) });
+      }
+      history = { data: { ...data, mimes: Object.fromEntries(extra) }, assetIds: extra.map(([id]) => id) };
+    }
+  }
+  const bytes = serializeProject(doc, assets, poster, history);
   if (!opts.forViewer || !(opts.viewOnly ?? source.publish?.viewOnly)) return bytes;
   const { lockProject } = await import('./core/locked');
   return lockProject(bytes, source.publish?.domains ?? []);
@@ -447,6 +462,14 @@ export function setPublish(p: { viewOnly?: boolean; domains?: string[] }) {
     const cur = d.publish ?? { viewOnly: false, domains: [] };
     d.publish = { viewOnly: p.viewOnly ?? cur.viewOnly, domains: p.domains ?? cur.domains };
   });
+}
+
+/** Saves the project with its history, as a .facecast-history file (plain .facecast saves never include it). */
+export async function saveProjectWithHistory() {
+  const doc = useDoc.getState().doc;
+  const bytes = await projectBytes({ withHistory: true });
+  downloadBlob(new Blob([bytes as BlobPart], { type: 'application/zip' }), `${slug(doc.name)}${HISTORY_EXT}`);
+  toast('Saved the project with its history', 'success');
 }
 
 export async function saveProject(opts: { forViewer?: boolean } = {}) {
@@ -462,17 +485,23 @@ export async function saveProject(opts: { forViewer?: boolean } = {}) {
   );
 }
 
-export async function loadProjectBytes(bytes: Uint8Array) {
+export async function loadProjectBytes(bytes: Uint8Array, opts?: LoadOptions) {
   const { deserializeProject } = await import('./core/project');
-  const { doc, assets } = deserializeProject(bytes);
+  const { doc, assets, history } = deserializeProject(bytes);
+  const mimes = ((history as { mimes?: Record<string, string> } | undefined)?.mimes ?? {}) as Record<string, string>;
   clearAssets();
   for (const a of assets) {
     const meta = doc.assets.find((m) => m.id === a.id);
-    putAsset(a.id, new Blob([a.data as BlobPart], { type: meta?.mime ?? 'application/octet-stream' }));
+    putAsset(a.id, new Blob([a.data as BlobPart], { type: meta?.mime ?? mimes[a.id] ?? 'application/octet-stream' }));
   }
   useUI.getState().set({ selection: [], selectedSurfaceId: doc.surfaces[0]?.id ?? null, selectedLayerId: null, cameraFollow: true });
-  useDoc.getState().load(doc);
+  useDoc.getState().load(doc, opts);
   usePlayhead.getState().setTime(0);
+  // A .facecast-history file: its history continues here.
+  if (history && !opts?.keepHistory) {
+    const { importHistory } = await import('./state/history');
+    await importHistory(history as never, useDoc.getState().doc, opts?.message ?? 'Opened with its history');
+  }
 }
 
 /** Finished example projects shipped with the app (public/samples). */

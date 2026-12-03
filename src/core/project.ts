@@ -5,6 +5,8 @@ import { LOCK_FILE, createUnlocker, unlockEntries } from './locked';
 
 export const PROJECT_EXT = '.facecast';
 export const PROJECT_FORMAT = 'facecast-project';
+/** A project with its history (see state/history): the same zip plus history.json. */
+export const HISTORY_EXT = '.facecast-history';
 
 export interface AssetBytes {
   id: string;
@@ -22,11 +24,13 @@ export interface Poster {
  * goes first and uncompressed, so a viewer can show it as soon as the first bytes of the
  * file arrive (see readLeadingPoster).
  */
-export function serializeProject(doc: Doc, assets: AssetBytes[], poster?: Poster): Uint8Array {
+export function serializeProject(doc: Doc, assets: AssetBytes[], poster?: Poster, history?: { data: unknown; assetIds: string[] }): Uint8Array {
   const files: Zippable = {};
   if (poster) files[`poster.${poster.ext}`] = [poster.data, { level: 0 }];
   files['project.json'] = strToU8(JSON.stringify({ format: PROJECT_FORMAT, version: doc.version, doc }, null, 2));
-  const wanted = new Set(doc.assets.map((a) => a.id));
+  if (history) files['history.json'] = strToU8(JSON.stringify(history.data));
+  // A history file also keeps media that only earlier versions use.
+  const wanted = new Set([...doc.assets.map((a) => a.id), ...(history?.assetIds ?? [])]);
   // The soundtrack goes last: a streaming viewer can start before it has arrived.
   const late = doc.audio?.assetId ?? null;
   const ordered = [...assets.filter((a) => a.id !== late), ...assets.filter((a) => a.id === late)];
@@ -62,7 +66,7 @@ export function readLeadingPoster(head: Uint8Array): { data: Uint8Array; mime: s
 
 export const VIEW_ONLY_MESSAGE = "This is a view-only facecast file: it plays in <facecast-viewer>, but it can't be opened for editing. Open the original project instead.";
 
-function projectFromFiles(files: Record<string, Uint8Array>): { doc: Doc; assets: AssetBytes[] } {
+function projectFromFiles(files: Record<string, Uint8Array>): { doc: Doc; assets: AssetBytes[]; history?: unknown } {
   const json = files['project.json'];
   if (!json) throw new Error('Not a facecast project: project.json missing');
   const parsed = JSON.parse(strFromU8(json));
@@ -73,11 +77,19 @@ function projectFromFiles(files: Record<string, Uint8Array>): { doc: Doc; assets
     const data = files[`assets/${meta.id}`];
     if (data) assets.push({ id: meta.id, data });
   }
-  return { doc, assets };
+  const history = files['history.json'] ? JSON.parse(strFromU8(files['history.json'])) : undefined;
+  if (history) {
+    // Media only earlier versions use.
+    for (const [name, data] of Object.entries(files)) {
+      const id = name.startsWith('assets/') ? name.slice(7) : '';
+      if (id && !assets.some((a) => a.id === id)) assets.push({ id, data });
+    }
+  }
+  return { doc, assets, history };
 }
 
 /** Opens an editable project (the editor). View-only files are refused. */
-export function deserializeProject(bytes: Uint8Array): { doc: Doc; assets: AssetBytes[] } {
+export function deserializeProject(bytes: Uint8Array): { doc: Doc; assets: AssetBytes[]; history?: unknown } {
   const files = unzipSync(bytes);
   if (files[LOCK_FILE]) throw new Error(VIEW_ONLY_MESSAGE);
   return projectFromFiles(files);

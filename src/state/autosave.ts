@@ -48,7 +48,7 @@ export async function restoreAutosave(): Promise<boolean> {
       const blob = await get(assetKey(a.id));
       if (blob instanceof Blob) putAsset(a.id, blob);
     }
-    useDoc.getState().load(doc);
+    useDoc.getState().load(doc, { message: 'Continued from your last session' });
     useUI.getState().set({ selectedSurfaceId: doc.surfaces[0]?.id ?? null });
     return true;
   } catch (e) {

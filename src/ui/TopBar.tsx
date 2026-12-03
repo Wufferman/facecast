@@ -10,10 +10,11 @@ import { loadSample, openFiles, saveProject, newProject, EXAMPLE_PROJECTS, openE
 import { SAMPLES } from '../three/samples';
 import { AgentButton } from './AgentPanel';
 import { ShareButton } from './ShareDialog';
+import { HistoryButton } from './HistoryDialog';
 import { TextInput } from './controls';
 import { useQuality } from '../three/quality';
 
-export const ACCEPT = '.glb,.gltf,.obj,.stl,.step,.stp,.facecast,.hdr,.exr,.png,.jpg,.jpeg,.webp,.svg,.gif,.mp4,.webm,.mov,.json,.ttf,.otf,.woff,.woff2,.mp3,.m4a,.aac,.ogg,.opus,.wav,.flac';
+export const ACCEPT = '.glb,.gltf,.obj,.stl,.step,.stp,.facecast,.facecast-history,.hdr,.exr,.png,.jpg,.jpeg,.webp,.svg,.gif,.mp4,.webm,.mov,.json,.ttf,.otf,.woff,.woff2,.mp3,.m4a,.aac,.ogg,.opus,.wav,.flac';
 
 export function TopBar() {
   const name = useDoc((s) => s.doc.name);
@@ -104,6 +105,7 @@ export function TopBar() {
       <div className="topbar-group">
         <IconButton icon="undo" title="Undo (Ctrl+Z)" onClick={undo} disabled={!canUndo} />
         <IconButton icon="redo" title="Redo (Ctrl+Shift+Z)" onClick={redo} disabled={!canRedo} />
+        <HistoryButton />
         <button className="btn" onClick={() => set({ aiOpen: true })} title="Let an AI agent design the effects: copy a prompt, paste the answer back" data-testid="ai-open">
           <Icon name="wand" /> AI setup
         </button>

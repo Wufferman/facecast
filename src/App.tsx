@@ -13,6 +13,8 @@ import { loadSample } from './actions';
 import { installTestApi } from './testApi';
 import { startEditorAudio } from './audio/editorAudio';
 import { Dockable } from './ui/popout';
+import { restoreHistory, startHistory } from './state/history';
+import { useDoc } from './state/store';
 import { engine } from './three/engine';
 
 engine.onFontError = (name) => useUI.getState().toast(`The font ${name} can't be used: the file is damaged or not a font. Text falls back to the built-in font.`, 'error');
@@ -32,8 +34,11 @@ export function App() {
     (async () => {
       const params = new URLSearchParams(location.search);
       const fresh = params.has('fresh');
+      startHistory();
       const restored = !fresh && (await restoreAutosave());
       if (!restored) await loadSample('handheld', true);
+      // The history of the restored project, if it was saved with it.
+      else await restoreHistory(useDoc.getState().doc);
       stop = startAutosave();
       // Not when an agent opened the editor: the person is working through the agent.
       if (!fresh && useAgent.getState().status === 'off' && !localStorage.getItem('facecast.onboarded')) {

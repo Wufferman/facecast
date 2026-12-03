@@ -94,6 +94,7 @@ Everything runs locally in the browser. Nothing is uploaded.
 
 **Workflow**
 - Undo and redo, keyboard shortcuts, first-run guide.
+- **History, like a git log:** the clock button in the top bar lists every change, newest first, with who made it (you, a connected agent, the AI setup dialog, or someone you watch on the network), when, and what changed. **Take back** undoes just that change and keeps everything done after it (like `git revert`; where you changed the same thing later, your later edit wins and is listed). **Go back here** makes the project exactly as it was then. Both are new entries, so nothing is lost. The history is kept with the autosave and survives a reload; opening another project starts a new one. **Save with history** (in the History panel) writes a `.facecast-history` file: open it, or drop it on the editor, and the history continues; sending a project over the network includes it too (a checkbox in *Share*). Plain `.facecast` saves and exports never include the history.
 - **Move and rotate handles** on objects (W / E / R switch move, rotate, scale; <kbd>Alt</kbd>+arrows nudge), over a **floor grid** with optional **snapping** (G / S). **Auto-key** (K) records keyframes while you drag, and the selected object's **motion path** is drawn in the viewport.
 - **Multi-monitor:** the Windows menu (top bar) moves the left panel, the Inspector or the Timeline into its own browser window. Put the timeline on a second screen and give the viewport the whole first one. Shortcuts and drags work in every window; closing a window docks the panel back.
 - **Works offline** after the first visit (installable web app); STEP files import in a background worker with a progress message.
@@ -184,6 +185,7 @@ copy-and-paste flow does the same: edits made after copying the prompt are kept 
 | `import_file`, `save_project`, `export_html`, `export_video` | Bring in models, audio, images and fonts from disk; save `.facecast`, a single-file HTML player, or MP4 / WebM / GIF |
 | `batch` | Run several of these in one call (e.g. patch, move, film, then a contact sheet) |
 | `undo` | Undo or redo |
+| `get_history`, `revert_change` | Read the history (who changed what, when) and take back one change, keeping later work, or go back to a version |
 
 Renders wait until models, fonts and media are ready, and work while the editor's tab is in the background.
 

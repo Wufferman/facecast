@@ -13,8 +13,13 @@ import { defaultParams, GENERATORS, isGenerator } from '../content/generators';
 
 interface DocState {
   doc: Doc;
-  /** Replace the whole document (load/new). Clears undo history. */
-  load(doc: Doc): void;
+  /**
+   * Replace the whole document (load/new). Clears undo history. keepHistory: the same project
+   * continues (restored autosave, live updates from someone you watch), so its history goes on.
+   */
+  load(doc: Doc, opts?: LoadOptions): void;
+  /** Replace the whole document as one undoable change (restoring a version). */
+  replace(doc: Doc): void;
   /** Apply an in-place edit to a deep copy of the document. */
   mutate(recipe: (d: Doc) => void): void;
   addSurface(parts: SurfacePart[], name?: string): string;
@@ -61,6 +66,14 @@ export function nextSurfaceName(doc: Doc): string {
   return `Surface ${i}`;
 }
 
+export interface LoadOptions {
+  keepHistory?: boolean;
+  /** What the history shows for this load ("Opened dock.facecast"). */
+  message?: string;
+}
+/** Told before a document is loaded (the history starts over or continues). */
+export const loadListeners = new Set<(doc: Doc, opts: LoadOptions) => void>();
+
 let lastSet = 0;
 /** The next change starts its own undo step (agent commands, applied AI answers), even right after another. */
 export const newUndoStep = () => void (lastSet = 0);
@@ -69,9 +82,13 @@ export const useDoc = create<DocState>()(
   temporal(
     (set, get) => ({
       doc: emptyDoc(),
-      load: (doc) => {
+      load: (doc, opts = {}) => {
+        for (const l of loadListeners) l(doc, opts);
         set({ doc });
         useDoc.temporal.getState().clear();
+      },
+      replace: (doc) => {
+        if (doc !== get().doc) set({ doc });
       },
       mutate: (recipe) => {
         const next = produce(get().doc, (d) => {

@@ -37,6 +37,7 @@ function ShareDialog({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState(share.name);
   const [address, setAddress] = useState('');
   const [link, setLink] = useState('');
+  const [withHistory, setWithHistory] = useState(true);
   const connected = agent.status === 'connected';
   const able = connected && agent.features.includes('share');
   useEffect(() => setName((n) => n || share.name), [share.name]);
@@ -142,10 +143,10 @@ function ShareDialog({ onClose }: { onClose: () => void }) {
                           {share.following?.id === p.id ? ' · you watch them' : share.followers.some((f) => f.peer === p.id) ? ' · watches you' : ''}
                         </span>
                       </span>
-                      <button className="btn small" onClick={() => run(sendProject(p.id, 'copy'))} title="They get their own copy" data-testid="share-send">
+                      <button className="btn small" onClick={() => run(sendProject(p.id, 'copy', undefined, withHistory))} title="They get their own copy" data-testid="share-send">
                         Send a copy
                       </button>
-                      <button className="btn small" onClick={() => run(sendProject(p.id, 'handover'))} title="They continue editing; you watch them work" data-testid="share-handover">
+                      <button className="btn small" onClick={() => run(sendProject(p.id, 'handover', undefined, withHistory))} title="They continue editing; you watch them work" data-testid="share-handover">
                         Hand over
                       </button>
                       <button className="btn small" disabled={busyWith(p.id)} onClick={() => run(requestFollow(p.id))} title="Watch them work, live" data-testid="share-follow">
@@ -154,6 +155,11 @@ function ShareDialog({ onClose }: { onClose: () => void }) {
                     </li>
                   ))}
                 </ul>
+                {share.peers.length > 0 && (
+                  <label className="switch-row small" title="They can see who changed what, and take back changes made before they got it">
+                    <input type="checkbox" checked={withHistory} onChange={(e) => setWithHistory(e.target.checked)} data-testid="share-with-history" /> Send the history with the project
+                  </label>
+                )}
                 {share.waiting.length > 0 && (
                   <p className="muted small">
                     Waiting for {share.waiting.map((w) => `${w.peer} (${w.kind === 'takeover' ? 'take over' : 'watch'})`).join(', ')}…

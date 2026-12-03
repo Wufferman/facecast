@@ -1705,3 +1705,125 @@ body.popout #popout-root {
   gap: 6px;
   padding: 4px 6px 10px;
 }
+
+/* ---------------------------------------------------------------- history */
+.history-dialog {
+  width: min(680px, 94vw);
+}
+.history-dialog header {
+  gap: 8px;
+}
+.history-dialog header .grow {
+  flex: 1;
+}
+.history-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.history-entry {
+  display: flex;
+  gap: 10px;
+  position: relative;
+  padding: 0 0 12px;
+}
+.history-entry::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 14px;
+  bottom: 0;
+  width: 2px;
+  background: var(--line-2);
+}
+.history-entry:last-child::before {
+  display: none;
+}
+.history-dot {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-top: 3px;
+  border-radius: 50%;
+  background: var(--muted);
+  border: 2px solid var(--panel);
+  box-shadow: 0 0 0 1px var(--line-2);
+  z-index: 1;
+}
+.history-dot.you { background: var(--accent); }
+.history-dot.agent { background: #b07cff; }
+.history-dot.ai { background: #f0a030; }
+.history-dot.person { background: #35c08a; }
+.history-entry.current .history-dot {
+  box-shadow: 0 0 0 3px #3d8bff55;
+}
+.history-body {
+  flex: 1;
+  min-width: 0;
+}
+.history-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.history-author {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: #ffffff12;
+}
+.history-author.agent { color: #c9a6ff; }
+.history-author.ai { color: #f5b955; }
+.history-author.person { color: #5ad6a2; }
+.history-msg {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.history-msg:disabled {
+  cursor: default;
+}
+.history-time {
+  flex: none;
+  font-size: 11px;
+  color: var(--muted);
+}
+.history-changes {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  font-size: 12px;
+  color: var(--muted);
+  max-height: 180px;
+  overflow: auto;
+}
+.history-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 4px;
+  min-height: 0;
+}
+.history-actions .btn {
+  font-size: 11px;
+  padding: 2px 8px;
+  opacity: 0.75;
+}
+.history-entry:hover .history-actions .btn {
+  opacity: 1;
+}
+.history-now {
+  font-size: 11px;
+  color: var(--accent);
+  font-weight: 600;
+}

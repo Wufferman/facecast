@@ -1189,6 +1189,10 @@ test('people on the same network send, hand over and watch projects through thei
     await bob.getByTestId('share-accept').click();
     await expect.poll(async () => (await doc(bob)).scene.color).toBe('#123456');
     expect((await doc(bob)).name).toBe('Launch film');
+    // Alice's history came along: Bob sees her edit, credited to her session, and where it came from.
+    const bobHistory = await bob.evaluate(async () => (await (window as any).__facecast.history()).useHistory.getState().commits.map((c: any) => c.message));
+    expect(bobHistory.at(-1)).toMatch(/^Received “Launch film” from Alice/);
+    expect(bobHistory.some((m: string) => m.includes('color'))).toBe(true);
 
     // Bob asks to watch; Alice allows; Bob sees her changes live.
     await bob.getByTestId('share-open').click();
@@ -1281,5 +1285,72 @@ test('text layers take font families, weights and styles, and fonts the user add
   const bytes: number[] = await page.evaluate(async () => Array.from(await (window as any).__facecast.saveBytes()));
   await page.evaluate(async (b) => (window as any).__facecast.loadBytes(new Uint8Array(b)), bytes);
   expect((await page.evaluate(() => (window as any).__facecast.doc())).assets.some((a: any) => a.id === fontAsset.id)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('history: changes by you and an agent can each be taken back, and the history survives a reload', async ({ page }) => {
+  const errors = await openApp(page);
+  const before = await page.evaluate(() => (window as any).__facecast.doc());
+  const surface = before.surfaces[0].name;
+  const layer = before.surfaces[0].layers[0].name;
+  // You lengthen the timeline; then an agent dims a layer.
+  await page.evaluate(() => (window as any).__facecast.store.getState().mutate((d: any) => void (d.timeline.duration = 13)));
+  await page.waitForTimeout(1700);
+  await page.evaluate(([s, l]) => (window as any).__facecast.agent('apply_setup', { patch: true, setup: { surfaces: { [s]: { layers: { [l]: { opacity: 0.25 } } } } } }), [surface, layer]);
+
+  await page.getByTestId('history-open').click();
+  const entries = page.getByTestId('history-entry');
+  await expect(entries).toHaveCount(3);
+  await expect(entries.nth(0)).toHaveAttribute('data-author', 'agent');
+  await expect(entries.nth(0)).toContainText('opacity');
+  await expect(entries.nth(1)).toHaveAttribute('data-author', 'you');
+  await expect(entries.nth(1)).toContainText('duration');
+  await expect(entries.nth(2)).toContainText('Opened');
+
+  // Take back your change: the agent's stays.
+  await entries.nth(1).getByTestId('history-revert').click();
+  let doc = await page.evaluate(() => (window as any).__facecast.doc());
+  expect(doc.timeline.duration).toBe(before.timeline.duration);
+  expect(doc.surfaces[0].layers[0].opacity).toBe(0.25);
+  await expect(entries).toHaveCount(4);
+  await expect(entries.nth(0)).toContainText('Took back');
+
+  // The agent reads the history and goes back to the start.
+  const h = await page.evaluate(() => (window as any).__facecast.agent('get_history', {}));
+  expect(h.result.entries.map((e: any) => e.author)).toEqual(['You', 'Agent (you)', 'You', 'facecast']);
+  await page.evaluate((id) => (window as any).__facecast.agent('revert_change', { id, mode: 'restore' }), h.result.entries[3].id);
+  doc = await page.evaluate(() => (window as any).__facecast.doc());
+  expect(doc.surfaces[0].layers[0].opacity).toBe(before.surfaces[0].layers[0].opacity);
+  await expect(entries).toHaveCount(5);
+  await expect(entries.nth(0)).toContainText('Restored');
+
+  // After a reload the history is still there.
+  await page.waitForTimeout(2500);
+  await page.evaluate(() => localStorage.setItem('facecast.onboarded', '1'));
+  await page.goto('./');
+  await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+  await page.getByTestId('history-open').click();
+  await expect(page.getByTestId('history-entry')).toHaveCount(5);
+  await expect(page.getByTestId('history-entry').nth(0)).toContainText('Restored');
+  await page.keyboard.press('Escape');
+
+  // A .facecast-history file brings the history along; a plain .facecast doesn't.
+  const counts = await page.evaluate(async () => {
+    const fc = (window as any).__facecast;
+    const H = await fc.history();
+    const withHistory = await fc.actions.projectBytes({ withHistory: true });
+    const plain = await fc.actions.projectBytes();
+    await fc.actions.loadSample('watch');
+    const fresh = H.useHistory.getState().commits.length;
+    await fc.loadBytes(withHistory);
+    const restored = H.useHistory.getState().commits.map((c: any) => c.message);
+    await fc.loadBytes(plain);
+    return { fresh, restored, plain: H.useHistory.getState().commits.length };
+  });
+  expect(counts.fresh).toBe(1);
+  expect(counts.restored).toHaveLength(6);
+  expect(counts.restored[4]).toContain('Restored');
+  expect(counts.restored[5]).toBe('Opened with its history');
+  expect(counts.plain).toBe(1);
   expect(errors).toEqual([]);
 });

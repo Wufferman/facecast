@@ -31,6 +31,8 @@ export function installTestApi() {
     loadBytes: (b: Uint8Array) => loadProjectBytes(b),
     /** Runs a local-agent command (what the MCP tools call), e.g. agent('render_frame', { time: 1 }). */
     agent: (method: string, params: Record<string, unknown> = {}) => import('./agent/commands').then((m) => m.runAgentCommand(method, params)),
+    /** The project history (state/history). */
+    history: () => import('./state/history'),
     pick: (meshKey: number, face: number, op: 'replace' | 'add' | 'remove' = 'replace', object?: string) => applyPick({ object, meshKey }, face, op),
   };
 }

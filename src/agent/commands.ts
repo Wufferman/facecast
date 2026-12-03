@@ -16,6 +16,7 @@ import { changedPaths, diffSetup, mergeNamed, rebaseSetup } from '../core/setupM
 import type { Doc } from '../types';
 import { beginCommand, commandLabel, endCommand } from './activity';
 import { freezeView } from '../three/viewFreeze';
+import { asAuthor, authorLabel, commitPending, restoreVersion, revertChange, useHistory } from '../state/history';
 
 type Params = Record<string, unknown>;
 /** Reports progress of a long command to the agent (done of total, optional message). */
@@ -419,7 +420,7 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
       A.setPublish({ domains: normalizeDomains(p.domains.map(String)) });
     }
     const viewOnly = typeof p.view_only === 'boolean' ? p.view_only : undefined;
-    const bytes = await A.projectBytes({ forViewer: !!p.for_viewer, viewOnly });
+    const bytes = await A.projectBytes({ forViewer: !!p.for_viewer, viewOnly, withHistory: !!p.with_history });
     return { result: { data: bytes }, note: `${(bytes.length / 1024).toFixed(0)} kB` };
   },
 
@@ -434,10 +435,41 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     else undo();
     return { result: { ok: true } };
   },
+
+  async get_history(p) {
+    commitPending();
+    const limit = Math.max(1, Math.min(300, Number(p.limit) || 30));
+    const commits = useHistory.getState().commits;
+    const list = commits
+      .slice(-limit)
+      .reverse()
+      .map((c, i) => ({
+        id: c.id,
+        when: new Date(c.at).toISOString(),
+        author: authorLabel(c.author) + (c.author.kind === 'agent' ? ' (you)' : ''),
+        message: c.message,
+        changes: c.changes.slice(0, 20),
+        ...(i === 0 ? { current: true } : {}),
+        ...(c.parent ? {} : { start: true }),
+      }));
+    return { result: { entries: list, total: commits.length }, note: `${list.length} of ${commits.length} entries` };
+  },
+
+  async revert_change(p) {
+    const id = String(p.id ?? '');
+    if (!id) throw new Error('Give the id of a history entry (see get_history).');
+    const who = { kind: 'agent' as const };
+    if (p.mode === 'restore') {
+      const r = restoreVersion(id, who);
+      return { result: { ok: true, message: r.message }, note: r.message };
+    }
+    const r = revertChange(id, who);
+    return { result: { ok: true, message: r.message, ...(r.conflicts.length ? { kept_later_edits: r.conflicts } : {}) }, note: r.message };
+  },
 };
 
 /** Commands that change the project or the view: the viewport holds still while they work. */
-const MUTATING = new Set(['apply_setup', 'set_object', 'add_sample', 'animate_insertion', 'camera_move', 'import_file', 'undo']);
+const MUTATING = new Set(['apply_setup', 'set_object', 'add_sample', 'animate_insertion', 'camera_move', 'import_file', 'undo', 'revert_change']);
 
 export async function runAgentCommand(method: string, params: Params, progress?: Progress): Promise<Out> {
   const h = handlers[method];
@@ -461,7 +493,8 @@ export async function runAgentCommand(method: string, params: Params, progress?:
     const release = MUTATING.has(method) && !params.dry_run ? freezeView() : () => undefined;
     let out: Out;
     try {
-      out = await h(params, progress);
+      // Changes the command makes are the agent's own entry in the history.
+      out = await asAuthor({ kind: 'agent', name: commandLabel(method, params) }, () => h(params, progress));
     } finally {
       release();
     }

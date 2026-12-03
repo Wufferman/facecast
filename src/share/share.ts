@@ -7,6 +7,7 @@
 import { create } from 'zustand';
 import { helperFetch, useAgent } from '../agent/bridge';
 import { useDoc } from '../state/store';
+import { asAuthor, asAuthorSync } from '../state/history';
 import { usePlayhead } from '../state/playhead';
 import { useUI } from '../state/ui';
 import type { Doc } from '../types';
@@ -96,10 +97,13 @@ export async function addPeer(address: string) {
 
 const peerName = (id: string) => useShare.getState().peers.find((p) => p.id === id)?.name ?? 'them';
 
-/** Sends the project: a copy, or handing it over (they continue editing, you watch). */
-export async function sendProject(peer: string, mode: 'copy' | 'handover', takeover?: string) {
+/**
+ * Sends the project: a copy, or handing it over (they continue editing, you watch). With
+ * `withHistory` it goes with its history, which continues on their side.
+ */
+export async function sendProject(peer: string, mode: 'copy' | 'handover', takeover?: string, withHistory = true) {
   const { projectBytes } = await import('../actions');
-  const bytes = await projectBytes();
+  const bytes = await projectBytes({ withHistory });
   const title = useDoc.getState().doc.name || 'Untitled';
   const q = new URLSearchParams({ peer, mode, title, ...(takeover ? { takeover } : {}) });
   await call(`/share/send?${q}`, undefined, bytes);
@@ -157,7 +161,7 @@ export async function onShareEvent(ev: Record<string, unknown>) {
       case 'open': {
         const { loadProjectBytes } = await import('../actions');
         const bytes = await fetchBytes(String(ev.key));
-        await loadProjectBytes(bytes);
+        await loadProjectBytes(bytes, { message: `Received “${String(ev.title)}” from ${String(ev.from)}` });
         lastLive = '';
         useUI.getState().set({ loading: null });
         toast(ev.mode === 'handover' ? `"${String(ev.title)}" is yours to edit now; ${String(ev.from)} watches.` : `Opened "${String(ev.title)}" from ${String(ev.from)}.`, 'success');
@@ -165,7 +169,9 @@ export async function onShareEvent(ev: Record<string, unknown>) {
       }
       case 'live-project': {
         const { loadProjectBytes } = await import('../actions');
-        await loadProjectBytes(await fetchBytes(String(ev.key)));
+        const bytes = await fetchBytes(String(ev.key));
+        const from = useShare.getState().following?.name ?? 'Someone';
+        await asAuthor({ kind: 'person', name: from }, () => loadProjectBytes(bytes, { keepHistory: true }));
         lastLive = '';
         syncPlayhead(Number(ev.time) || 0, !!ev.playing);
         break;
@@ -188,7 +194,9 @@ export async function onShareEvent(ev: Record<string, unknown>) {
 }
 
 function applyDoc(doc: Doc) {
-  useDoc.getState().load(doc);
+  const from = useShare.getState().following?.name ?? 'Someone';
+  // Their edits continue the history here, credited to them.
+  asAuthorSync({ kind: 'person', name: from }, () => useDoc.getState().load(doc, { keepHistory: true }));
   const ui = useUI.getState();
   if (ui.selectedSurfaceId && !doc.surfaces.some((s) => s.id === ui.selectedSurfaceId)) ui.selectSurface(doc.surfaces[0]?.id ?? null);
   if (ui.selectedObjectId && !doc.objects.some((o) => o.id === ui.selectedObjectId)) ui.set({ selectedObjectId: null });

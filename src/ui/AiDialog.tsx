@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useUI } from '../state/ui';
 import { newUndoStep, useDoc } from '../state/store';
+import { asAuthorSync } from '../state/history';
 import { engine } from '../three/engine';
 import { applySetup, buildPrompt, docToSetup, parseSetupText, type ApplyResult } from '../core/setup';
 import { rebaseSetup } from '../core/setupMerge';
@@ -97,9 +98,11 @@ export default function AiDialog() {
     const next = result.doc;
     // One undoable step of its own.
     newUndoStep();
-    useDoc.getState().mutate((d) => {
-      Object.assign(d, structuredClone(next));
-    });
+    asAuthorSync({ kind: 'ai' }, () =>
+      useDoc.getState().mutate((d) => {
+        Object.assign(d, structuredClone(next));
+      }),
+    );
     const sel = useUI.getState().selectedSurfaceId;
     if (sel && !next.surfaces.some((s) => s.id === sel)) useUI.getState().selectSurface(next.surfaces[0]?.id ?? null);
     toast('AI setup applied — press Ctrl+Z to undo', 'success');

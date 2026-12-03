@@ -458,7 +458,7 @@
     },
     {
       "name": "save_project",
-      "description": "Saves the project as a .facecast file at a local path. for_viewer makes the copy for <facecast-viewer> pages (soundtrack delivery and compression). view_only (with for_viewer) locks it: it plays in viewers, but facecast will not open it for editing; domains optionally limits the sites it plays on. Without view_only, the project's own setting (Export → Visitors get) applies. Keep an editable save too.",
+      "description": "Saves the project as a .facecast file at a local path. for_viewer makes the copy for <facecast-viewer> pages (soundtrack delivery and compression). view_only (with for_viewer) locks it: it plays in viewers, but facecast will not open it for editing; domains optionally limits the sites it plays on. Without view_only, the project's own setting (Export → Visitors get) applies. Keep an editable save too. with_history saves a .facecast-history file instead: the project plus its history (who changed what), which opens with that history; plain .facecast files never include it.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -476,6 +476,9 @@
             "items": {
               "type": "string"
             }
+          },
+          "with_history": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -619,6 +622,64 @@
       },
       "relay": {
         "command": "undo"
+      }
+    },
+    {
+      "name": "get_history",
+      "description": "Lists the project's history like a git log, newest first: each entry's id, time, author (the user, you the agent, the AI setup dialog, or someone on the network), message and what changed. Use the ids with revert_change.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300,
+            "description": "How many entries (default 30)."
+          }
+        }
+      },
+      "annotations": {
+        "title": "Read the history",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "relay": {
+        "command": "get_history"
+      }
+    },
+    {
+      "name": "revert_change",
+      "description": "Takes back one history entry. mode 'revert' (default) undoes just that entry's change and keeps everything done after it, like git revert (later edits to the same values win and are listed). mode 'restore' makes the whole project exactly as it was after that entry. Both add a new entry, so nothing is lost.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The entry id from get_history."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "revert",
+              "restore"
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "annotations": {
+        "title": "Take back a change",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "relay": {
+        "command": "revert_change"
       }
     }
   ]

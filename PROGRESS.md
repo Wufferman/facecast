@@ -65,6 +65,7 @@
 - **MCP updates:** the editor sends the server its tool list (`src/agent/tools.json`) on connect, so tools follow the editor without a reinstall (`notifications/tools/list_changed`); older servers get an update prompt in the Agent dialog and a one-time note to the agent. Server 0.4.0.
 - **Network sharing:** the facecast helper (`--helper`, or the MCP server in an agent app) finds people on the same network; send a copy, hand over (they edit, you watch live) or watch someone and take over. Consent for every offer and watch request, tokens per link, helper listens on the network only while sharing is on. Server 0.5.0.
 - **Typography:** 16 built-in families (system font stacks), Thin–Black weights, italic, case, letter spacing, line height, outline and shadow on Text, Label and UI mock; fonts by name in the setup format; installed fonts can be embedded (Local Font Access); variable fonts registered with their weight range; damaged font files reported.
+- **History:** a git-style log of every change with its author (you, agent, AI setup, someone on the network); take back one change while keeping later work (three-way merge by id), or restore a version; kept across reloads as patches; `get_history` and `revert_change` tools for agents; `.facecast-history` files (and network sends) carry the history, plain `.facecast` files don't.
 - **Tests:** 113 unit tests and 25 Playwright tests.
 
 ## Verified manually (headless Chromium, software WebGL)
