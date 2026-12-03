@@ -1,3 +1,4 @@
+import { SupportNote } from './Support';
 import { useEffect, useRef, useState } from 'react';
 import { useUI, type ExportTab } from '../state/ui';
 import { useDoc } from '../state/store';
@@ -32,6 +33,7 @@ interface Busy {
 
 function useBusy() {
   const [busy, setBusy] = useState<Busy | null>(null);
+  const [finished, setFinished] = useState(false);
   const toast = useUI((s) => s.toast);
   const run = async (label: string, total: number, fn: (signal: AbortSignal, progress: (d: number, t: number) => void) => Promise<void>) => {
     const controller = new AbortController();
@@ -40,6 +42,7 @@ function useBusy() {
     try {
       await fn(controller.signal, (done, t) => setBusy((b) => (b ? { ...b, done, total: t } : b)));
       toast(`${label} finished in ${((performance.now() - started) / 1000).toFixed(1)}s`, 'success');
+      setFinished(true);
     } catch (e) {
       if (e instanceof AbortedError || (e as Error).name === 'AbortError') toast('Export cancelled');
       else {
@@ -50,7 +53,7 @@ function useBusy() {
       setBusy(null);
     }
   };
-  return { busy, run };
+  return { busy, run, finished };
 }
 
 function ResolutionPicker({ presets, value, onChange, custom, setCustom }: { presets: Res[]; value: string; onChange: (v: string) => void; custom: [number, number]; setCustom: (v: [number, number]) => void }) {
@@ -412,7 +415,7 @@ const TABS: { id: ExportTab; label: string }[] = [
 export default function ExportDialog() {
   const tab = useUI((s) => s.exportOpen);
   const set = useUI((s) => s.set);
-  const { busy, run } = useBusy();
+  const { busy, run, finished } = useBusy();
   if (!tab) return null;
   const close = () => !busy && set({ exportOpen: null });
   return (
@@ -453,6 +456,7 @@ export default function ExportDialog() {
             {tab === '3d' && <ThreeDTab run={run} />}
             {tab === 'project' && <ProjectTab />}
         </div>
+        {finished && !busy && <SupportNote lead="Your export is ready. If facecast saved you some time," dismissible />}
       </div>
     </div>
   );

@@ -29,6 +29,9 @@
   th { color: var(--muted); font-weight: 600; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
   button.ctl { background: var(--panel); color: #e6e9f0; border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  .support { display: flex; align-items: center; gap: 16px; margin: 48px 0 16px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+  .support img { border-radius: 8px; flex: none; }
+  .support a { color: inherit; }
   #log { color: var(--muted); font-size: 13px; min-height: 1.5em; }
 </style>
 </head>
@@ -179,6 +182,10 @@
     <tr><td>CSS</td><td><code>--poster-color</code>, <code>--progress-bar-color</code>, <code>--progress-bar-height</code>; parts <code>default-poster</code>, <code>default-progress-bar</code>, <code>default-ar-button</code>, <code>default-interaction-prompt</code></td></tr>
   </table>
   <p>Not supported compared with model-viewer: AR through a separate system AR app (it needs a public GLB URL), variants, scene-graph material editing and STEP models.</p>
+  <footer class="support">
+    <img src="./support-qr.svg" width="88" height="88" alt="QR code for https://www.paypal.me/jeffstampe">
+    <p>facecast is free and open source (MIT). If it's useful to you, you can <a href="https://www.paypal.me/jeffstampe" target="_blank" rel="noreferrer">buy me a coffee</a> (PayPal) — scan the code with your phone or click the link. Thank you!</p>
+  </footer>
 </main>
 <script>
   const main = document.getElementById('main');

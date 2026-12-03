@@ -1,3 +1,4 @@
+import { SupportNote } from './Support';
 import { useEffect, useState } from 'react';
 import { PROFILES, useQuality } from '../three/quality';
 import { useUI } from '../state/ui';
@@ -249,7 +250,7 @@ export function HelpDialog() {
             <b>Animate.</b> Use ◆ buttons to keyframe properties, and “Add camera key” to save camera shots on the timeline.
           </li>
           <li>
-            <b>Or let an AI do it:</b> “AI setup” in the top bar writes a prompt for any AI chat assistant; paste its answer back to apply it.
+            <b>Or let an AI do it:</b> “AI setup” in the top bar writes a prompt for any AI chat assistant; paste its answer back to apply it. “Agent” connects an AI agent on your computer that edits the project directly (MCP).
           </li>
           <li>
             <b>Export</b> a movie (MP4/WebM/PNG sequence), stills, GIF loops, GLB or a self-contained HTML viewer.
@@ -269,6 +270,7 @@ export function HelpDialog() {
           </tbody>
         </table>
         <p className="muted small">Projects autosave in this browser. Use Save to download a portable .facecast file.</p>
+        <SupportNote lead="facecast is free and open source." />
       </div>
     </div>
   );

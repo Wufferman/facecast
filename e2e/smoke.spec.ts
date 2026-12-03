@@ -750,3 +750,35 @@ test('the Agent dialog builds a one-click MCP bundle (.mcpb) for this editor', a
   writeFileSync(join(tmpdir(), 'facecast-test.mcpb'), readFileSync(path));
   expect(errors).toEqual([]);
 });
+
+test('a quiet "buy me a coffee" note shows in Help and after an export, and can be hidden', async ({ page }) => {
+  const errors = await openApp(page);
+  // Help always has it, with a scannable QR on demand.
+  await page.keyboard.press('?');
+  const help = page.getByRole('dialog', { name: 'Help' });
+  if (!(await help.isVisible())) await page.getByTitle('Help & shortcuts').click();
+  await expect(help.getByTestId('support-link')).toHaveAttribute('href', 'https://www.paypal.me/jeffstampe');
+  await help.getByRole('button', { name: 'QR' }).click();
+  await expect(help.locator('.support-qr img')).toBeVisible();
+  expect(await help.locator('.support-qr img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
+  await page.keyboard.press('Escape');
+  if (await help.isVisible()) await help.getByLabel('Close').click();
+
+  // The export dialog only shows it once something has been exported.
+  await page.getByTestId('export-open').click();
+  await page.getByTestId('tab-image').click();
+  const dialog = page.getByTestId('export-dialog');
+  await expect(dialog.getByTestId('support-note')).toHaveCount(0);
+  const download = page.waitForEvent('download');
+  await page.getByTestId('render-still').click();
+  await download;
+  await expect(dialog.getByTestId('support-note')).toBeVisible();
+  await dialog.getByLabel("Don't show this again").click();
+  await expect(dialog.getByTestId('support-note')).toHaveCount(0);
+  const again = page.waitForEvent('download');
+  await page.getByTestId('render-still').click();
+  await again;
+  await page.waitForTimeout(300);
+  await expect(dialog.getByTestId('support-note')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

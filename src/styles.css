@@ -1421,3 +1421,13 @@ body.popout #popout-root {
 .agent-log li { padding: 3px 0; border-bottom: 1px solid #ffffff0d; }
 .agent-log li.err code { color: #ff8a8a; }
 .agent-manual { margin-top: 8px; } .agent-manual summary { cursor: pointer; color: var(--muted, #8b93a7); }
+
+/* "Buy me a coffee" */
+.support-note { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; padding: 8px 10px; border-top: 1px solid var(--line, #262b37); font-size: 12px; color: var(--muted, #8b93a7); }
+.support-note a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.support-note a:hover { color: #fff; }
+.support-note > span:nth-child(2) { flex: 1; min-width: 0; }
+.support-cup { font-size: 14px; }
+.support-hide { width: 22px; height: 22px; font-size: 15px; line-height: 1; }
+.support-qr { display: flex; flex-direction: column; align-items: center; gap: 4px; flex-basis: 100%; text-decoration: none !important; padding-top: 6px; }
+.support-qr img { border-radius: 10px; }

@@ -389,6 +389,13 @@ More background is in [DECISIONS.md](DECISIONS.md), and the build log in
 Issues and pull requests are welcome. Please run `npm run lint && npm run typecheck && npm test`
 before opening a PR. The core logic in `src/core` is designed to be tested without a browser.
 
+## Support
+
+facecast is free and open source. If it saves you time, you can
+[buy me a coffee](https://www.paypal.me/jeffstampe) (PayPal). Thank you!
+
+<img src="docs/support-qr.svg" width="120" alt="QR code for https://www.paypal.me/jeffstampe">
+
 ## License
 
 [MIT](LICENSE). The sample models are generated in code and are covered by the same license.
