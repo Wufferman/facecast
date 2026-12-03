@@ -26,13 +26,17 @@ interface AgentState {
   serverVersion: string | null;
   /** The connected server is older than the one this editor ships. */
   updateAvailable: boolean;
+  /** What the connected server can do (e.g. "share"). */
+  features: string[];
+  /** Started by an agent app ("mcp") or on its own ("helper"). */
+  mode: 'mcp' | 'helper' | null;
 }
 
-export const useAgent = create<AgentState>(() => ({ status: 'off', message: '', port: null, log: [], serverVersion: null, updateAvailable: false }));
+export const useAgent = create<AgentState>(() => ({ status: 'off', message: '', port: null, log: [], serverVersion: null, updateAvailable: false, features: [], mode: null }));
 
 const KEY = 'facecast.agent';
 /** What this editor can do beyond the basic bridge (the server says what it can do in /hello). */
-const FEATURES = ['blobs', 'progress'];
+const FEATURES = ['blobs', 'progress', 'share'];
 let session: { port: number; token: string; tab: string; abort: AbortController; features: Set<string> } | null = null;
 
 export function parsePairing(text: string): { port: number; token: string } | null {
@@ -70,7 +74,7 @@ export function disconnectAgent(message = '') {
   } catch {
     // ignore
   }
-  useAgent.setState({ status: 'off', message, port: null, serverVersion: null, updateAvailable: false });
+  useAgent.setState({ status: 'off', message, port: null, serverVersion: null, updateAvailable: false, features: [], mode: null });
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -94,7 +98,7 @@ export async function connectAgent(port: number, token: string) {
   let failures = 0;
   let hello = true;
   while (session === s) {
-    let cmd: { id: number; method: string; params: Record<string, unknown> } | null = null;
+    let cmd: { id: number; method: string; params: Record<string, unknown>; event?: Record<string, unknown> } | null = null;
     try {
       if (hello) {
         // (Re)claims the connection for this tab and learns what the server supports.
@@ -113,7 +117,15 @@ export async function connectAgent(port: number, token: string) {
         const updateAvailable = isNewer(MCP_SERVER_VERSION, serverVersion);
         // Servers from 0.4.0 take this editor's tool list, so tools stay current without a reinstall.
         if (s.features.has('catalog')) await sendTools(base, q, s.abort.signal);
-        useAgent.setState({ status: 'connected', message: 'An agent can now read and edit this project.', serverVersion, updateAvailable });
+        const mode = info.mode === 'helper' ? 'helper' : 'mcp';
+        useAgent.setState({
+          status: 'connected',
+          message: mode === 'helper' ? 'The facecast helper is connected (sharing on the network).' : 'An agent can now read and edit this project.',
+          serverVersion,
+          updateAvailable,
+          features: [...s.features],
+          mode,
+        });
         if (updateAvailable && !updateToastShown) {
           updateToastShown = true;
           const { useUI } = await import('../state/ui');
@@ -140,11 +152,25 @@ export async function connectAgent(port: number, token: string) {
       continue;
     }
     if (!cmd) continue;
+    if (cmd.event) {
+      // Not a command: news from the helper (people nearby, a project sent to you, live updates).
+      const ev = cmd.event;
+      void import('../share/share').then((m) => m.onShareEvent(ev));
+      continue;
+    }
     void run(s, base, q, cmd);
   }
 }
 
 let updateToastShown = false;
+
+/** A request to the connected helper (facecast-mcp), e.g. helperFetch('/share/state'). */
+export async function helperFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const s = session;
+  if (!s || useAgent.getState().status !== 'connected') throw new Error('The facecast helper is not connected.');
+  const url = `http://127.0.0.1:${s.port}${path}${path.includes('?') ? '&' : '?'}token=${encodeURIComponent(s.token)}&tab=${s.tab}`;
+  return fetch(url, { ...init, headers: { 'Content-Type': 'text/plain', ...(init.headers ?? {}) } });
+}
 
 /** Gives the server this editor's tools (see src/agent/tools.json). */
 async function sendTools(base: string, q: string, signal: AbortSignal) {

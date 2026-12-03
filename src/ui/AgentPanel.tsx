@@ -16,7 +16,7 @@ async function copy(text: string) {
   }
 }
 
-function Snippet({ text, testId }: { text: string; testId?: string }) {
+export function Snippet({ text, testId }: { text: string; testId?: string }) {
   return (
     <div className="agent-snippet">
       <pre data-testid={testId}>{text}</pre>
@@ -32,7 +32,8 @@ export function AgentButton() {
   const status = useAgent((s) => s.status);
   const update = useAgent((s) => s.updateAvailable);
   const [open, setOpen] = useState(false);
-  const label = status === 'connected' ? 'Agent connected' : status === 'connecting' ? 'Connecting…' : 'Agent';
+  const mode = useAgent((s) => s.mode);
+  const label = status === 'connected' ? (mode === 'helper' ? 'Helper connected' : 'Agent connected') : status === 'connecting' ? 'Connecting…' : 'Agent';
   return (
     <>
       <button className={`btn agent-btn ${status}`} onClick={() => setOpen(true)} title="Let a local AI agent (an MCP client) work directly in this editor" data-testid="agent-open">

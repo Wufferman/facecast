@@ -1126,3 +1126,113 @@ test("an older facecast-mcp takes the editor's current tools and offers an updat
     await mcp.stop();
   }
 });
+
+/** A facecast helper started on its own (--helper), as someone without an agent app would. */
+function startHelper(editorUrl: string, port: number, sharePort: number, discoveryPort = 47731) {
+  const proc = spawn(process.execPath, ['mcp/facecast-mcp.mjs', '--helper', '--no-open', '--url', editorUrl, '--port', String(port), '--share-port', String(sharePort), '--discovery-port', String(discoveryPort)], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, FACECAST_STATE_DIR: mkdtempSync(join(tmpdir(), 'facecast-helper-')) },
+  });
+  let out = '';
+  const link = new Promise<string>((resolve) =>
+    proc.stdout.on('data', (c: Buffer) => {
+      out += c.toString();
+      const m = /(http\S+#agent=\d+:\S+)/.exec(out);
+      if (m) resolve(m[1]);
+    }),
+  );
+  const stop = () =>
+    new Promise<void>((r) => {
+      if (proc.exitCode !== null) return r();
+      proc.once('exit', () => r());
+      proc.kill();
+    });
+  return { link, stop };
+}
+
+test('people on the same network send, hand over and watch projects through their helpers', async ({ page, browser, baseURL }) => {
+  test.setTimeout(150_000);
+  const alice = page;
+  const ctxB = await browser.newContext({ baseURL });
+  const bob = await ctxB.newPage();
+  const errors = [...(await openApp(alice)), ...(await openApp(bob))];
+  // Separate discovery ports: they can't find each other by themselves, so adding by address is tested.
+  const hA = startHelper(baseURL!, 47700, 47710, 47731);
+  const hB = startHelper(baseURL!, 47701, 47711, 47732);
+  const doc = (p: Page) => p.evaluate(() => (window as any).__facecast.doc());
+  const edit = (p: Page, fn: string) => p.evaluate((f) => (window as any).__facecast.store.getState().mutate(new Function('d', f) as any), fn);
+  try {
+    for (const [p, h, name] of [
+      [alice, hA, 'Alice'],
+      [bob, hB, 'Bob'],
+    ] as const) {
+      await p.goto(await h.link);
+      await expect(p.getByTestId('agent-open')).toContainText('Helper connected');
+      await p.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+      await p.getByTestId('share-open').click();
+      await p.getByTestId('share-name').fill(name);
+      await p.getByTestId('share-toggle').click();
+      await expect(p.getByTestId('share-toggle')).toBeChecked();
+      await expect(p.getByTestId('share-address')).toBeVisible();
+    }
+    // Bob adds Alice by address (some networks block discovery); Alice then sees Bob too.
+    await bob.getByTestId('share-add-address').fill('127.0.0.1:47710');
+    await bob.getByTestId('share-add').click();
+    await expect(bob.getByTestId('share-peers')).toContainText('Alice');
+    await expect(alice.getByTestId('share-peers')).toContainText('Bob');
+
+    // Alice sends Bob a copy; it opens once Bob accepts.
+    await edit(alice, "d.name = 'Launch film'; d.scene.color = '#123456';");
+    await alice.getByTestId('share-peers').locator('li', { hasText: 'Bob' }).getByTestId('share-send').click();
+    await bob.keyboard.press('Escape');
+    await expect(bob.getByTestId('share-inbox')).toContainText('Launch film');
+    await bob.getByTestId('share-accept').click();
+    await expect.poll(async () => (await doc(bob)).scene.color).toBe('#123456');
+    expect((await doc(bob)).name).toBe('Launch film');
+
+    // Bob asks to watch; Alice allows; Bob sees her changes live.
+    await bob.getByTestId('share-open').click();
+    await bob.getByTestId('share-peers').locator('li', { hasText: 'Alice' }).getByTestId('share-follow').click();
+    await bob.keyboard.press('Escape');
+    await alice.keyboard.press('Escape');
+    await expect(alice.getByTestId('share-inbox')).toContainText('Bob would like to watch');
+    await alice.getByTestId('share-allow').click();
+    await expect(bob.getByTestId('follow-banner')).toContainText('Alice');
+    await expect(alice.getByTestId('share-open')).toContainText('1 watching');
+    await edit(alice, 'd.timeline.duration = 8.5; d.surfaces[0].name = "Hero screen";');
+    await expect.poll(async () => (await doc(bob)).timeline.duration, { timeout: 15_000 }).toBe(8.5);
+    expect((await doc(bob)).surfaces[0].name).toBe('Hero screen');
+    // New media travels too (the whole project is sent once when assets change).
+    await alice.evaluate(async () => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 8;
+      const b = await new Promise<Blob>((r) => c.toBlob((x) => r(x!), 'image/png'));
+      await (window as any).__facecast.agent('import_file', { name: 'logo.png', data: new Uint8Array(await b.arrayBuffer()) });
+    });
+    const assets = (await doc(alice)).assets.length;
+    expect(assets).toBeGreaterThan(0);
+    await expect.poll(async () => (await doc(bob)).assets.length, { timeout: 20_000 }).toBe(assets);
+    const layers = (d: any) => d.surfaces.map((x: any) => x.layers.map((l: any) => `${l.name}:${l.assetId ?? ''}`));
+    expect(layers(await doc(bob))).toEqual(layers(await doc(alice)));
+    expect(layers(await doc(bob)).flat().join()).toContain('logo.png');
+
+    // Bob takes over: Alice hands over, and now watches Bob.
+    await bob.getByTestId('share-takeover').click();
+    await expect(alice.getByTestId('share-inbox')).toContainText('take over');
+    await alice.getByTestId('share-allow').click();
+    await expect(alice.getByTestId('follow-banner')).toContainText('Bob');
+    await expect(bob.getByTestId('follow-banner')).toHaveCount(0);
+    await edit(bob, "d.scene.color = '#654321';");
+    await expect.poll(async () => (await doc(alice)).scene.color, { timeout: 15_000 }).toBe('#654321');
+
+    // Alice stops watching: Bob's editor no longer has anyone watching.
+    await alice.getByTestId('share-unfollow').click();
+    await expect(alice.getByTestId('follow-banner')).toHaveCount(0);
+    await expect(bob.getByTestId('share-open')).toHaveText(/Share/);
+    expect(errors).toEqual([]);
+  } finally {
+    await hA.stop();
+    await hB.stop();
+    await ctxB.close();
+  }
+});

@@ -1,4 +1,5 @@
 import { SupportNote } from './Support';
+import { FollowBanner, ShareInbox } from './ShareDialog';
 import { hideDone, undoAgentSession, useAgentActivity } from '../agent/activity';
 import { useEffect, useState } from 'react';
 import { PROFILES, useQuality } from '../three/quality';
@@ -222,6 +223,8 @@ export function ViewportHUD() {
     <>
       <SceneButtons />
       <AgentActivityBadge />
+      <FollowBanner />
+      <ShareInbox />
       <PerfHUD />
       <GizmoBar />
       {count > 0 && (

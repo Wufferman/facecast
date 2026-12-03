@@ -512,3 +512,26 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   editor connects. `open_editor` and `batch` stay server code.
 - When the server is older than the one the editor ships, the editor shows an update prompt
   with the one-click bundle, and the server mentions it to the agent at most every 10 minutes.
+
+## Sharing on the local network
+
+- A web page can't accept connections, and an https page can't fetch plain-http addresses on the
+  network, so browsers can't find or reach each other on their own. Each computer runs the
+  facecast helper (the MCP server file, also usable on its own with `--helper`); the editor
+  talks to its own helper on 127.0.0.1 as before, and helpers talk to each other.
+- Chosen over browser-to-browser WebRTC (needs a public relay or swapping codes by hand every
+  session) and over a shared folder (not live, Chromium only). Nothing leaves the network.
+- Helpers find each other by a UDP announcement every 3 s (multicast and broadcast); people can
+  also be added by address, as many Wi-Fi networks block device-to-device discovery.
+- Consent first: an offer carries only a title and size; the data is fetched by the recipient's
+  helper with a secret made for that offer, only after they accept. Watching needs the other
+  person's OK, which issues a token for that link; stopping revokes it. The helper's network
+  port is open only while sharing is on, and refuses requests from web pages (an Origin header
+  or no `x-facecast` header), so a website can't spam or probe it.
+- Hand off + live follow rather than co-editing: one person edits at a time, so there are no
+  conflicting edits. Watchers get the project once, then the project JSON (no media) on each
+  change and the playhead; when media changes (a model or video is added) the whole project is
+  sent again. Taking over is the editor handing the project over in answer to the request, and
+  the previous editor then watches the new one. A watcher who is watched passes changes on.
+- Plain HTTP inside the network: simple and dependency-free. Encryption without a way to verify
+  the other side would not stop an attacker on the same network, so it is documented instead.

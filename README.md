@@ -212,6 +212,31 @@ Options: `--url <editor>` uses another copy of the editor (e.g. `npm run dev` at
 changes the first port tried (default 47621, or the one used last time), and `--state-dir` (or `FACECAST_STATE_DIR`)
 moves the pairing file.
 
+## Share with people on the same network
+
+Hand work to a colleague without saving and sending files. Each computer runs the small **facecast helper**,
+the same single file as the MCP server ([`mcp/facecast-mcp.mjs`](mcp/facecast-mcp.mjs), Node.js 18+):
+
+```bash
+node facecast-mcp.mjs --helper
+```
+
+It opens the editor with a link that connects it (if facecast already runs in your AI agent app, that works as
+the helper too). Then, under **Share** in the top bar, turn on *Visible on this network*:
+
+- **People nearby** appear by themselves (or add someone by the address their Share dialog shows, on networks
+  that block discovery).
+- **Send a copy:** they get the project with its models and media, once they accept.
+- **Hand over:** they continue editing and you watch their changes live, so one person can prepare while the
+  other finishes.
+- **Watch:** ask to see someone's project and changes live. While you watch, **Take over** asks them to hand it
+  to you, and the roles swap.
+
+Projects go straight from one computer to the other, never through the internet. Nothing is shared until the
+other person accepts, and a helper only listens on the network while sharing is on. Data travels unencrypted
+inside your network, so share on networks you trust. Options: `--share-port` (default 47640) and
+`--discovery-port` (UDP, default 47641).
+
 ## Embed on any website: `<facecast-viewer>`
 
 `facecast-viewer.min.js` is a drop-in web component in the spirit of `<model-viewer>`. Point it at a

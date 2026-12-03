@@ -1528,3 +1528,130 @@ body.popout #popout-root {
   background: var(--warn);
   margin-left: 2px;
 }
+
+/* ---------- sharing on the network */
+.share-btn.on {
+  border-color: #3ddc9766;
+}
+.share-count {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+}
+.share-me {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.share-me .switch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.share-me .grow {
+  flex: 1;
+  min-width: 140px;
+}
+.share-h {
+  font-size: 13px;
+  margin: 14px 0 6px;
+}
+.share-peers {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+}
+.share-peers li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid #ffffff0d;
+  flex-wrap: wrap;
+}
+.share-peers li.offline {
+  opacity: 0.5;
+}
+.share-peer-name {
+  flex: 1;
+  min-width: 120px;
+}
+.share-avatar {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #2b3347;
+  font-weight: 700;
+  font-size: 12px;
+}
+.share-warn {
+  padding: 10px 12px;
+  border-left: 3px solid var(--warn);
+  background: #ffb5470f;
+  border-radius: var(--radius);
+}
+.share-inbox {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(380px, calc(100% - 24px));
+}
+.share-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: #151a26f2;
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px #0009;
+  animation: agent-in 0.2s ease-out;
+}
+.share-card .row {
+  display: flex;
+  gap: 8px;
+}
+.follow-banner {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 24px);
+  padding: 6px 8px 6px 12px;
+  background: #0f1a1be6;
+  border: 1px solid #3ddc9780;
+  border-radius: 20px;
+  box-shadow: 0 6px 20px #0007;
+}
+.share-dot {
+  background: #3ddc97;
+}
+@media (max-width: 720px) {
+  .follow-banner {
+    left: 12px;
+    transform: none;
+    flex-wrap: wrap;
+    border-radius: 12px;
+  }
+}

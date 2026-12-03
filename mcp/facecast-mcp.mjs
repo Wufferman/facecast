@@ -5,6 +5,8 @@
  * frames to look at, import files and save projects.
  *
  * Zero dependencies; Node 18+.  Run:  node facecast-mcp.mjs [--url <editor url>] [--port <port>]
+ *   --helper   run without an agent app (prints a link to open the editor), e.g. for sharing
+ *              projects with people on the same network (see "sharing" below)
  *
  *  agent ⇄ (MCP over stdio) ⇄ this server ⇄ (HTTP on 127.0.0.1, pairing token) ⇄ editor tab
  *
@@ -21,13 +23,14 @@ import http from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { homedir } from 'node:os';
+import { homedir, hostname, networkInterfaces } from 'node:os';
+import dgram from 'node:dgram';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 /** What this server can do beyond the basic bridge; the editor says what it can do in /hello. */
-const FEATURES = ['blobs', 'progress', 'catalog'];
+const FEATURES = ['blobs', 'progress', 'catalog', 'share'];
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 // ---------------------------------------------------------------- options
@@ -38,6 +41,8 @@ const opt = (name, env, dflt) => {
 };
 const EDITOR_URL = new URL(opt('url', 'FACECAST_URL', 'https://wufferman.github.io/facecast/'));
 const log = (...a) => console.error('[facecast-mcp]', ...a);
+/** --helper: run without an agent app (sharing on the network, or to keep an editor connected). */
+const HELPER = argv.includes('--helper');
 
 // ---------------------------------------------------------------- pairing kept between runs
 const STATE_DIR = opt('state-dir', 'FACECAST_STATE_DIR', join(homedir(), '.facecast-mcp'));
@@ -174,7 +179,9 @@ const server = http.createServer((req, res) => {
     if (/^\d+\.\d+\.\d+$/.test(latest)) latestVersion = latest;
     for (const w of connectWaiters) w();
     log('editor connected');
-    return send(res, 200, { name: 'facecast-mcp', version: VERSION, features: FEATURES }, origin);
+    send(res, 200, { name: 'facecast-mcp', version: VERSION, features: FEATURES, mode: HELPER ? 'helper' : 'mcp' }, origin);
+    if (share.on) pushState();
+    return;
   }
   if (tab !== activeTab) return send(res, 409, { error: 'Another editor tab is connected to this agent.' }, origin);
   lastSeen = Date.now();
@@ -225,6 +232,7 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  if (url.pathname.startsWith('/share/') && (req.method === 'POST' || req.method === 'GET')) return void shareRoute(url, req, res, origin);
   // The editor's current tools: they replace the built-in list, and the client is told.
   if (url.pathname === '/tools' && req.method === 'POST') {
     void readBody(req).then((body) => {
@@ -357,6 +365,590 @@ function openInBrowser(url) {
     return true;
   } catch {
     return false;
+  }
+}
+
+// ---------------------------------------------------------------- sharing on the local network
+/*
+ * People on the same network can hand a project to each other and watch each other work.
+ * Off until turned on in the editor. Helpers find each other with a small UDP announcement
+ * (or are added by address) and talk HTTP on a network port. Nothing is readable without the
+ * other person's OK: an offer only carries a title, and its data can be fetched with a secret
+ * given to that one recipient; watching someone needs their OK and a token they issue.
+ * Requests from web pages (with an Origin header, or without the x-facecast header) are refused.
+ */
+const SHARE_PORT = Number(opt('share-port', 'FACECAST_SHARE_PORT', '47640'));
+const DISCOVERY_PORT = Number(opt('discovery-port', 'FACECAST_DISCOVERY_PORT', '47641'));
+const MULTICAST = '239.255.71.64';
+const SHARE_FILE = join(STATE_DIR, 'share.json');
+const id16 = () => randomBytes(12).toString('base64url');
+const str = (v, max = 80) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const share = (() => {
+  let s = {};
+  try {
+    s = JSON.parse(readFileSync(SHARE_FILE, 'utf8')) ?? {};
+  } catch {
+    // first run
+  }
+  return {
+    on: false,
+    id: typeof s.id === 'string' && s.id.length >= 12 ? s.id : id16(),
+    name: str(s.name) || str(hostname().replace(/\.local$/, '')) || 'facecast',
+    lan: null,
+    lanPort: 0,
+    udp: null,
+    timer: null,
+    peers: new Map(), // id → { id, name, host, port, version, seen, manual }
+    outOffers: new Map(), // offerId → { to, data, secret, mode, title, expires }
+    inOffers: new Map(), // offerId → { from, title, size, mode, secret }
+    requests: new Map(), // requestId → { from, kind: 'follow' | 'takeover', secret, token? }
+    mine: new Map(), // requestId → { peer, kind, secret }
+    followers: new Map(), // token → { peer }
+    following: null, // { peer, token, abort, v, pv }
+    live: { v: 0, pv: 0, doc: null, project: null, time: 0, playing: false, title: '' },
+    liveWaiters: new Set(),
+  };
+})();
+
+function saveShare() {
+  try {
+    mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
+    writeFileSync(SHARE_FILE, JSON.stringify({ id: share.id, name: share.name }), { mode: 0o600 });
+  } catch {
+    // not essential
+  }
+}
+
+/** Events for the editor tab, delivered with its commands. Only the latest state/live is kept. */
+function emit(ev) {
+  if (!editorFeatures.has('share')) return;
+  if (ev.type === 'state' || ev.type === 'live') {
+    const i = queue.findIndex((q) => q.event?.type === ev.type);
+    if (i >= 0) queue.splice(i, 1);
+  }
+  queue.push({ event: ev });
+  flush();
+}
+
+function lanAddresses() {
+  const out = [];
+  for (const list of Object.values(networkInterfaces())) {
+    for (const a of list ?? []) {
+      if (a.family !== 'IPv4' && a.family !== 4) continue;
+      if (a.internal) continue;
+      const ip = a.address.split('.').map(Number);
+      const mask = a.netmask.split('.').map(Number);
+      out.push({ address: a.address, broadcast: ip.map((b, i) => (b | (~mask[i] & 255)) & 255).join('.') });
+    }
+  }
+  return out;
+}
+
+const online = (p) => p.manual || Date.now() - p.seen < 12_000;
+function shareState() {
+  const peer = (p) => ({ id: p.id, name: p.name, address: `${p.host}:${p.port}`, version: p.version, online: online(p) });
+  return {
+    type: 'state',
+    on: share.on,
+    id: share.id,
+    name: share.name,
+    addresses: share.on ? lanAddresses().map((a) => `${a.address}:${share.lanPort}`) : [],
+    peers: [...share.peers.values()].filter((p) => online(p) || share.following?.peer === p).map(peer),
+    incoming: [...share.inOffers].map(([id, o]) => ({ id, from: o.from.name, title: o.title, size: o.size, mode: o.mode })),
+    requests: [...share.requests].map(([id, r]) => ({ id, from: r.from.name, kind: r.kind })),
+    followers: [...share.followers].map(([token, f]) => ({ id: token.slice(0, 8), peer: f.peer.id, name: f.peer.name })),
+    following: share.following ? { id: share.following.peer.id, name: share.following.peer.name } : null,
+    waiting: [...share.mine.values()].map((m) => ({ peer: m.peer.name, kind: m.kind })),
+  };
+}
+const pushState = () => emit(shareState());
+const notice = (text, kind = 'info') => emit({ type: 'notice', text, kind });
+
+const hostOf = (addr) => {
+  const a = String(addr ?? '').replace(/^::ffff:/, '');
+  return a.includes(':') ? `[${a}]` : a;
+};
+
+function upsertPeer(info, host, manual = false) {
+  const id = str(info?.id, 40);
+  const port = Number(info?.port);
+  if (!id || id === share.id || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+  let p = share.peers.get(id);
+  const fresh = !p || p.host !== host || p.port !== port || p.name !== str(info.name);
+  if (!p) {
+    if (share.peers.size >= 64) return null;
+    p = { id };
+    share.peers.set(id, p);
+  }
+  Object.assign(p, { name: str(info.name) || 'someone', host, port, version: str(info.version, 16), seen: Date.now() });
+  if (manual) p.manual = true;
+  if (fresh) pushState();
+  return p;
+}
+
+/** A request to another helper (JSON in, JSON or bytes out). */
+async function peerFetch(peer, path, { method = 'GET', body, timeout = 10_000, signal } = {}) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeout);
+  const stop = () => ctrl.abort();
+  signal?.addEventListener('abort', stop);
+  try {
+    return await fetch(`http://${peer.host}:${peer.port}${path}`, {
+      method,
+      headers: { 'x-facecast': '1', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: ctrl.signal,
+    });
+  } finally {
+    clearTimeout(t);
+    signal?.removeEventListener('abort', stop);
+  }
+}
+const me = () => ({ id: share.id, name: share.name, port: share.lanPort, version: VERSION });
+
+function announce(bye = false) {
+  if (!share.udp) return;
+  const msg = Buffer.from(JSON.stringify({ facecast: 'share', ...me(), ...(bye ? { bye: true } : {}) }));
+  const targets = new Set([MULTICAST, '255.255.255.255', '127.0.0.1', ...lanAddresses().map((a) => a.broadcast)]);
+  for (const t of targets) share.udp.send(msg, DISCOVERY_PORT, t, () => undefined);
+  // Forget people who went quiet.
+  let gone = false;
+  for (const [id, p] of share.peers) {
+    if (!online(p) && share.following?.peer !== p && Date.now() - p.seen > 60_000) {
+      share.peers.delete(id);
+      gone = true;
+    }
+  }
+  if (gone) pushState();
+}
+
+function onAnnounce(buf, rinfo) {
+  let m;
+  try {
+    m = JSON.parse(buf.toString('utf8'));
+  } catch {
+    return;
+  }
+  if (m?.facecast !== 'share' || m.id === share.id) return;
+  if (m.bye) {
+    const p = share.peers.get(m.id);
+    if (p && !p.manual) {
+      p.seen = 0;
+      pushState();
+    }
+    return;
+  }
+  upsertPeer(m, hostOf(rinfo.address));
+}
+
+function listenOn(srv, p, host, tries = 20) {
+  return new Promise((ok, fail) => {
+    const onError = (e) => {
+      srv.off('listening', onListening);
+      if (e.code === 'EADDRINUSE' && tries > 1) ok(listenOn(srv, p + 1, host, tries - 1));
+      else fail(e);
+    };
+    const onListening = () => {
+      srv.off('error', onError);
+      ok(srv.address().port);
+    };
+    srv.once('error', onError);
+    srv.once('listening', onListening);
+    srv.listen(p, host);
+  });
+}
+
+async function startShare(name) {
+  if (str(name)) share.name = str(name);
+  saveShare();
+  if (share.on) {
+    announce();
+    return pushState();
+  }
+  share.lan = http.createServer((req, res) => void lanHandler(req, res).catch((e) => send(res, 500, { error: e.message })));
+  share.lanPort = await listenOn(share.lan, SHARE_PORT, '0.0.0.0');
+  try {
+    const udp = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+    udp.on('message', onAnnounce);
+    await new Promise((ok, fail) => {
+      udp.once('error', fail);
+      udp.bind(DISCOVERY_PORT, () => {
+        udp.off('error', fail);
+        ok();
+      });
+    });
+    udp.on('error', (e) => log('discovery:', e.message));
+    udp.setBroadcast(true);
+    try {
+      udp.addMembership(MULTICAST);
+      udp.setMulticastLoopback(true);
+    } catch {
+      // no multicast here: broadcast still works
+    }
+    share.udp = udp;
+  } catch (e) {
+    log(`network discovery is off (${e.message}); people can still be added by address`);
+  }
+  share.on = true;
+  share.timer = setInterval(() => announce(), 3000);
+  announce();
+  log(`sharing on the network as "${share.name}" on port ${share.lanPort}`);
+  pushState();
+}
+
+function stopShare() {
+  if (!share.on) return pushState();
+  announce(true);
+  clearInterval(share.timer);
+  share.udp?.close();
+  share.udp = null;
+  stopFollowing();
+  share.lan?.closeAllConnections?.();
+  share.lan?.close();
+  share.lan = null;
+  share.on = false;
+  for (const w of share.liveWaiters) w();
+  for (const m of [share.outOffers, share.inOffers, share.requests, share.mine, share.followers]) m.clear();
+  share.live = { v: 0, pv: 0, doc: null, project: null, time: 0, playing: false, title: '' };
+  pushState();
+}
+
+function stopFollowing(reason) {
+  const f = share.following;
+  if (!f) return;
+  share.following = null;
+  f.abort.abort();
+  void peerFetch(f.peer, '/peer/unfollow', { method: 'POST', body: { token: f.token } }).catch(() => undefined);
+  if (reason) notice(reason);
+  emit({ type: 'follow-ended' });
+  pushState();
+}
+
+function startFollowing(peer, token) {
+  if (share.following) stopFollowing();
+  const f = { peer, token, abort: new AbortController(), v: 0, pv: 0 };
+  share.following = f;
+  pushState();
+  void (async () => {
+    let fails = 0;
+    while (share.following === f) {
+      try {
+        const r = await peerFetch(peer, `/peer/live?token=${encodeURIComponent(token)}&since=${f.v}`, { timeout: 35_000, signal: f.abort.signal });
+        if (share.following !== f) return;
+        if (r.status === 204) {
+          fails = 0;
+          continue;
+        }
+        if (r.status === 403 || r.status === 410) return stopFollowing(`${peer.name} stopped sharing with you.`);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const m = await r.json();
+        fails = 0;
+        if (m.pv && m.pv !== f.pv) {
+          const pr = await peerFetch(peer, `/peer/live-project?token=${encodeURIComponent(token)}`, { timeout: 300_000, signal: f.abort.signal });
+          if (!pr.ok) throw new Error(`HTTP ${pr.status}`);
+          const key = `share-${id16()}`;
+          putOut(key, Buffer.from(await pr.arrayBuffer()));
+          f.pv = m.pv;
+          emit({ type: 'live-project', key, time: m.time, playing: m.playing, title: m.title, from: peer.name });
+        }
+        if (share.following !== f) return;
+        emit({ type: 'live', doc: m.doc ?? null, time: m.time, playing: m.playing, from: peer.name });
+        f.v = m.v;
+      } catch {
+        if (share.following !== f) return;
+        if (++fails > 6) return stopFollowing(`Lost the connection to ${peer.name}.`);
+        await sleep(500 * fails);
+      }
+    }
+  })();
+}
+
+/** Bytes the editor fetches once (projects received from others); dropped after a while. */
+function putOut(key, data) {
+  outBlobs.set(key, data);
+  setTimeout(() => outBlobs.delete(key), 10 * 60_000).unref?.();
+}
+
+const readJson = async (req, max = 64 * 1024) => {
+  const chunks = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > max) throw Object.assign(new Error('too large'), { status: 413 });
+    chunks.push(c);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+};
+
+/** Requests from other people's helpers. */
+async function lanHandler(req, res) {
+  if (req.headers.origin || req.headers['x-facecast'] !== '1') return send(res, 403, { error: 'not a facecast helper' });
+  const url = new URL(req.url ?? '/', 'http://x');
+  const host = hostOf(req.socket.remoteAddress);
+  const q = (k) => url.searchParams.get(k) ?? '';
+  const body = req.method === 'POST' ? await readJson(req) : {};
+  const from = body.from ? upsertPeer(body.from, host) : null;
+  switch (url.pathname) {
+    case '/peer/info':
+      return send(res, 200, { facecast: 'share', ...me() });
+    case '/peer/hello':
+      upsertPeer(body, host);
+      return send(res, 200, { facecast: 'share', ...me() });
+    case '/peer/offer': {
+      if (!from) return send(res, 400, { error: 'who are you?' });
+      const offerId = str(body.offerId, 40);
+      if (!offerId || share.inOffers.size >= 10) return send(res, 429, { error: 'busy' });
+      const offer = { from, title: str(body.title) || 'a project', size: Number(body.size) || 0, mode: body.mode === 'handover' ? 'handover' : 'copy', secret: str(body.secret, 64) };
+      // The answer to our own "may I take over?": no need to ask again.
+      const mine = share.mine.get(str(body.takeover, 40));
+      if (mine && mine.kind === 'takeover' && mine.peer.id === from.id) {
+        share.mine.delete(str(body.takeover, 40));
+        send(res, 202, {});
+        return acceptOffer(offerId, offer);
+      }
+      share.inOffers.set(offerId, offer);
+      pushState();
+      return send(res, 202, {});
+    }
+    case '/peer/offer-data': {
+      const o = share.outOffers.get(q('offer'));
+      if (!o || o.secret !== q('secret')) return send(res, 404, { error: 'gone' });
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': o.data.length });
+      return res.end(o.data);
+    }
+    case '/peer/offer-answer': {
+      const o = share.outOffers.get(str(body.offerId, 40));
+      if (!o || o.secret !== str(body.secret, 64)) return send(res, 404, { error: 'gone' });
+      share.outOffers.delete(str(body.offerId, 40));
+      send(res, 204);
+      if (!body.accept) return notice(`${o.to.name} declined "${o.title}".`);
+      notice(o.mode === 'handover' ? `${o.to.name} took over "${o.title}". You now watch them work.` : `${o.to.name} opened "${o.title}".`, 'success');
+      if (o.mode === 'handover' && typeof body.token === 'string') {
+        // The one who took over issued a token: watch them work from now on.
+        startFollowing(o.to, str(body.token, 64));
+      }
+      return pushState();
+    }
+    case '/peer/follow-request':
+    case '/peer/takeover': {
+      if (!from) return send(res, 400, { error: 'who are you?' });
+      const kind = url.pathname === '/peer/takeover' ? 'takeover' : 'follow';
+      if (kind === 'takeover' && ![...share.followers.values()].some((f) => f.peer === from)) return send(res, 403, { error: 'not watching' });
+      const requestId = str(body.requestId, 40);
+      if (!requestId || share.requests.size >= 10) return send(res, 429, { error: 'busy' });
+      share.requests.set(requestId, { from, kind, secret: str(body.secret, 64) });
+      pushState();
+      return send(res, 202, {});
+    }
+    case '/peer/follow-answer': {
+      const m = share.mine.get(str(body.requestId, 40));
+      if (!m || m.secret !== str(body.secret, 64)) return send(res, 404, { error: 'gone' });
+      share.mine.delete(str(body.requestId, 40));
+      send(res, 204);
+      if (!body.accept) {
+        notice(m.kind === 'takeover' ? `${m.peer.name} keeps editing for now.` : `${m.peer.name} declined.`);
+        return pushState();
+      }
+      return startFollowing(m.peer, str(body.token, 64));
+    }
+    case '/peer/live': {
+      const f = share.followers.get(q('token'));
+      if (!f) return send(res, 410, { error: 'not shared' });
+      const since = Number(q('since')) || 0;
+      if (share.live.v <= since) {
+        await new Promise((ok) => {
+          const done = () => {
+            clearTimeout(t);
+            share.liveWaiters.delete(done);
+            ok();
+          };
+          const t = setTimeout(done, 20_000);
+          share.liveWaiters.add(done);
+          req.on('close', done);
+        });
+        if (!share.followers.has(q('token'))) return send(res, 410, { error: 'not shared' });
+        if (share.live.v <= since) return send(res, 204);
+      }
+      const l = share.live;
+      return send(res, 200, { v: l.v, pv: l.pv, doc: l.doc, time: l.time, playing: l.playing, title: l.title });
+    }
+    case '/peer/live-project': {
+      if (!share.followers.has(q('token')) || !share.live.project) return send(res, 410, { error: 'not shared' });
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': share.live.project.length });
+      return res.end(share.live.project);
+    }
+    case '/peer/unfollow':
+      if (share.followers.delete(str(body.token, 64))) pushState();
+      return send(res, 204);
+    default:
+      return send(res, 404, { error: 'not found' });
+  }
+}
+
+async function acceptOffer(offerId, o) {
+  try {
+    const r = await peerFetch(o.from, `/peer/offer-data?offer=${encodeURIComponent(offerId)}&secret=${encodeURIComponent(o.secret)}`, { timeout: 600_000 });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const key = `share-${id16()}`;
+    putOut(key, Buffer.from(await r.arrayBuffer()));
+    // Handing over: the sender watches us from now on.
+    let token;
+    if (o.mode === 'handover') {
+      token = id16() + id16();
+      share.followers.set(token, { peer: o.from });
+      if (share.following?.peer === o.from) {
+        share.following.abort.abort();
+        share.following = null;
+      }
+    }
+    await peerFetch(o.from, '/peer/offer-answer', { method: 'POST', body: { from: me(), offerId, secret: o.secret, accept: true, token } });
+    emit({ type: 'open', key, title: o.title, mode: o.mode, from: o.from.name });
+  } catch (e) {
+    notice(`Could not receive "${o.title}" from ${o.from.name}: ${e.message}`, 'error');
+  }
+  pushState();
+}
+
+/** "192.168.1.20:47640", "host.local", "[fe80::1]:47640" or "fe80::1" → { host, port }. */
+function parseAddress(text) {
+  let m = /^\[([0-9a-fA-F:.%\w]+)\](?::(\d{1,5}))?$/.exec(text);
+  if (m) return { host: `[${m[1]}]`, port: Number(m[2] ?? SHARE_PORT) };
+  m = /^([A-Za-z0-9.-]+)(?::(\d{1,5}))?$/.exec(text);
+  if (m) return { host: m[1], port: Number(m[2] ?? SHARE_PORT) };
+  if (/^[0-9a-fA-F:]+$/.test(text) && text.includes(':')) return { host: `[${text}]`, port: SHARE_PORT };
+  return null;
+}
+
+/** Requests from this computer's editor tab (already checked: token, origin, tab). */
+async function shareRoute(url, req, res, origin) {
+  const ok = (body = {}) => send(res, 200, body, origin);
+  const fail = (status, error) => send(res, status, { error }, origin);
+  const q = (k) => url.searchParams.get(k) ?? '';
+  const peerById = (id) => share.peers.get(String(id));
+  try {
+    switch (url.pathname) {
+      case '/share/state':
+        return ok(shareState());
+      case '/share/config': {
+        const b = await readJson(req);
+        if (b.on) await startShare(b.name);
+        else stopShare();
+        return ok(shareState());
+      }
+      case '/share/add': {
+        if (!share.on) return fail(409, 'Turn sharing on first.');
+        const b = await readJson(req);
+        const target = parseAddress(str(b.address, 100));
+        if (!target) return fail(400, 'Use an address like 192.168.1.20:47640.');
+        const r = await peerFetch(target, '/peer/hello', { method: 'POST', body: me(), timeout: 5000 }).catch(() => null);
+        const info = r?.ok ? await r.json() : null;
+        if (info?.facecast !== 'share') return fail(404, `No facecast helper with sharing on at ${target.host}:${target.port}.`);
+        const p = upsertPeer(info, target.host, true);
+        if (!p) return fail(400, 'That is this computer.');
+        return ok(shareState());
+      }
+      case '/share/send': {
+        const to = peerById(q('peer'));
+        if (!to) return fail(404, 'That person is no longer nearby.');
+        const data = await readBody(req);
+        const offerId = id16();
+        const secret = id16() + id16();
+        const mode = q('mode') === 'handover' ? 'handover' : 'copy';
+        const title = str(q('title')) || 'a project';
+        share.outOffers.set(offerId, { to, data, secret, mode, title });
+        setTimeout(() => share.outOffers.delete(offerId), 15 * 60_000).unref?.();
+        const r = await peerFetch(to, '/peer/offer', { method: 'POST', body: { from: me(), offerId, secret, mode, title, size: data.length, takeover: q('takeover') || undefined } }).catch(() => null);
+        if (!r || r.status !== 202) {
+          share.outOffers.delete(offerId);
+          return fail(502, `${to.name} did not take the offer${r ? ` (HTTP ${r.status})` : ''}.`);
+        }
+        return ok({ sent: true });
+      }
+      case '/share/answer': {
+        const b = await readJson(req);
+        const o = share.inOffers.get(str(b.id, 40));
+        if (!o) return fail(404, 'That offer is gone.');
+        share.inOffers.delete(str(b.id, 40));
+        if (b.accept) void acceptOffer(str(b.id, 40), o);
+        else {
+          void peerFetch(o.from, '/peer/offer-answer', { method: 'POST', body: { from: me(), offerId: str(b.id, 40), secret: o.secret, accept: false } }).catch(() => undefined);
+          pushState();
+        }
+        return ok();
+      }
+      case '/share/follow':
+      case '/share/takeover': {
+        const b = await readJson(req);
+        const kind = url.pathname === '/share/takeover' ? 'takeover' : 'follow';
+        const peer = kind === 'takeover' ? share.following?.peer : peerById(b.peer);
+        if (!peer) return fail(404, kind === 'takeover' ? 'You are not watching anyone.' : 'That person is no longer nearby.');
+        const requestId = id16();
+        const secret = id16() + id16();
+        const r = await peerFetch(peer, kind === 'takeover' ? '/peer/takeover' : '/peer/follow-request', { method: 'POST', body: { from: me(), requestId, secret } }).catch(() => null);
+        if (!r || r.status !== 202) return fail(502, `${peer.name} could not be asked${r ? ` (HTTP ${r.status})` : ''}.`);
+        share.mine.set(requestId, { peer, kind, secret });
+        pushState();
+        return ok();
+      }
+      case '/share/request-answer': {
+        const b = await readJson(req);
+        const id = str(b.id, 40);
+        const r = share.requests.get(id);
+        if (!r) return fail(404, 'That request is gone.');
+        share.requests.delete(id);
+        let token;
+        if (b.accept && r.kind === 'follow') {
+          token = id16() + id16();
+          share.followers.set(token, { peer: r.from });
+        }
+        // A take-over is answered by handing the project over (the editor sends it with takeover=id).
+        if (!(b.accept && r.kind === 'takeover')) {
+          await peerFetch(r.from, '/peer/follow-answer', { method: 'POST', body: { from: me(), requestId: id, secret: r.secret, accept: !!b.accept, token } }).catch(() => undefined);
+        }
+        pushState();
+        return ok({ takeover: b.accept && r.kind === 'takeover' ? { peer: r.from.id, requestId: id } : null });
+      }
+      case '/share/unfollow':
+        stopFollowing();
+        return ok();
+      case '/share/stop-follower': {
+        const b = await readJson(req);
+        for (const [token, f] of share.followers) if (token.startsWith(str(b.id, 16))) share.followers.delete(token);
+        for (const w of share.liveWaiters) w();
+        pushState();
+        return ok();
+      }
+      case '/share/live': {
+        // The current project as JSON (no media), with the playhead: for those watching.
+        const b = await readJson(req, 16 * 1024 * 1024);
+        const l = share.live;
+        if (typeof b.doc === 'string') l.doc = b.doc;
+        l.time = Number(b.time) || 0;
+        l.playing = !!b.playing;
+        l.title = str(b.title);
+        l.v++;
+        for (const w of share.liveWaiters) w();
+        return ok({ watching: share.followers.size });
+      }
+      case '/share/live-project': {
+        // The whole project with its media, when that changed (a model or video was added).
+        const l = share.live;
+        l.project = await readBody(req);
+        l.doc = null;
+        l.time = Number(q('time')) || 0;
+        l.playing = q('playing') === '1';
+        l.title = str(q('title'));
+        l.pv = ++l.v;
+        for (const w of share.liveWaiters) w();
+        return ok({ watching: share.followers.size });
+      }
+      default:
+        return fail(404, 'not found');
+    }
+  } catch (e) {
+    return fail(e.status ?? 500, e.message);
   }
 }
 
@@ -1225,9 +1817,19 @@ port = await listen(FIRST_PORT);
 savePairing();
 log(`bridge on http://127.0.0.1:${port} for ${EDITOR_URL.origin}`);
 
+if (HELPER) {
+  const link = pairingUrl();
+  console.log(`facecast helper ${VERSION} is running. Open the editor with this link (once; it reconnects by itself later):\n${link}\nStop it with Ctrl+C.`);
+  if (!argv.includes('--no-open')) openInBrowser(link);
+  process.on('SIGINT', () => {
+    stopShare();
+    setTimeout(() => process.exit(0), 100);
+  });
+}
+
 let buffer = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', (chunk) => {
+if (!HELPER) process.stdin.setEncoding('utf8');
+if (!HELPER) process.stdin.on('data', (chunk) => {
   buffer += chunk;
   let nl;
   while ((nl = buffer.indexOf('\n')) >= 0) {
@@ -1244,4 +1846,4 @@ process.stdin.on('data', (chunk) => {
     void handle(msg);
   }
 });
-process.stdin.on('end', () => process.exit(0));
+if (!HELPER) process.stdin.on('end', () => process.exit(0));
