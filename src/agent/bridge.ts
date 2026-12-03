@@ -6,6 +6,7 @@
  * waits and reconnects by itself. Large data goes as raw bytes; long commands report progress.
  */
 import { create } from 'zustand';
+import { MCP_SERVER_VERSION, isNewer } from './version';
 
 export type AgentStatus = 'off' | 'connecting' | 'connected' | 'error';
 
@@ -21,9 +22,13 @@ interface AgentState {
   message: string;
   port: number | null;
   log: AgentLogEntry[];
+  /** Version of the connected facecast-mcp. */
+  serverVersion: string | null;
+  /** The connected server is older than the one this editor ships. */
+  updateAvailable: boolean;
 }
 
-export const useAgent = create<AgentState>(() => ({ status: 'off', message: '', port: null, log: [] }));
+export const useAgent = create<AgentState>(() => ({ status: 'off', message: '', port: null, log: [], serverVersion: null, updateAvailable: false }));
 
 const KEY = 'facecast.agent';
 /** What this editor can do beyond the basic bridge (the server says what it can do in /hello). */
@@ -65,7 +70,7 @@ export function disconnectAgent(message = '') {
   } catch {
     // ignore
   }
-  useAgent.setState({ status: 'off', message, port: null });
+  useAgent.setState({ status: 'off', message, port: null, serverVersion: null, updateAvailable: false });
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -93,7 +98,7 @@ export async function connectAgent(port: number, token: string) {
     try {
       if (hello) {
         // (Re)claims the connection for this tab and learns what the server supports.
-        const res = await fetch(`${base}/hello?${q}&features=${FEATURES.join(',')}`, { signal: s.abort.signal });
+        const res = await fetch(`${base}/hello?${q}&features=${FEATURES.join(',')}&latest=${MCP_SERVER_VERSION}`, { signal: s.abort.signal });
         if (res.status === 403) {
           const why = (await res.json().catch(() => null))?.error ?? 'The agent refused this editor.';
           if (session === s) disconnectAgent(`${why}. Ask the agent for a new link (open_editor).`);
@@ -104,7 +109,16 @@ export async function connectAgent(port: number, token: string) {
         s.features = new Set(Array.isArray(info.features) ? info.features : []);
         hello = false;
         failures = 0;
-        useAgent.setState({ status: 'connected', message: 'An agent can now read and edit this project.' });
+        const serverVersion = typeof info.version === 'string' ? info.version : '0.1.0';
+        const updateAvailable = isNewer(MCP_SERVER_VERSION, serverVersion);
+        // Servers from 0.4.0 take this editor's tool list, so tools stay current without a reinstall.
+        if (s.features.has('catalog')) await sendTools(base, q, s.abort.signal);
+        useAgent.setState({ status: 'connected', message: 'An agent can now read and edit this project.', serverVersion, updateAvailable });
+        if (updateAvailable && !updateToastShown) {
+          updateToastShown = true;
+          const { useUI } = await import('../state/ui');
+          useUI.getState().toast(`A newer facecast MCP server is available (${serverVersion} → ${MCP_SERVER_VERSION}). Open Agent to update.`, 'info');
+        }
       }
       const res = await fetch(`${base}/next?${q}`, { signal: s.abort.signal });
       if (res.status === 409 || res.status === 403) {
@@ -128,6 +142,15 @@ export async function connectAgent(port: number, token: string) {
     if (!cmd) continue;
     void run(s, base, q, cmd);
   }
+}
+
+let updateToastShown = false;
+
+/** Gives the server this editor's tools (see src/agent/tools.json). */
+async function sendTools(base: string, q: string, signal: AbortSignal) {
+  const { default: catalog } = await import('./tools.json');
+  const res = await fetch(`${base}/tools?${q}`, { method: 'POST', body: JSON.stringify({ tools: catalog.tools }), headers: { 'Content-Type': 'text/plain' }, signal });
+  if (!res.ok) console.warn('facecast-mcp did not take the tool list', res.status);
 }
 
 function toBase64(bytes: Uint8Array) {

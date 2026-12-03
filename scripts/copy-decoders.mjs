@@ -4,6 +4,7 @@
 import { cpSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { syncMcpTools } from './sync-mcp-tools.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const libs = join(root, 'node_modules/three/examples/jsm/libs');
@@ -18,5 +19,6 @@ for (const [dir, list] of Object.entries(files)) {
 }
 console.log('decoders copied to public/decoders');
 
+syncMcpTools();
 // The local-agent MCP server is served next to the app so the editor can offer it as a download.
 cpSync(join(root, 'mcp/facecast-mcp.mjs'), join(root, 'public/facecast-mcp.mjs'));

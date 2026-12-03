@@ -182,6 +182,19 @@ copy-and-paste flow does the same: edits made after copying the prompt are kept 
 
 Renders wait until models, fonts and media are ready, and work while the editor's tab is in the background.
 
+**You see what the agent does.** While it works, a badge in the viewport says *Agent is editing…* and what it is
+doing (*Moving Watch*, *Applying a setup*); the surfaces and objects it changes glow briefly. The view holds its last
+frame while a command seeks the timeline or renders, then fades to the result, so nothing flickers. A moment after
+its last command the badge turns into *Agent done · 3 changes*, with **Undo** to take back the whole round at once
+(offered when you didn't edit in between).
+
+**Updates.** Most of the agent's tools are defined by the editor, not the server: when an editor connects, it sends
+its current tool list and the server offers those (clients are told the list changed). New or improved tools
+therefore reach you with the editor, without reinstalling anything. When the server itself is older than the
+editor's, the **Agent** button shows a dot and the Agent dialog offers the new `facecast.mcpb` in one click; the
+agent is told once, too. The server never downloads or replaces its own code: it runs on your computer with your
+permissions, so updating it stays your decision.
+
 **How it connects.** The server listens on `127.0.0.1` only, and the editor tab polls it for commands. Every request needs
 the token from the pairing link and must come from the editor's origin (or localhost). Some browsers ask before a
 website may reach your own computer: allow it.

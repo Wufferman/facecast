@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { engine } from '../three/engine';
+import { freezeView } from '../three/viewFreeze';
 import { useDoc } from '../state/store';
 import { useUI } from '../state/ui';
 import type { Doc } from '../types';
@@ -67,6 +68,8 @@ export async function renderFrames(job: FrameJob, onFrame: (canvas: HTMLCanvasEl
   const prevClear = gl.getClearAlpha();
   const followCamera = job.followCamera !== false && doc.cameraKeys.length > 0;
   const hasMedia = doc.surfaces.some((s) => s.layers.some((l) => l.assetId));
+  // The editor keeps showing its last frame while the renderer is borrowed (no flicker).
+  const release = freezeView();
   engine.exporting = true;
   engine.cancelSceneTransition();
   engine.setHighlightVisible(false);
@@ -108,6 +111,7 @@ export async function renderFrames(job: FrameJob, onFrame: (canvas: HTMLCanvasEl
     engine.setHighlightVisible(true);
     engine.exporting = false;
     engine.setExportQuality(false);
+    release();
   }
 }
 

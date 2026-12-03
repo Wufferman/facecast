@@ -620,9 +620,9 @@ test('the docking example opens in the editor and plays its clips and sound in t
 });
 
 /** Talks MCP (JSON-RPC over stdio) to mcp/facecast-mcp.mjs, like an agent's MCP client. */
-function startMcp(editorUrl: string, stateDir = mkdtempSync(join(tmpdir(), 'facecast-mcp-state-'))) {
+function startMcp(editorUrl: string, stateDir = mkdtempSync(join(tmpdir(), 'facecast-mcp-state-')), serverFile = 'mcp/facecast-mcp.mjs') {
   // Its own pairing folder: tests never touch ~/.facecast-mcp.
-  const proc = spawn(process.execPath, ['mcp/facecast-mcp.mjs', '--url', editorUrl, '--port', '47690'], {
+  const proc = spawn(process.execPath, [serverFile, '--url', editorUrl, '--port', '47690'], {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: { ...process.env, FACECAST_STATE_DIR: stateDir },
   });
@@ -1036,4 +1036,93 @@ test('AI setup keeps edits made in the editor after the prompt was copied', asyn
   const doc = await page.evaluate(() => (window as any).__facecast.doc());
   expect(doc.timeline.duration).toBe(11);
   expect(doc.surfaces.find((s: any) => s.name === 'Power LED').layers[0].params.color).toBe('#ff0000');
+});
+
+test('the editor shows while an agent edits, highlights what changed and offers to undo it', async ({ page }) => {
+  const errors = await openApp(page);
+  const api = (method: string, params: Record<string, unknown>) => page.evaluate(([m, p]) => (window as any).__facecast.agent(m, p), [method, params] as const);
+  const before = await page.evaluate(() => (window as any).__facecast.doc());
+  const surface = before.surfaces[0].name;
+  const layer = before.surfaces[0].layers[0].name;
+  const badge = page.getByTestId('agent-activity');
+  await expect(badge).toHaveCount(0);
+  const helpers = await page.evaluate(() => (window as any).__facecast.engine.editorOnly.size);
+
+  // A slow command: the badge says what the agent is doing while it runs, and the view holds still.
+  const running = page.evaluate(
+    ([s, l]) =>
+      (window as any).__facecast.agent('apply_setup', { patch: true, setup: { surfaces: { [s]: { layers: { [l]: { opacity: 0.5 } } } }, scene: { color: '#203040' } } }),
+    [surface, layer],
+  );
+  await expect(badge).toContainText('Agent is editing');
+  await running;
+  // What changed glows briefly; the glow is editor-only.
+  expect(await page.evaluate(() => (window as any).__facecast.engine.editorOnly.size)).toBeGreaterThan(helpers);
+  await api('set_object', { object: before.objects[0].name, position: [0, 0.2, 0] });
+
+  // A moment after the last command: done, with the number of changes and an undo.
+  await expect(badge).toContainText('Agent done', { timeout: 6000 });
+  await expect(badge).toContainText('2 changes');
+  await page.getByTestId('agent-undo').click();
+  await expect(badge).toHaveCount(0);
+  const after = await page.evaluate(() => (window as any).__facecast.doc());
+  expect(after.scene.color).toBe(before.scene.color);
+  expect(after.surfaces[0].layers[0].opacity).toBe(before.surfaces[0].layers[0].opacity);
+  expect(after.objects[0].position).toEqual(before.objects[0].position);
+  // The glow has faded and was removed.
+  expect(await page.evaluate(() => (window as any).__facecast.engine.editorOnly.size)).toBe(helpers);
+  expect(errors).toEqual([]);
+});
+
+test("an older facecast-mcp takes the editor's current tools and offers an update", async ({ page, baseURL }) => {
+  const errors = await openApp(page);
+  // An "installed" server one version behind, whose built-in tool list predates the undo tool.
+  const src = readFileSync('mcp/facecast-mcp.mjs', 'utf8');
+  const current = /const VERSION = '([^']+)'/.exec(src)![1];
+  const a = src.indexOf('const DEFAULT_TOOLS = ');
+  const b = src.indexOf('/* TOOLS:END */');
+  const tools = JSON.parse(src.slice(a + 'const DEFAULT_TOOLS = '.length, b).trim().replace(/;$/, ''));
+  const old =
+    src.slice(0, a).replace(`const VERSION = '${current}'`, "const VERSION = '0.3.9'") +
+    `const DEFAULT_TOOLS = ${JSON.stringify(tools.filter((t: any) => t.name !== 'undo'))};\n` +
+    src.slice(b);
+  const file = join(mkdtempSync(join(tmpdir(), 'facecast-old-mcp-')), 'facecast-mcp.mjs');
+  writeFileSync(file, old);
+  const mcp = startMcp(baseURL!, undefined, file);
+  try {
+    const init = await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    expect(init.result.capabilities.tools.listChanged).toBe(true);
+    mcp.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+    const names = async () => (await mcp.rpc('tools/list')).result.tools.map((t: any) => t.name);
+    expect(await names()).not.toContain('undo');
+
+    const link = /(http\S+#agent=\d+:\S+)/.exec((await mcp.tool('open_editor', { launch: false, wait_seconds: 0.2 })).content[0].text)![1];
+    await page.goto(link);
+    await expect(page.getByTestId('agent-open')).toContainText('Agent connected');
+    // The editor hands over its tools; the client is told the list changed.
+    await expect.poll(() => mcp.notifications.some((n) => n.method === 'notifications/tools/list_changed')).toBe(true);
+    expect(await names()).toContain('undo');
+    await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+    const applied = await mcp.tool('apply_setup', { patch: true, setup: { scene: { color: '#102030' } } });
+    const undone = await mcp.tool('undo', {});
+    expect(undone.isError).toBeFalsy();
+    expect(await page.evaluate(() => (window as any).__facecast.doc().scene.color)).not.toBe('#102030');
+    // Relayed tools keep their result formats: an image with its caption.
+    const shot = await mcp.tool('render_frame', { width: 160, height: 90 });
+    expect(shot.content[0].type).toBe('image');
+    expect(shot.content[1].text).toContain('160×90');
+
+    // The user is offered the update, and so is the agent (once in a while, not on every result).
+    await expect(page.locator('.agent-btn .update-pip')).toBeVisible();
+    await page.getByTestId('agent-open').click();
+    await expect(page.getByTestId('agent-update')).toContainText(`0.3.9 → ${current}`);
+    const download = page.waitForEvent('download');
+    await page.getByTestId('agent-update-download').click();
+    expect((await download).suggestedFilename()).toBe('facecast.mcpb');
+    const said = [applied, undone, shot].map((r) => JSON.stringify(r.content));
+    expect(said.filter((t) => t.includes('facecast.mcpb'))).toHaveLength(1);
+    expect(errors).toEqual([]);
+  } finally {
+    await mcp.stop();
+  }
 });

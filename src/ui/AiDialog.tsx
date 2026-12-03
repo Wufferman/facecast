@@ -157,8 +157,10 @@ export default function AiDialog() {
               data-testid="ai-copy"
               disabled={!prompt}
               onClick={async () => {
+                // What the AI is given is the project now, not when the clipboard is done.
+                const given = useDoc.getState().doc;
                 const ok = await copy(prompt);
-                if (ok) remember(useDoc.getState().doc);
+                if (ok) remember(given);
                 setCopied(ok);
                 toast(ok ? 'Prompt copied — paste it into your AI chat' : 'Could not copy; use Download instead', ok ? 'success' : 'error');
                 setTimeout(() => setCopied(false), 2500);
@@ -169,7 +171,7 @@ export default function AiDialog() {
             <button className="btn" disabled={!prompt} onClick={() => remember(useDoc.getState().doc) && downloadBlob(new Blob([prompt], { type: 'text/markdown' }), `${slug(doc.name)}-ai-prompt.md`)}>
               <Icon name="download" /> Download .md
             </button>
-            <button className="btn" onClick={() => copy(JSON.stringify(docToSetup(doc), null, 1)).then((ok) => ok && (remember(useDoc.getState().doc), toast('Setup JSON copied', 'success')))} title="Only the current setup as JSON, without instructions">
+            <button className="btn" onClick={() => copy(JSON.stringify(docToSetup(doc), null, 1)).then((ok) => ok && (remember(doc), toast('Setup JSON copied', 'success')))} title="Only the current setup as JSON, without instructions">
               Copy setup JSON
             </button>
             <span className="muted small">{sizeKb} KB · {engine.meshes.length} model parts described</span>

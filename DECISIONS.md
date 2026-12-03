@@ -484,3 +484,31 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   creates media sources before seeking) now only runs for projects with media layers.
 - Measured on a 4-core machine: colour conversion 26 → 15 ms per 1080p frame and palette
   matching 17 → 11 ms, both now off the main thread. Output is unchanged (same PSNR).
+
+## Showing what an agent does
+
+- The flicker came from commands that seek the timeline or resize the shared canvas for a
+  render (camera_move, animate_insertion, keyed set_object, render_frame, exports): the
+  viewport briefly showed those in-between frames. While such a command runs, a copy of the
+  last frame covers the canvas, and when it finishes the cover fades out over the new frame
+  (`src/three/viewFreeze.ts`). Nested commands share one cover.
+- One badge per round of agent work instead of a toast per command: a round starts with the
+  first command and ends 2.5 s after the last, so a batch reads as one edit. It offers to undo
+  the round when the user didn't edit in between (otherwise undo would take their edits too).
+- What changed is taken from the setup diff of each command and glows for 1.4 s: surfaces as a
+  tinted copy of their overlay, objects as a box. These are editor-only helpers, never exported.
+
+## Updating facecast-mcp
+
+- The server runs on the user's computer with their permissions. A server that downloads and
+  runs new code of itself from a website would let whoever controls that website run code on
+  every installed machine, so it never does that.
+- Instead, most of what changes between versions is data: tool names, descriptions, schemas,
+  hints and a small relay recipe (editor command, a local file to read or write, an image
+  field). The editor owns that list (`src/agent/tools.json`) and sends it on connect; the
+  server validates it, offers it and tells the client the list changed. The recipe can only
+  call editor commands and read/write the paths the agent passes, as the built-in tools did.
+- The server keeps a copy (synced at build, checked by a unit test) for the moments before an
+  editor connects. `open_editor` and `batch` stay server code.
+- When the server is older than the one the editor ships, the editor shows an update prompt
+  with the one-click bundle, and the server mentions it to the agent at most every 10 minutes.

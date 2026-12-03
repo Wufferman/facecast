@@ -674,6 +674,97 @@ export class Engine {
     }
   }
 
+  private flashes: {
+    objs: THREE.Object3D[];
+    mat: THREE.Material & { opacity: number };
+    start: number;
+    boxes: THREE.BoxHelper[];
+  }[] = [];
+  private flashing = false;
+
+  /**
+   * Briefly glows what was just changed (by a connected agent): surfaces get a tinted overlay,
+   * objects a box outline; both fade out. Editor-only, never in exports.
+   */
+  flash(targets: { surfaceIds?: string[]; objectIds?: string[] }, color = '#a970ff') {
+    const objs: THREE.Object3D[] = [];
+    const boxes: THREE.BoxHelper[] = [];
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    for (const id of targets.surfaceIds ?? []) {
+      for (const o of this.surfaceOverlays(id)) {
+        if (!o.parent) continue;
+        const m = new THREE.Mesh(o.geometry, mat);
+        m.position.copy(o.position);
+        m.quaternion.copy(o.quaternion);
+        m.scale.copy(o.scale);
+        m.renderOrder = 4;
+        m.raycast = () => undefined;
+        m.userData.facecastOverlay = true;
+        o.parent.add(m);
+        objs.push(m);
+      }
+    }
+    for (const id of targets.objectIds ?? []) {
+      const root = this.objects.get(id)?.root;
+      if (!root || !this.scene) continue;
+      const box = new THREE.BoxHelper(root, color);
+      (box.material as THREE.LineBasicMaterial).transparent = true;
+      box.raycast = () => undefined;
+      this.scene.add(box);
+      boxes.push(box);
+      objs.push(box);
+    }
+    if (!objs.length) {
+      mat.dispose();
+      return;
+    }
+    for (const o of objs) this.editorOnly.add(o);
+    this.flashes.push({ objs, mat, start: performance.now(), boxes });
+    if (!this.flashing) {
+      this.flashing = true;
+      requestAnimationFrame(() => this.tickFlashes());
+    }
+  }
+
+  private tickFlashes() {
+    const now = performance.now();
+    const DURATION = 1400;
+    this.flashes = this.flashes.filter((f) => {
+      const x = (now - f.start) / DURATION;
+      if (x >= 1) {
+        for (const o of f.objs) {
+          o.parent?.remove(o);
+          this.editorOnly.delete(o);
+        }
+        for (const b of f.boxes) {
+          b.geometry.dispose();
+          (b.material as THREE.Material).dispose();
+        }
+        f.mat.dispose();
+        return false;
+      }
+      // Quick rise, then a slow fade.
+      const k = x < 0.15 ? x / 0.15 : 1 - (x - 0.15) / 0.85;
+      f.mat.opacity = 0.5 * k;
+      for (const b of f.boxes) {
+        b.update();
+        (b.material as THREE.LineBasicMaterial).opacity = k;
+      }
+      return true;
+    });
+    this.invalidate();
+    if (this.flashes.length) requestAnimationFrame(() => this.tickFlashes());
+    else this.flashing = false;
+  }
+
   setHighlightVisible(v: boolean) {
     this.invalidate();
     for (const h of this.highlights) h.visible = v;

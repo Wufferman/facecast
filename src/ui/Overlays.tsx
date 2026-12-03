@@ -1,4 +1,5 @@
 import { SupportNote } from './Support';
+import { hideDone, undoAgentSession, useAgentActivity } from '../agent/activity';
 import { useEffect, useState } from 'react';
 import { PROFILES, useQuality } from '../three/quality';
 import { useUI } from '../state/ui';
@@ -8,6 +9,50 @@ import { useDoc, undo, redo } from '../state/store';
 import { usePlayhead } from '../state/playhead';
 import { engine } from '../three/engine';
 import { Icon } from './icons';
+
+/** "Agent is editing…" while a connected agent works, then "Agent done" with an undo. */
+function AgentActivityBadge() {
+  const { phase, label, changes, undoSteps } = useAgentActivity();
+  if (phase === 'idle') return null;
+  return (
+    <>
+      {phase === 'working' && <div className="agent-frame" aria-hidden />}
+      <div className={`agent-badge ${phase}`} role="status" aria-live="polite" data-testid="agent-activity">
+        {phase === 'working' ? (
+          <>
+            <span className="agent-badge-dot" aria-hidden />
+            <span>
+              <b>Agent is editing…</b> <span className="muted">{label}</span>
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="agent-check" aria-hidden>
+              ✓
+            </span>
+            <span>
+              <b>Agent done</b>
+              {changes > 0 && (
+                <span className="muted">
+                  {' '}
+                  · {changes} change{changes === 1 ? '' : 's'}
+                </span>
+              )}
+            </span>
+            {undoSteps > 0 && (
+              <button className="btn small" onClick={undoAgentSession} data-testid="agent-undo">
+                Undo
+              </button>
+            )}
+            <button className="icon-btn" aria-label="Dismiss" onClick={hideDone}>
+              ×
+            </button>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
 
 export function Toasts() {
   const toasts = useUI((s) => s.toasts);
@@ -176,6 +221,7 @@ export function ViewportHUD() {
   return (
     <>
       <SceneButtons />
+      <AgentActivityBadge />
       <PerfHUD />
       <GizmoBar />
       {count > 0 && (

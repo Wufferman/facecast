@@ -14,6 +14,8 @@ import type { CameraMoveKind } from '../core/cameraMoves';
 import type { InsertDirection, InsertStyle } from '../core/insertion';
 import { changedPaths, diffSetup, mergeNamed, rebaseSetup } from '../core/setupMerge';
 import type { Doc } from '../types';
+import { beginCommand, commandLabel, endCommand } from './activity';
+import { freezeView } from '../three/viewFreeze';
 
 type Params = Record<string, unknown>;
 /** Reports progress of a long command to the agent (done of total, optional message). */
@@ -30,7 +32,6 @@ const frames = async () => {
   await nextFrame();
 };
 const n = (v: unknown, dflt: number) => (typeof v === 'number' && Number.isFinite(v) ? v : dflt);
-const toast = (t: string) => useUI.getState().toast(`Agent: ${t}`, 'info');
 
 function objectByName(name: unknown) {
   const doc = useDoc.getState().doc;
@@ -186,7 +187,6 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
       useDoc.getState().mutate((d) => void Object.assign(d, structuredClone(next)));
       const sel = useUI.getState().selectedSurfaceId;
       if (sel && !next.surfaces.some((s) => s.id === sel)) useUI.getState().selectSurface(next.surfaces[0]?.id ?? null);
-      toast(r.summary[0] ?? 'applied a setup');
       if (agentView && agentPatch) {
         agentView = mergeNamed(agentView, agentPatch) as Record<string, unknown>;
         viewHandled = true;
@@ -255,14 +255,27 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     );
     const img = await encodeImage(out, png);
     return {
-      result: { image: img.data, mime: img.mime, times, width, height, cols, rows },
+      result: {
+        image: img.data,
+        mime: img.mime,
+        times,
+        width,
+        height,
+        cols,
+        rows,
+        message: sheet
+          ? `${times.length} frames (${cols}×${rows} grid, left to right): ${times.map((t) => `${t.toFixed(2)} s`).join(', ')}`
+          : `t = ${times[0].toFixed(2)} s, ${width}×${height}`,
+      },
       note: sheet ? `${times.length} frames` : `${width}×${height} at ${times[0].toFixed(2)} s`,
     };
   },
 
   async export_media(p, progress) {
     const doc = useDoc.getState().doc;
-    const format = String(p.format ?? 'mp4') as 'mp4' | 'webm' | 'gif';
+    // Servers from 0.4.0 send the file name instead of guessing the format from it.
+    const fromName = /\.(mp4|webm|gif)$/i.exec(String(p.file_name ?? ''))?.[1].toLowerCase();
+    const format = String(p.format ?? fromName ?? 'mp4') as 'mp4' | 'webm' | 'gif';
     const width = Math.round(Math.min(3840, Math.max(64, n(p.width, 1280))));
     const height = Math.round(Math.min(3840, Math.max(64, n(p.height, 720))));
     const fps = Math.round(Math.min(60, Math.max(1, n(p.fps, format === 'gif' ? 15 : doc.timeline.fps))));
@@ -283,9 +296,9 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
       const quality = (['standard', 'high', 'max'] as const).find((q) => q === p.quality) ?? 'high';
       blob = (await encodeVideo(format, job, a && audioBlob ? { blob: audioBlob, offset: a.offset, volume: a.volume } : null, quality)).blob;
     } else throw new Error(`Unknown format "${format}" (mp4, webm or gif).`);
-    toast(`exported ${format.toUpperCase()}`);
     progress?.(frames, frames, 'encoding finished');
-    return { result: { data: new Uint8Array(await blob.arrayBuffer()), format, width, height, fps, start, end, frames }, note: `${format} ${(blob.size / 1048576).toFixed(1)} MB` };
+    const message = `${format}, ${width}×${height}, ${fps} fps, ${start.toFixed(2)}–${end.toFixed(2)} s`;
+    return { result: { data: new Uint8Array(await blob.arrayBuffer()), format, width, height, fps, start, end, frames, message }, note: `${format} ${(blob.size / 1048576).toFixed(1)} MB` };
   },
 
   async set_playhead(p) {
@@ -318,7 +331,6 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     }
     if (typeof p.visible === 'boolean') useDoc.getState().mutate((d) => void (d.objects.find((x) => x.id === o.id)!.visible = p.visible as boolean));
     const now = objectTransformAt(useDoc.getState().doc.objects.find((x) => x.id === o.id)!, usePlayhead.getState().time);
-    toast(`moved ${o.name}`);
     return { result: { object: o.name, position: now.position, rotation: now.rotation, scale: now.scale, keyed: keyAt !== null }, note: o.name };
   },
 
@@ -347,7 +359,6 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
       style: (p.style as InsertStyle) ?? 'approach',
       mode,
     });
-    toast(`${mode === 'insert' ? 'inserts' : 'removes'} ${o.name}`);
     return { result: { object: o.name, start, end: start + duration, duration: useDoc.getState().doc.timeline.duration }, note: o.name };
   },
 
@@ -399,7 +410,6 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     else await A.openFile(file);
     await objectsLoaded(120_000);
     const doc = useDoc.getState().doc;
-    toast(`opened ${name}`);
     return { result: { opened: name, objects: doc.objects.map((o) => o.name), soundtrack: doc.audio?.name ?? null, surfaces: doc.surfaces.map((s) => s.name) }, note: name };
   },
 
@@ -426,28 +436,66 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
   },
 };
 
+/** Commands that change the project or the view: the viewport holds still while they work. */
+const MUTATING = new Set(['apply_setup', 'set_object', 'add_sample', 'animate_insertion', 'camera_move', 'import_file', 'undo']);
+
 export async function runAgentCommand(method: string, params: Params, progress?: Progress): Promise<Out> {
   const h = handlers[method];
   if (!h) throw new Error(`Unknown command "${method}" — update facecast-mcp to match this editor.`);
+  beginCommand(commandLabel(method, params));
   const before = useDoc.getState().doc;
-  // What the user changed in the editor since the agent's last command: reported, so the
-  // agent builds on it rather than undoing it.
-  let userEdits: string[] = [];
-  if (lastAgentDoc && before !== lastAgentDoc) {
-    const d = diffSetup(await toSetup(lastAgentDoc), await toSetup(before));
-    if (d) userEdits = changedPaths(d);
+  let changed = false;
+  try {
+    // What the user changed in the editor since the agent's last command: reported, so the
+    // agent builds on it rather than undoing it.
+    let userEdits: string[] = [];
+    if (lastAgentDoc && before !== lastAgentDoc) {
+      const d = diffSetup(await toSetup(lastAgentDoc), await toSetup(before));
+      if (d) userEdits = changedPaths(d);
+    }
+    viewHandled = false;
+    // Commands that seek the playhead or swap the project would show in-between frames: the
+    // viewport shows the last frame until the result is ready, then cross-fades to it.
+    const release = MUTATING.has(method) && !params.dry_run ? freezeView() : () => undefined;
+    let out: Out;
+    try {
+      out = await h(params, progress);
+    } finally {
+      release();
+    }
+    const after = useDoc.getState().doc;
+    changed = after !== before;
+    if (changed) {
+      const d = diffSetup(await toSetup(before), await toSetup(after));
+      // The agent knows the effect of its own commands.
+      if (d && !viewHandled && agentView) agentView = mergeNamed(agentView, d) as Record<string, unknown>;
+      if (d) flashChanges(d, after);
+    }
+    lastAgentDoc = after;
+    if (userEdits.length && out.result && typeof out.result === 'object' && !Array.isArray(out.result)) {
+      out.result = {
+        ...(out.result as Record<string, unknown>),
+        user_edits_since_last_command: userEdits.slice(0, 40),
+      };
+    }
+    return out;
+  } finally {
+    endCommand(changed);
   }
-  viewHandled = false;
-  const out = await h(params, progress);
-  const after = useDoc.getState().doc;
-  // The agent knows the effect of its own commands.
-  if (!viewHandled && agentView && after !== before) {
-    const d = diffSetup(await toSetup(before), await toSetup(after));
-    if (d) agentView = mergeNamed(agentView, d) as Record<string, unknown>;
-  }
-  lastAgentDoc = after;
-  if (userEdits.length && out.result && typeof out.result === 'object' && !Array.isArray(out.result)) {
-    out.result = { ...(out.result as Record<string, unknown>), user_edits_since_last_command: userEdits.slice(0, 40) };
-  }
-  return out;
+}
+
+/** Shows briefly in the viewport which surfaces and objects a command changed. */
+function flashChanges(patch: Record<string, unknown>, doc: Doc) {
+  const names = (v: unknown) =>
+    v && typeof v === 'object'
+      ? Object.keys(v)
+          .filter((k) => k !== '$order' && (v as Record<string, unknown>)[k] !== null)
+          .map((k) => k.toLowerCase())
+      : [];
+  const surfaces = names(patch.surfaces);
+  const objects = names(patch.objects);
+  engine.flash({
+    surfaceIds: doc.surfaces.filter((s) => surfaces.includes(s.name.toLowerCase())).map((s) => s.id),
+    objectIds: doc.objects.filter((o) => objects.includes(o.name.toLowerCase())).map((o) => o.id),
+  });
 }

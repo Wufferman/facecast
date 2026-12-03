@@ -25,9 +25,9 @@ import { homedir } from 'node:os';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 /** What this server can do beyond the basic bridge; the editor says what it can do in /hello. */
-const FEATURES = ['blobs', 'progress'];
+const FEATURES = ['blobs', 'progress', 'catalog'];
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 // ---------------------------------------------------------------- options
@@ -170,6 +170,8 @@ const server = http.createServer((req, res) => {
     activeTab = tab;
     lastSeen = Date.now();
     editorFeatures = new Set((url.searchParams.get('features') ?? '').split(',').filter(Boolean));
+    const latest = url.searchParams.get('latest') ?? '';
+    if (/^\d+\.\d+\.\d+$/.test(latest)) latestVersion = latest;
     for (const w of connectWaiters) w();
     log('editor connected');
     return send(res, 200, { name: 'facecast-mcp', version: VERSION, features: FEATURES }, origin);
@@ -220,6 +222,22 @@ const server = http.createServer((req, res) => {
     void readBody(req).then((body) => {
       if (p) (p.blobs ??= new Map()).set(url.searchParams.get('key') ?? '', body);
       send(res, p ? 204 : 410, undefined, origin);
+    });
+    return;
+  }
+  // The editor's current tools: they replace the built-in list, and the client is told.
+  if (url.pathname === '/tools' && req.method === 'POST') {
+    void readBody(req).then((body) => {
+      try {
+        const changed = setCatalog(JSON.parse(body.toString('utf8')).tools);
+        if (changed) {
+          log(`tools updated by the editor (${relayed.length})`);
+          if (initialized) process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }) + '\n');
+        }
+        send(res, 200, { tools: relayed.length, changed }, origin);
+      } catch (e) {
+        send(res, 400, { error: e instanceof Error ? e.message : String(e) }, origin);
+      }
     });
     return;
   }
@@ -354,229 +372,724 @@ const vec3 = { type: 'array', items: num, minItems: 3, maxItems: 3 };
 const EASES = ['linear', 'easeIn', 'easeOut', 'easeInOut', 'step'];
 const absPath = (p) => resolve(process.cwd(), String(p));
 
-const TOOLS = [
+/* TOOLS:BEGIN — generated from src/agent/tools.json by scripts/sync-mcp-tools.mjs; do not edit here. */
+const DEFAULT_TOOLS = [
   {
-    name: 'open_editor',
-    description:
-      'Connects a facecast editor tab to this agent session. Opens the editor in the default browser with a one-time pairing link (or returns the link for the user to open) and waits until it connects. Call this first if other tools report that no editor is connected.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        launch: { type: 'boolean', description: 'Open the link in the default browser (default true).' },
-        wait_seconds: { type: 'number', description: 'How long to wait for the editor to connect (default 45).' },
+    "name": "get_scene",
+    "description": "The current project: its setup JSON (the facecast-setup format: surfaces and their layers, objects, scenes, camera, timeline), a table of the model parts (meshes with names, sizes, positions and facing), what the user has selected, the playhead, the soundtrack and the editor camera view. detail \"summary\" returns only names (objects, surfaces → layers, scenes): fast for checking state between edits. parts: false leaves out the parts table; a string keeps only parts whose name contains it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "detail": {
+          "type": "string",
+          "enum": [
+            "full",
+            "summary"
+          ]
+        },
+        "parts": {
+          "description": "true (default), false, or a name filter",
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    "annotations": {
+      "title": "Read the project",
+      "readOnlyHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "relay": {
+      "command": "get_scene"
+    }
+  },
+  {
+    "name": "get_setup_reference",
+    "description": "The reference for the facecast-setup format: every field, generator (layer kind) with its parameters, motion presets, audio links, scenes and camera. Read it before apply_setup.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "title": "Setup format reference",
+      "readOnlyHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "relay": {
+      "command": "get_reference"
+    }
+  },
+  {
+    "name": "apply_setup",
+    "description": "Applies a facecast-setup (JSON object) to the open project as one undo step — the same format get_scene returns. Fields you leave out are kept; if \"surfaces\" is left out the existing surfaces stay. Returns a summary, errors (nothing applied) and automatic adjustments. Use dry_run to only check.\nThe user may edit the project in the editor between your calls. A whole setup is therefore applied as the changes you made compared with what you last read (get_scene), on top of the project as it is now: their edits are kept (listed in kept_user_changes) and fields you both changed are listed in conflicts. replace: true applies your setup exactly instead.\npatch: true sends only the changes, merged into the current setup. Lists of named things (surfaces, layers, objects, scenes) take an object keyed by name: {\"surfaces\": {\"Screen\": {\"layers\": {\"Title\": {\"text\": \"Hello\"}, \"Old glow\": null, \"New ring\": {\"kind\": \"ring\", ...}}}}} updates Title, removes \"Old glow\" and adds \"New ring\". In those lists null removes the item; elsewhere null sets the field to none. Much shorter and faster than resending the whole setup.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "setup": {
+          "type": "object",
+          "description": "facecast-setup object, or with patch the changes only."
+        },
+        "patch": {
+          "type": "boolean"
+        },
+        "replace": {
+          "type": "boolean",
+          "description": "Apply the setup exactly, discarding edits the user made since you read it."
+        },
+        "dry_run": {
+          "type": "boolean"
+        }
       },
+      "required": [
+        "setup"
+      ]
     },
-    run: async ({ launch = true, wait_seconds = 45 }) => {
-      if (connected()) return text('The editor is already connected. Use get_scene to see what it shows.');
-      const url = pairingUrl();
-      const opened = launch && openInBrowser(url);
-      const ok = await waitForEditor(Math.max(1, wait_seconds) * 1000);
-      if (ok) return text(`Connected to the facecast editor${opened ? ' (opened in the browser)' : ''}. Next: get_scene, then get_setup_reference before editing.`);
-      return text(
-        `The editor has not connected yet. Ask the user to open this link in Chrome, Edge or Firefox (allow local network access if the browser asks), then call open_editor again:\n${url}`,
-      );
+    "annotations": {
+      "title": "Apply a setup",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
     },
+    "relay": {
+      "command": "apply_setup"
+    }
   },
   {
-    name: 'get_scene',
-    description:
-      'The current project: its setup JSON (the facecast-setup format: surfaces and their layers, objects, scenes, camera, timeline), a table of the model parts (meshes with names, sizes, positions and facing), what the user has selected, the playhead, the soundtrack and the editor camera view. detail "summary" returns only names (objects, surfaces → layers, scenes): fast for checking state between edits. parts: false leaves out the parts table; a string keeps only parts whose name contains it.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        detail: { type: 'string', enum: ['full', 'summary'] },
-        parts: { description: 'true (default), false, or a name filter', anyOf: [{ type: 'boolean' }, { type: 'string' }] },
+    "name": "render_frame",
+    "description": "Renders the scene exactly as an export would (after waiting for models, fonts and media) and returns the image, so you can check your work. Default 960×540 JPEG at the playhead. times: up to 16 times rendered into one labelled contact sheet (cells default 480×270) — the fastest way to check an animation. camera \"view\" renders from the editor's current view instead of the timeline camera. format \"png\" for lossless; transparent implies png.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "time": {
+          "type": "number"
+        },
+        "times": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 16
+        },
+        "width": {
+          "type": "number",
+          "description": "64–1920 (per cell for a contact sheet)"
+        },
+        "height": {
+          "type": "number",
+          "description": "64–1920"
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "jpeg",
+            "png"
+          ]
+        },
+        "camera": {
+          "type": "string",
+          "enum": [
+            "timeline",
+            "view"
+          ]
+        },
+        "transparent": {
+          "type": "boolean"
+        }
+      }
+    },
+    "annotations": {
+      "title": "Render a frame",
+      "readOnlyHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "relay": {
+      "command": "render_frame",
+      "timeout": 180000,
+      "image": {
+        "field": "image",
+        "mime": "mime"
+      }
+    }
+  },
+  {
+    "name": "set_playhead",
+    "description": "Moves the playhead and/or starts or stops playback in the editor.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "time": {
+          "type": "number"
+        },
+        "playing": {
+          "type": "boolean"
+        }
+      }
+    },
+    "annotations": {
+      "title": "Move the playhead",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "relay": {
+      "command": "set_playhead"
+    }
+  },
+  {
+    "name": "set_object",
+    "description": "Places a 3D object (by name): position [x, y, z] in scene units (y up, 0 = floor), rotation in degrees, uniform scale, visibility. With keyframe_at, the values are keyed at that time (animating the object); otherwise animated channels are keyed at the playhead and static ones change the base placement.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "object": {
+          "type": "string"
+        },
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "rotation": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "scale": {
+          "type": "number"
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "keyframe_at": {
+          "type": "number"
+        }
       },
+      "required": [
+        "object"
+      ]
     },
-    run: async (a) => text(await call('get_scene', a)),
+    "annotations": {
+      "title": "Place an object",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "relay": {
+      "command": "set_object"
+    }
   },
   {
-    name: 'get_setup_reference',
-    description: 'The reference for the facecast-setup format: every field, generator (layer kind) with its parameters, motion presets, audio links, scenes and camera. Read it before apply_setup.',
-    inputSchema: { type: 'object', properties: {} },
-    run: async () => text(await call('get_reference')),
-  },
-  {
-    name: 'apply_setup',
-    description:
-      'Applies a facecast-setup (JSON object) to the open project as one undo step — the same format get_scene returns. Fields you leave out are kept; if "surfaces" is left out the existing surfaces stay. Returns a summary, errors (nothing applied) and automatic adjustments. Use dry_run to only check.\n' +
-      'The user may edit the project in the editor between your calls. A whole setup is therefore applied as the changes you made compared with what you last read (get_scene), on top of the project as it is now: their edits are kept (listed in kept_user_changes) and fields you both changed are listed in conflicts. replace: true applies your setup exactly instead.\n' +
-      'patch: true sends only the changes, merged into the current setup. Lists of named things (surfaces, layers, objects, scenes) take an object keyed by name: {"surfaces": {"Screen": {"layers": {"Title": {"text": "Hello"}, "Old glow": null, "New ring": {"kind": "ring", ...}}}}} updates Title, removes "Old glow" and adds "New ring". In those lists null removes the item; elsewhere null sets the field to none. Much shorter and faster than resending the whole setup.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        setup: { type: 'object', description: 'facecast-setup object, or with patch the changes only.' },
-        patch: { type: 'boolean' },
-        replace: { type: 'boolean', description: 'Apply the setup exactly, discarding edits the user made since you read it.' },
-        dry_run: { type: 'boolean' },
+    "name": "add_sample",
+    "description": "Adds a built-in procedural model as another object (handheld, watch, speaker, dock), or with replace=true starts a new project from it with demo effects.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "sample": {
+          "type": "string",
+          "enum": [
+            "handheld",
+            "watch",
+            "speaker",
+            "dock"
+          ]
+        },
+        "replace": {
+          "type": "boolean"
+        }
       },
-      required: ['setup'],
+      "required": [
+        "sample"
+      ]
     },
-    run: async ({ setup, patch, replace, dry_run }) => text(await call('apply_setup', { setup, patch: !!patch, replace: !!replace, dry_run: !!dry_run })),
+    "annotations": {
+      "title": "Add a sample model",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "relay": {
+      "command": "add_sample",
+      "timeout": 90000
+    }
   },
   {
-    name: 'render_frame',
-    description:
-      'Renders the scene exactly as an export would (after waiting for models, fonts and media) and returns the image, so you can check your work. Default 960×540 JPEG at the playhead. times: up to 16 times rendered into one labelled contact sheet (cells default 480×270) — the fastest way to check an animation. camera "view" renders from the editor\'s current view instead of the timeline camera. format "png" for lossless; transparent implies png.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        time: num,
-        times: { type: 'array', items: num, maxItems: 16 },
-        width: { type: 'number', description: '64–1920 (per cell for a contact sheet)' },
-        height: { type: 'number', description: '64–1920' },
-        format: { type: 'string', enum: ['jpeg', 'png'] },
-        camera: { type: 'string', enum: ['timeline', 'view'] },
-        transparent: { type: 'boolean' },
+    "name": "animate_insertion",
+    "description": "Animates an object sliding into (mode \"insert\") or out of (\"remove\") another, from its current seated placement: it starts `distance` units away in `direction` and moves in between start and start+duration. Style \"approach\" comes in tilted, lines up, pauses and pushes in; \"straight\" slides in a line.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "object": {
+          "type": "string"
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "above",
+            "front",
+            "back",
+            "left",
+            "right",
+            "below"
+          ]
+        },
+        "distance": {
+          "type": "number"
+        },
+        "start": {
+          "type": "number"
+        },
+        "duration": {
+          "type": "number"
+        },
+        "style": {
+          "type": "string",
+          "enum": [
+            "approach",
+            "straight"
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "insert",
+            "remove"
+          ]
+        }
       },
+      "required": [
+        "object",
+        "start",
+        "duration"
+      ]
     },
-    run: async (a) => {
-      const r = await call('render_frame', a, 180_000);
-      const info = r.times.length > 1 ? `${r.times.length} frames (${r.cols}×${r.rows} grid, left to right): ${r.times.map((t) => `${t.toFixed(2)} s`).join(', ')}` : `t = ${r.times[0].toFixed(2)} s, ${r.width}×${r.height}`;
-      return { content: [{ type: 'image', data: bytes(r.image).toString('base64'), mimeType: r.mime }, { type: 'text', text: info }] };
+    "annotations": {
+      "title": "Animate an insertion",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
     },
+    "relay": {
+      "command": "animate_insertion"
+    }
   },
   {
-    name: 'set_playhead',
-    description: 'Moves the playhead and/or starts or stops playback in the editor.',
-    inputSchema: { type: 'object', properties: { time: num, playing: { type: 'boolean' } } },
-    run: async (a) => text(await call('set_playhead', a)),
-  },
-  {
-    name: 'set_object',
-    description:
-      'Places a 3D object (by name): position [x, y, z] in scene units (y up, 0 = floor), rotation in degrees, uniform scale, visibility. With keyframe_at, the values are keyed at that time (animating the object); otherwise animated channels are keyed at the playhead and static ones change the base placement.',
-    inputSchema: {
-      type: 'object',
-      properties: { object: { type: 'string' }, position: vec3, rotation: vec3, scale: num, visible: { type: 'boolean' }, keyframe_at: num },
-      required: ['object'],
-    },
-    run: async (a) => text(await call('set_object', a)),
-  },
-  {
-    name: 'add_sample',
-    description: 'Adds a built-in procedural model as another object (handheld, watch, speaker, dock), or with replace=true starts a new project from it with demo effects.',
-    inputSchema: { type: 'object', properties: { sample: { type: 'string', enum: ['handheld', 'watch', 'speaker', 'dock'] }, replace: { type: 'boolean' } }, required: ['sample'] },
-    run: async (a) => text(await call('add_sample', a, 90_000)),
-  },
-  {
-    name: 'animate_insertion',
-    description:
-      'Animates an object sliding into (mode "insert") or out of ("remove") another, from its current seated placement: it starts `distance` units away in `direction` and moves in between start and start+duration. Style "approach" comes in tilted, lines up, pauses and pushes in; "straight" slides in a line.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        object: { type: 'string' },
-        direction: { type: 'string', enum: ['above', 'front', 'back', 'left', 'right', 'below'] },
-        distance: num,
-        start: num,
-        duration: num,
-        style: { type: 'string', enum: ['approach', 'straight'] },
-        mode: { type: 'string', enum: ['insert', 'remove'] },
+    "name": "camera_move",
+    "description": "Films a camera move as camera keys from start to start+duration, starting from the camera view at `start` (or from `from`). Kinds: orbit, push, pull, crane-up, crane-down, truck, reveal, close-up, follow, hold. focus: an object name, \"all\" (frame everything, tracking movement) or omitted. With clip, the range becomes a named scene (clip) viewers can play.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "orbit",
+            "push",
+            "pull",
+            "crane-up",
+            "crane-down",
+            "truck",
+            "reveal",
+            "close-up",
+            "follow",
+            "hold"
+          ]
+        },
+        "start": {
+          "type": "number"
+        },
+        "duration": {
+          "type": "number"
+        },
+        "focus": {
+          "type": "string"
+        },
+        "amount": {
+          "type": "number",
+          "description": "0–1, strength (orbit: 30° + amount × 330°)"
+        },
+        "direction": {
+          "type": "number",
+          "enum": [
+            1,
+            -1
+          ]
+        },
+        "ease": {
+          "type": "string",
+          "enum": [
+            "linear",
+            "easeIn",
+            "easeOut",
+            "easeInOut",
+            "step"
+          ]
+        },
+        "clip": {
+          "type": "string"
+        },
+        "from": {
+          "type": "object",
+          "properties": {
+            "position": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "target": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "fov": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "position",
+            "target"
+          ]
+        }
       },
-      required: ['object', 'start', 'duration'],
+      "required": [
+        "kind",
+        "start",
+        "duration"
+      ]
     },
-    run: async (a) => text(await call('animate_insertion', a)),
+    "annotations": {
+      "title": "Film a camera move",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "relay": {
+      "command": "camera_move"
+    }
   },
   {
-    name: 'camera_move',
-    description:
-      'Films a camera move as camera keys from start to start+duration, starting from the camera view at `start` (or from `from`). Kinds: orbit, push, pull, crane-up, crane-down, truck, reveal, close-up, follow, hold. focus: an object name, "all" (frame everything, tracking movement) or omitted. With clip, the range becomes a named scene (clip) viewers can play.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        kind: { type: 'string', enum: ['orbit', 'push', 'pull', 'crane-up', 'crane-down', 'truck', 'reveal', 'close-up', 'follow', 'hold'] },
-        start: num,
-        duration: num,
-        focus: { type: 'string' },
-        amount: { type: 'number', description: '0–1, strength (orbit: 30° + amount × 330°)' },
-        direction: { type: 'number', enum: [1, -1] },
-        ease: { type: 'string', enum: EASES },
-        clip: { type: 'string' },
-        from: { type: 'object', properties: { position: vec3, target: vec3, fov: num }, required: ['position', 'target'] },
+    "name": "import_file",
+    "description": "Reads a local file and opens it in the editor: 3D models (glb, gltf, obj, stl, step) are added as another object (mode \"replace\" makes it the only model), audio becomes the soundtrack, images/video/GIF/Lottie become a layer on the selected surface, fonts and HDR environments are added, .facecast opens the project.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "add",
+            "replace"
+          ]
+        }
       },
-      required: ['kind', 'start', 'duration'],
+      "required": [
+        "path"
+      ]
     },
-    run: async (a) => text(await call('camera_move', a)),
+    "annotations": {
+      "title": "Import a file",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "relay": {
+      "command": "import_file",
+      "timeout": 180000,
+      "readFile": {
+        "arg": "path",
+        "maxMB": 200
+      }
+    }
   },
   {
-    name: 'import_file',
-    description:
-      'Reads a local file and opens it in the editor: 3D models (glb, gltf, obj, stl, step) are added as another object (mode "replace" makes it the only model), audio becomes the soundtrack, images/video/GIF/Lottie become a layer on the selected surface, fonts and HDR environments are added, .facecast opens the project.',
-    inputSchema: { type: 'object', properties: { path: { type: 'string' }, mode: { type: 'string', enum: ['add', 'replace'] } }, required: ['path'] },
-    run: async ({ path, mode }) => {
-      const p = absPath(path);
-      const size = statSync(p).size;
-      if (size > 200 * 1024 * 1024) throw new Error('Files over 200 MB are not supported.');
-      return text(await call('import_file', { name: basename(p), data: readFileSync(p), mode }, 180_000));
-    },
-  },
-  {
-    name: 'save_project',
-    description:
-      'Saves the project as a .facecast file at a local path. for_viewer makes the copy for <facecast-viewer> pages (soundtrack delivery and compression). view_only (with for_viewer) locks it: it plays in viewers, but facecast will not open it for editing; domains optionally limits the sites it plays on. Without view_only, the project\'s own setting (Export → Visitors get) applies. Keep an editable save too.',
-    inputSchema: {
-      type: 'object',
-      properties: { path: { type: 'string' }, for_viewer: { type: 'boolean' }, view_only: { type: 'boolean' }, domains: { type: 'array', items: { type: 'string' } } },
-      required: ['path'],
-    },
-    run: async ({ path, for_viewer, view_only, domains }) => {
-      const r = await call('save_project', { for_viewer: !!for_viewer, view_only, domains }, 180_000);
-      const p = absPath(path);
-      mkdirSync(dirname(p), { recursive: true });
-      writeFileSync(p, bytes(r.data));
-      return text(`Saved ${p} (${(statSync(p).size / 1024).toFixed(0)} kB).`);
-    },
-  },
-  {
-    name: 'export_html',
-    description: 'Exports a single self-contained HTML file that plays the project in any browser, and writes it to a local path.',
-    inputSchema: { type: 'object', properties: { path: { type: 'string' }, autoplay: { type: 'boolean' }, controls: { type: 'boolean' } }, required: ['path'] },
-    run: async ({ path, autoplay = true, controls = true }) => {
-      const r = await call('export_html', { autoplay, controls }, 300_000);
-      const p = absPath(path);
-      mkdirSync(dirname(p), { recursive: true });
-      writeFileSync(p, r.html);
-      return text(`Wrote ${p} (${(statSync(p).size / 1024).toFixed(0)} kB).`);
-    },
-  },
-  {
-    name: 'export_video',
-    description:
-      'Renders the timeline (or start–end) to a video or GIF file at a local path: mp4 (H.264), webm (VP9, full colour) or gif. Frame by frame, so it takes a while for long or large videos. The soundtrack is included in mp4/webm when the browser can encode it.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        path: { type: 'string' },
-        format: { type: 'string', enum: ['mp4', 'webm', 'gif'] },
-        width: num,
-        height: num,
-        fps: num,
-        start: num,
-        end: num,
-        quality: { type: 'string', enum: ['standard', 'high', 'max'] },
-        transparent: { type: 'boolean', description: 'webm and gif only' },
+    "name": "save_project",
+    "description": "Saves the project as a .facecast file at a local path. for_viewer makes the copy for <facecast-viewer> pages (soundtrack delivery and compression). view_only (with for_viewer) locks it: it plays in viewers, but facecast will not open it for editing; domains optionally limits the sites it plays on. Without view_only, the project's own setting (Export → Visitors get) applies. Keep an editable save too.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "for_viewer": {
+          "type": "boolean"
+        },
+        "view_only": {
+          "type": "boolean"
+        },
+        "domains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       },
-      required: ['path'],
+      "required": [
+        "path"
+      ]
     },
-    run: async ({ path, ...a }) => {
-      const p = absPath(path);
-      const format = a.format ?? (/\.(webm|gif)$/i.exec(p)?.[1].toLowerCase() || 'mp4');
-      const r = await call('export_media', { ...a, format }, 120_000);
-      mkdirSync(dirname(p), { recursive: true });
-      writeFileSync(p, bytes(r.data));
-      return text(`Wrote ${p}: ${r.format}, ${r.width}×${r.height}, ${r.fps} fps, ${r.start.toFixed(2)}–${r.end.toFixed(2)} s, ${(statSync(p).size / 1048576).toFixed(1)} MB.`);
+    "annotations": {
+      "title": "Save the project",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
     },
+    "relay": {
+      "command": "save_project",
+      "timeout": 180000,
+      "writeFile": {
+        "arg": "path",
+        "field": "data"
+      }
+    }
   },
   {
-    name: 'undo',
-    description: 'Undoes (or with redo=true, redoes) the last change in the editor.',
-    inputSchema: { type: 'object', properties: { redo: { type: 'boolean' } } },
-    run: async (a) => text(await call('undo', a)),
+    "name": "export_html",
+    "description": "Exports a single self-contained HTML file that plays the project in any browser, and writes it to a local path.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "autoplay": {
+          "type": "boolean"
+        },
+        "controls": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "annotations": {
+      "title": "Export an HTML player",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "relay": {
+      "command": "export_html",
+      "timeout": 300000,
+      "writeFile": {
+        "arg": "path",
+        "field": "html"
+      }
+    }
   },
+  {
+    "name": "export_video",
+    "description": "Renders the timeline (or start–end) to a video or GIF file at a local path: mp4 (H.264), webm (VP9, full colour) or gif. Frame by frame, so it takes a while for long or large videos. The soundtrack is included in mp4/webm when the browser can encode it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "mp4",
+            "webm",
+            "gif"
+          ]
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        },
+        "fps": {
+          "type": "number"
+        },
+        "start": {
+          "type": "number"
+        },
+        "end": {
+          "type": "number"
+        },
+        "quality": {
+          "type": "string",
+          "enum": [
+            "standard",
+            "high",
+            "max"
+          ]
+        },
+        "transparent": {
+          "type": "boolean",
+          "description": "webm and gif only"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "annotations": {
+      "title": "Export a video",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "relay": {
+      "command": "export_media",
+      "timeout": 120000,
+      "writeFile": {
+        "arg": "path",
+        "field": "data"
+      }
+    }
+  },
+  {
+    "name": "undo",
+    "description": "Undoes (or with redo=true, redoes) the last change in the editor.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "redo": {
+          "type": "boolean"
+        }
+      }
+    },
+    "annotations": {
+      "title": "Undo / redo",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "relay": {
+      "command": "undo"
+    }
+  }
 ];
+/* TOOLS:END */
 
-TOOLS.push({
+/**
+ * Tools of the editor, run by relaying them to it. Each is plain data (name, description,
+ * schema, hints) with a relay recipe: the editor command to call and what to do with local
+ * files around it. A connected editor sends its own current list (POST /tools), so tools follow
+ * the editor without updating this server; the list above is used until one connects.
+ */
+const NAME_RE = /^[a-z][a-z0-9_]{1,40}$/;
+const OWN = new Set(['open_editor', 'batch']);
+
+function relayTool(def) {
+  const r = def.relay ?? {};
+  if (!NAME_RE.test(def.name ?? '') || OWN.has(def.name) || !NAME_RE.test(r.command ?? '')) throw new Error(`bad tool definition: ${def.name}`);
+  const field = (v) => (typeof v === 'string' && v ? v : null);
+  const read = r.readFile && field(r.readFile.arg) ? { arg: r.readFile.arg, max: Math.min(1024, Number(r.readFile.maxMB) || 200) * 1048576 } : null;
+  const write = r.writeFile && field(r.writeFile.arg) && field(r.writeFile.field) ? r.writeFile : null;
+  const image = r.image && field(r.image.field) ? r.image : null;
+  const timeout = Math.min(900_000, Math.max(5_000, Number(r.timeout) || 60_000));
+  return {
+    name: def.name,
+    description: String(def.description ?? ''),
+    inputSchema: def.inputSchema && typeof def.inputSchema === 'object' ? def.inputSchema : { type: 'object', properties: {} },
+    annotations: { ...(def.annotations ?? {}), title: String(def.annotations?.title ?? def.name), openWorldHint: false },
+    run: async (args = {}) => {
+      const params = { ...args };
+      let out = null;
+      if (read) {
+        const p = absPath(args[read.arg]);
+        if (statSync(p).size > read.max) throw new Error(`Files over ${read.max / 1048576} MB are not supported.`);
+        delete params[read.arg];
+        params.name = basename(p);
+        params.data = readFileSync(p);
+      }
+      if (write) {
+        out = absPath(args[write.arg]);
+        delete params[write.arg];
+        params.file_name = basename(out);
+      }
+      const res = await call(r.command, params, timeout);
+      const obj = res && typeof res === 'object' && !Array.isArray(res) && !Buffer.isBuffer(res) ? { ...res } : null;
+      let message = null;
+      if (obj && typeof obj.message === 'string') {
+        message = obj.message;
+        delete obj.message;
+      }
+      const note = outdatedNote();
+      if (out && obj) {
+        const data = obj[write.field];
+        delete obj[write.field];
+        mkdirSync(dirname(out), { recursive: true });
+        writeFileSync(out, typeof data === 'string' ? data : bytes(data));
+        const kb = statSync(out).size / 1024;
+        const size = kb > 2048 ? `${(kb / 1024).toFixed(1)} MB` : `${kb.toFixed(0)} kB`;
+        return text(`Wrote ${out}${message ? `: ${message}` : ''} (${size}).${note}`);
+      }
+      if (image && obj?.[image.field] !== undefined) {
+        const img = { type: 'image', data: bytes(obj[image.field]).toString('base64'), mimeType: String(obj[image.mime] ?? 'image/png') };
+        delete obj[image.field];
+        delete obj[image.mime];
+        return { content: [img, { type: 'text', text: (message ?? JSON.stringify(obj)) + note }] };
+      }
+      if (message !== null) return text(message + note);
+      if (note && obj) obj.note = note.trim();
+      return text(obj ?? res);
+    },
+  };
+}
+
+let relayed = DEFAULT_TOOLS.map(relayTool);
+let catalogKey = JSON.stringify(DEFAULT_TOOLS);
+const OPEN_EDITOR = {
+  name: 'open_editor',
+  description:
+    'Connects a facecast editor tab to this agent session. Opens the editor in the default browser with a one-time pairing link (or returns the link for the user to open) and waits until it connects. Call this first if other tools report that no editor is connected.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      launch: { type: 'boolean', description: 'Open the link in the default browser (default true).' },
+      wait_seconds: { type: 'number', description: 'How long to wait for the editor to connect (default 45).' },
+    },
+  },
+  run: async ({ launch = true, wait_seconds = 45 }) => {
+    if (connected()) return text('The editor is already connected. Use get_scene to see what it shows.');
+    const url = pairingUrl();
+    const opened = launch && openInBrowser(url);
+    const ok = await waitForEditor(Math.max(1, wait_seconds) * 1000);
+    if (ok) return text(`Connected to the facecast editor${opened ? ' (opened in the browser)' : ''}. Next: get_scene, then get_setup_reference before editing.${outdatedNote()}`);
+    return text(
+      `The editor has not connected yet. Ask the user to open this link in Chrome, Edge or Firefox (allow local network access if the browser asks), then call open_editor again:\n${url}`,
+    );
+  },
+};
+
+const BATCH = {
   name: 'batch',
   description:
     'Runs several tools in one call, in order, and returns all their results (images included): e.g. apply_setup with patch, set_object, camera_move, then render_frame with times. Stops at the first error unless continue_on_error. Saves a round trip per step. render: true (or render_frame arguments, e.g. {"times": [0, 2, 4]}) adds a preview of the result at the end.',
@@ -596,7 +1109,7 @@ TOOLS.push({
     const content = [];
     let failed = 0;
     for (const [i, step] of (steps ?? []).entries()) {
-      const tool = TOOLS.find((t) => t.name === step.tool && t.name !== 'batch');
+      const tool = allTools().find((t) => t.name === step.tool && t.name !== 'batch');
       const head = `[${i + 1}] ${step.tool}`;
       try {
         if (!tool) throw new Error(`Unknown tool: ${step.tool}`);
@@ -613,7 +1126,7 @@ TOOLS.push({
     }
     if (render && (!failed || continue_on_error)) {
       try {
-        const r = await TOOLS.find((t) => t.name === 'render_frame').run(typeof render === 'object' ? render : { width: 640, height: 360 });
+        const r = await allTools().find((t) => t.name === 'render_frame').run(typeof render === 'object' ? render : { width: 640, height: 360 });
         for (const c of r.content) content.push(c.type === 'text' ? { type: 'text', text: `[preview] ${c.text}` } : c);
       } catch (e) {
         content.push({ type: 'text', text: `[preview] failed: ${e instanceof Error ? e.message : String(e)}` });
@@ -621,38 +1134,37 @@ TOOLS.push({
     }
     return failed ? { content, isError: !continue_on_error } : { content };
   },
-});
-
-// Hints for clients: titles, which tools only read (often approved without asking) and which
-// change the project (undoable in the editor) or write files.
-const TITLES = {
-  open_editor: 'Open the editor',
-  get_scene: 'Read the project',
-  get_setup_reference: 'Setup format reference',
-  apply_setup: 'Apply a setup',
-  render_frame: 'Render a frame',
-  set_playhead: 'Move the playhead',
-  set_object: 'Place an object',
-  add_sample: 'Add a sample model',
-  animate_insertion: 'Animate an insertion',
-  camera_move: 'Film a camera move',
-  import_file: 'Import a file',
-  save_project: 'Save the project',
-  export_html: 'Export an HTML player',
-  export_video: 'Export a video',
-  undo: 'Undo / redo',
-  batch: 'Run several tools',
 };
-const READ_ONLY = new Set(['get_scene', 'get_setup_reference', 'render_frame']);
-const WRITES_FILES = new Set(['save_project', 'export_html', 'export_video']);
-for (const t of TOOLS) {
-  t.annotations = {
-    title: TITLES[t.name] ?? t.name,
-    readOnlyHint: READ_ONLY.has(t.name),
-    ...(READ_ONLY.has(t.name) ? {} : { destructiveHint: WRITES_FILES.has(t.name) || t.name === 'batch' }),
-    idempotentHint: READ_ONLY.has(t.name) || t.name === 'set_playhead',
-    openWorldHint: false,
-  };
+
+const allTools = () => [OPEN_EDITOR, ...relayed, BATCH];
+
+// Hints for clients (the relayed tools bring their own).
+OPEN_EDITOR.annotations = { title: 'Open the editor', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+BATCH.annotations = { title: 'Run several tools', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
+
+/** Replaces the relayed tools with the list a connected editor sent. True when it changed. */
+function setCatalog(list) {
+  if (!Array.isArray(list) || !list.length || list.length > 100) throw new Error('bad tool list');
+  const key = JSON.stringify(list);
+  if (key === catalogKey) return false;
+  relayed = list.map(relayTool);
+  catalogKey = key;
+  return true;
+}
+
+/** The editor knows the newest server version: an older server says so now and then. */
+let latestVersion = VERSION;
+let lastOutdatedNote = 0;
+function newer(a, b) {
+  const pa = String(a).split('.').map(Number);
+  const pb = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+  return false;
+}
+function outdatedNote() {
+  if (!newer(latestVersion, VERSION) || Date.now() - lastOutdatedNote < 10 * 60_000) return '';
+  lastOutdatedNote = Date.now();
+  return `\n(Tell the user: this facecast MCP server is version ${VERSION} and the editor has ${latestVersion}. It keeps working; to update, open Agent in the editor, download facecast.mcpb and install it.)`;
 }
 
 const INSTRUCTIONS = `facecast puts live visuals on the faces of 3D models (screens, LEDs, light rings) and animates objects and the camera.
@@ -665,8 +1177,11 @@ function reply(id, result, error) {
   process.stdout.write(JSON.stringify(error ? { jsonrpc: '2.0', id, error } : { jsonrpc: '2.0', id, result }) + '\n');
 }
 
+let initialized = false;
+
 async function handle(msg) {
   const { id, method, params } = msg;
+  if (method === 'notifications/initialized') initialized = true;
   if (id === undefined || id === null) return; // notification
   switch (method) {
     case 'initialize': {
@@ -674,7 +1189,7 @@ async function handle(msg) {
       protocol = PROTOCOLS.includes(want) ? want : PROTOCOLS[0];
       return reply(id, {
         protocolVersion: protocol,
-        capabilities: { tools: { listChanged: false } },
+        capabilities: { tools: { listChanged: true } },
         serverInfo: { name: 'facecast', title: 'facecast editor', version: VERSION },
         instructions: INSTRUCTIONS,
       });
@@ -682,9 +1197,9 @@ async function handle(msg) {
     case 'ping':
       return reply(id, {});
     case 'tools/list':
-      return reply(id, { tools: TOOLS.map(({ name, description, inputSchema, annotations }) => ({ name, title: annotations.title, description, inputSchema, annotations })) });
+      return reply(id, { tools: allTools().map(({ name, description, inputSchema, annotations }) => ({ name, title: annotations.title, description, inputSchema, annotations })) });
     case 'tools/call': {
-      const tool = TOOLS.find((t) => t.name === params?.name);
+      const tool = allTools().find((t) => t.name === params?.name);
       if (!tool) return reply(id, undefined, { code: -32602, message: `Unknown tool: ${params?.name}` });
       try {
         // Long jobs (renders, exports, imports) report progress when the client asked for it.

@@ -61,6 +61,8 @@
 - **Smoother agent connection:** pair once (the token survives server restarts and open tabs reconnect by themselves), raw-byte transfers instead of base64, MCP progress notifications for long jobs, structured results, tool titles and read-only hints, and `batch` with a final preview render.
 - **Working side by side with an assistant:** whole setups from an agent or the AI dialog are applied as the assistant's own changes on top of the current project, so edits made in the editor between prompts are kept (and reported to the agent, with any conflicts).
 - **Faster exports:** frames are read back asynchronously, converted on worker threads (one per spare core) while the next frames render, and encoded in order; GIF palette matching runs on all spare cores and PNG frames compress in parallel.
+- **Visible agent edits:** a viewport badge while a connected agent works (*Agent is editing… · Moving Watch*), then *Agent done · N changes* with a one-click undo of the round; changed surfaces and objects glow briefly; the view holds its last frame during renders and seeks and cross-fades to the result (no flicker). Replaces the per-command toasts.
+- **MCP updates:** the editor sends the server its tool list (`src/agent/tools.json`) on connect, so tools follow the editor without a reinstall (`notifications/tools/list_changed`); older servers get an update prompt in the Agent dialog and a one-time note to the agent. Server 0.4.0.
 - **Tests:** 113 unit tests and 25 Playwright tests.
 
 ## Verified manually (headless Chromium, software WebGL)

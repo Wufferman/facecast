@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { MCP_SERVER_VERSION } from '../agent/version';
 import { connectAgent, disconnectAgent, parsePairing, useAgent } from '../agent/bridge';
 import { useUI } from '../state/ui';
 import { Icon } from './icons';
@@ -29,12 +30,14 @@ function Snippet({ text, testId }: { text: string; testId?: string }) {
 /** Top-bar button: shows whether a local agent is connected and opens the connection panel. */
 export function AgentButton() {
   const status = useAgent((s) => s.status);
+  const update = useAgent((s) => s.updateAvailable);
   const [open, setOpen] = useState(false);
   const label = status === 'connected' ? 'Agent connected' : status === 'connecting' ? 'Connecting…' : 'Agent';
   return (
     <>
       <button className={`btn agent-btn ${status}`} onClick={() => setOpen(true)} title="Let a local AI agent (an MCP client) work directly in this editor" data-testid="agent-open">
         <span className="agent-dot" aria-hidden /> <Icon name="plug" /> {label}
+        {update && <span className="update-pip" title="A newer facecast MCP server is available" aria-label="update available" />}
       </button>
       {open && <AgentDialog onClose={() => setOpen(false)} />}
     </>
@@ -51,7 +54,7 @@ async function saveBundle() {
 }
 
 function AgentDialog({ onClose }: { onClose: () => void }) {
-  const { status, message, port, log } = useAgent();
+  const { status, message, port, log, serverVersion, updateAvailable } = useAgent();
   const [link, setLink] = useState('');
   const serverUrl = new URL(`${import.meta.env.BASE_URL}${SERVER_FILE}`, location.href).href;
   const path = `/path/to/${SERVER_FILE}`;
@@ -77,7 +80,7 @@ function AgentDialog({ onClose }: { onClose: () => void }) {
         <div className={`agent-status ${status}`} data-testid="agent-status">
           <span className="agent-dot" aria-hidden />
           <div>
-            <b>{status === 'connected' ? `Connected (port ${port})` : status === 'connecting' ? 'Connecting…' : status === 'error' ? 'Not connected' : 'No agent connected'}</b>
+            <b>{status === 'connected' ? `Connected (port ${port}${serverVersion ? `, facecast MCP ${serverVersion}` : ''})` : status === 'connecting' ? 'Connecting…' : status === 'error' ? 'Not connected' : 'No agent connected'}</b>
             {message && <div className="muted small">{message}</div>}
           </div>
           {status !== 'off' && (
@@ -86,6 +89,23 @@ function AgentDialog({ onClose }: { onClose: () => void }) {
             </button>
           )}
         </div>
+
+        {updateAvailable && (
+          <div className="agent-update" data-testid="agent-update">
+            <div>
+              <b>
+                Update available: facecast MCP {serverVersion} → {MCP_SERVER_VERSION}
+              </b>
+              <div className="muted small">
+                Download the new bundle and open it to replace the installed one (or replace {SERVER_FILE} if you set it up by hand), then restart the agent
+                app. The current version keeps working meanwhile.
+              </div>
+            </div>
+            <button className="btn primary" onClick={() => void saveBundle()} data-testid="agent-update-download">
+              <Icon name="download" /> Download
+            </button>
+          </div>
+        )}
 
         {status !== 'connected' && (
           <>

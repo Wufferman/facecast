@@ -1432,3 +1432,99 @@ body.popout #popout-root {
 .support-qr { display: flex; flex-direction: column; align-items: center; gap: 4px; flex-basis: 100%; text-decoration: none !important; padding-top: 6px; }
 .support-qr img { border-radius: 10px; }
 .viewer-copy { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line, #262b37); border-radius: 8px; } .viewer-copy p { margin: 6px 0; }
+
+/* ---------- agent activity */
+.agent-badge {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  padding: 6px 8px 6px 12px;
+  background: #14101fe6;
+  border: 1px solid #a970ff80;
+  border-radius: 20px;
+  box-shadow: 0 0 0 0 #a970ff55, 0 6px 20px #0007;
+  animation: agent-in 0.2s ease-out;
+}
+.agent-badge.working {
+  animation: agent-in 0.2s ease-out, agent-glow 1.6s ease-in-out infinite;
+  pointer-events: none;
+}
+.agent-badge.done {
+  border-color: #33c48d80;
+}
+.agent-badge .muted {
+  color: var(--muted);
+}
+.agent-badge .icon-btn {
+  padding: 0 4px;
+}
+.agent-badge-dot {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 50%;
+  background: #a970ff;
+  animation: agent-pulse 0.9s ease-in-out infinite alternate;
+}
+.agent-check {
+  color: var(--ok);
+  font-weight: 700;
+}
+@keyframes agent-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+@keyframes agent-pulse {
+  to {
+    opacity: 0.35;
+    transform: scale(0.75);
+  }
+}
+@keyframes agent-glow {
+  50% {
+    box-shadow: 0 0 0 4px #a970ff22, 0 6px 20px #0007;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-badge,
+  .agent-badge.working,
+  .agent-badge-dot {
+    animation: none;
+  }
+}
+.agent-frame {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 2px #a970ff70, inset 0 0 40px #a970ff22;
+  animation: agent-in 0.3s ease-out;
+}
+.agent-update {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid #ffb54766;
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius);
+  background: #ffb5470f;
+}
+.agent-update > div {
+  flex: 1;
+}
+.agent-btn .update-pip {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+  margin-left: 2px;
+}
