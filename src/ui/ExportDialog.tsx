@@ -131,6 +131,7 @@ function MovieTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
   const [res, setRes] = useState('1080p');
   const [custom, setCustom] = useState<[number, number]>([1600, 900]);
   const [fps, setFps] = useState(doc.timeline.fps);
+  const [quality, setQuality] = useState<'standard' | 'high' | 'max'>('high');
   const range = useClipRange(doc.timeline.duration, 'movie-duration');
   const { duration } = range;
   const [transparent, setTransparent] = useState(false);
@@ -160,7 +161,7 @@ function MovieTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
       const { encodeVideo } = await import('../export/video');
       const a = doc.audio;
       const audioBlob = a?.assetId ? getAssetBlob(a.assetId) : null;
-      const out = await encodeVideo(format, job, a && audioBlob ? { blob: audioBlob, offset: a.offset, volume: a.volume } : null);
+      const out = await encodeVideo(format, job, a && audioBlob ? { blob: audioBlob, offset: a.offset, volume: a.volume } : null, quality);
       if (audioBlob && !out.audio) useUI.getState().toast('This browser cannot encode audio here, so the video has no sound.');
       downloadBlob(out.blob, `${name}.${format}`);
     }
@@ -198,6 +199,19 @@ function MovieTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
       <Field label="Frame rate">
         <Select value={String(fps)} onChange={(v) => setFps(Number(v))} options={['24', '25', '30', '50', '60'].map((v) => ({ value: v, label: `${v} fps` }))} />
       </Field>
+      {format !== 'png' && (
+        <Field label="Quality" title="Higher quality keeps coloured edges and dark gradients clean while things move; files get bigger">
+          <Segmented
+            value={quality}
+            onChange={setQuality}
+            options={[
+              { value: 'standard', label: 'Standard', title: 'Smallest files' },
+              { value: 'high', label: 'High', title: 'Clean motion; the default' },
+              { value: 'max', label: 'Maximum', title: 'For editing or re-encoding later' },
+            ]}
+          />
+        </Field>
+      )}
       {range.fields}
       <Field label="Transparent">
         <Toggle value={transparent && alphaOk} onChange={setTransparent} label={alphaOk ? 'Alpha channel' : 'Not available for MP4'} />

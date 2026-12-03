@@ -12,6 +12,10 @@ export interface FrameJob {
   start: number;
   frames: number;
   transparent: boolean;
+  /** Exact times to render instead of start + i / fps (frames = times.length). */
+  times?: number[];
+  /** false: keep the editor's current view instead of following the timeline camera. */
+  followCamera?: boolean;
   signal?: AbortSignal;
   onProgress?: (done: number, total: number) => void;
 }
@@ -23,7 +27,27 @@ export class AbortedError extends Error {
   }
 }
 
-const nextTick = () => new Promise<void>((r) => setTimeout(r, 0));
+/** Yields to the event loop. A message, not setTimeout: background tabs delay timers to ~1 s. */
+const nextTick = () =>
+  new Promise<void>((r) => {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = () => r();
+    ch.port2.postMessage(null);
+  });
+
+/**
+ * The next animation frame, or a short timeout when there is none: browsers pause animation
+ * frames in background tabs, which is where the editor is while an agent works in another app.
+ */
+export function nextFrame(ms = 50): Promise<void> {
+  return new Promise((r) => {
+    const t = setTimeout(r, ms);
+    requestAnimationFrame(() => {
+      clearTimeout(t);
+      r();
+    });
+  });
+}
 
 /**
  * Deterministic offline rendering. Takes over the live renderer, resizes it to
@@ -41,12 +65,12 @@ export async function renderFrames(job: FrameJob, onFrame: (canvas: HTMLCanvasEl
   const prevAspect = camera.aspect;
   const prevPose = engine.currentPose();
   const prevClear = gl.getClearAlpha();
-  const followCamera = doc.cameraKeys.length > 0;
+  const followCamera = job.followCamera !== false && doc.cameraKeys.length > 0;
   engine.exporting = true;
   engine.setHighlightVisible(false);
   try {
     // Let the live loop see the flag before we take over.
-    await new Promise((r) => requestAnimationFrame(() => r(null)));
+    await nextFrame();
     engine.setExportQuality(true);
     gl.setPixelRatio(1);
     gl.setSize(job.width, job.height, false);
@@ -57,10 +81,13 @@ export async function renderFrames(job: FrameJob, onFrame: (canvas: HTMLCanvasEl
     await engine.stage.ready;
     for (let i = 0; i < job.frames; i++) {
       if (job.signal?.aborted) throw new AbortedError();
-      const t = job.start + i / job.fps;
+      const t = job.times?.[i] ?? job.start + i / job.fps;
       engine.applyTime(doc, t, { playing: false, followCamera });
       await engine.prepareFrame(doc, t);
       engine.applyTime(doc, t, { playing: false, followCamera });
+      // First frame: render once to compile shaders, upload textures and refresh the shadow
+      // map at the new size, so the captured frame never shows a half-updated scene.
+      if (i === 0) engine.render();
       engine.render();
       await onFrame(gl.domElement, i, t);
       job.onProgress?.(i + 1, job.frames);

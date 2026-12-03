@@ -1,8 +1,18 @@
 import { Muxer as Mp4Muxer, ArrayBufferTarget as Mp4Target } from 'mp4-muxer';
 import { Muxer as WebmMuxer, ArrayBufferTarget as WebmTarget } from 'webm-muxer';
 import { renderFrames, type FrameJob } from './render';
+import { rgbaToYuv, VIDEO_COLOR_SPACE, type YuvLayout } from './yuv';
 
 export type VideoFormat = 'mp4' | 'webm';
+export type VideoQuality = 'standard' | 'high' | 'max';
+
+/** Bits per pixel per frame. Higher keeps coloured edges and dark gradients clean while things move. */
+const BPP: Record<VideoQuality, number> = { standard: 0.12, high: 0.25, max: 0.45 };
+
+export interface PickedConfig extends VideoEncoderConfig {
+  /** How frames are handed to the encoder: our own 4:2:0 or full 4:4:4 conversion, or the browser's (alpha). */
+  layout: YuvLayout | 'rgba';
+}
 
 const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
 
@@ -16,12 +26,19 @@ export function webCodecsAvailable(): boolean {
   return typeof window !== 'undefined' && 'VideoEncoder' in window && 'VideoFrame' in window;
 }
 
-export async function pickConfig(format: VideoFormat, width: number, height: number, fps: number, alpha: boolean): Promise<VideoEncoderConfig | null> {
+export async function pickConfig(format: VideoFormat, width: number, height: number, fps: number, alpha: boolean, quality: VideoQuality = 'high'): Promise<PickedConfig | null> {
   if (!webCodecsAvailable()) return null;
-  const bitrate = Math.round(Math.min(80e6, Math.max(2e6, width * height * fps * 0.16)));
-  const codecs = format === 'mp4' ? avcCandidates(width, height) : ['vp09.00.40.08', 'vp09.00.10.08', 'vp8'];
-  for (const codec of codecs) {
-    const config: VideoEncoderConfig = {
+  const bitrate = Math.round(Math.min(100e6, Math.max(2e6, width * height * fps * BPP[quality])));
+  // WebM without alpha tries VP9 profile 1 (4:4:4, full-resolution colour) first.
+  const candidates: { codec: string; layout: PickedConfig['layout'] }[] =
+    format === 'mp4'
+      ? avcCandidates(width, height).map((codec) => ({ codec, layout: 'I420' as const }))
+      : [
+          ...(alpha ? [] : [{ codec: 'vp09.01.40.08.03', layout: 'I444' as const }]),
+          ...['vp09.00.40.08', 'vp09.00.10.08', 'vp8'].map((codec) => ({ codec, layout: alpha ? ('rgba' as const) : ('I420' as const) })),
+        ];
+  for (const { codec, layout } of candidates) {
+    const config = {
       codec,
       width,
       height,
@@ -33,12 +50,24 @@ export async function pickConfig(format: VideoFormat, width: number, height: num
     } as VideoEncoderConfig;
     try {
       const support = await VideoEncoder.isConfigSupported(config);
-      if (support.supported) return config;
+      if (support.supported) return { ...config, layout };
     } catch {
       // Try the next codec.
     }
   }
   return null;
+}
+
+/** Reads the rendered frame back and converts it ourselves (see yuv.ts). */
+function frameReader(width: number, height: number, layout: YuvLayout) {
+  const c = new OffscreenCanvas(width, height);
+  const g = c.getContext('2d', { willReadFrequently: true })!;
+  let buf: Uint8Array | undefined;
+  return (source: HTMLCanvasElement, timestamp: number, duration: number) => {
+    g.drawImage(source, 0, 0, width, height);
+    buf = rgbaToYuv(g.getImageData(0, 0, width, height).data, width, height, layout, buf);
+    return new VideoFrame(buf as BufferSource, { format: layout, codedWidth: width, codedHeight: height, timestamp, duration, colorSpace: VIDEO_COLOR_SPACE });
+  };
 }
 
 /** Which formats this browser can encode at the given size. */
@@ -80,14 +109,14 @@ async function prepareAudio(format: VideoFormat, audio: VideoAudio) {
 }
 
 /** Encodes a video; with `audio`, adds the soundtrack (cut to the exported range) when the browser can encode it. */
-export async function encodeVideo(format: VideoFormat, job: FrameJob, audio?: VideoAudio | null): Promise<{ blob: Blob; audio: boolean }> {
+export async function encodeVideo(format: VideoFormat, job: FrameJob, audio?: VideoAudio | null, quality: VideoQuality = 'high'): Promise<{ blob: Blob; audio: boolean }> {
   const width = even(job.width);
   const height = even(job.height);
   const alphaWanted = job.transparent && format === 'webm';
-  let config = await pickConfig(format, width, height, job.fps, alphaWanted);
+  let config = await pickConfig(format, width, height, job.fps, alphaWanted, quality);
   let alpha = alphaWanted && !!config;
   if (!config && alphaWanted) {
-    config = await pickConfig(format, width, height, job.fps, false);
+    config = await pickConfig(format, width, height, job.fps, false, quality);
     alpha = false;
   }
   if (!config) throw new Error(`${format.toUpperCase()} encoding is not supported in this browser at ${width}×${height}.`);
@@ -119,12 +148,16 @@ export async function encodeVideo(format: VideoFormat, job: FrameJob, audio?: Vi
     },
     error: (e) => (error = e as Error),
   });
-  encoder.configure(config);
+  const { layout, ...encoderConfig } = config;
+  encoder.configure(encoderConfig);
   const frameDuration = 1e6 / job.fps;
+  const read = layout === 'rgba' ? null : frameReader(width, height, layout);
   try {
     await renderFrames({ ...job, width, height, transparent: job.transparent && alpha }, async (canvas, i) => {
       if (error) throw error;
-      const frame = new VideoFrame(canvas, { timestamp: Math.round(i * frameDuration), duration: Math.round(frameDuration), alpha: alpha ? 'keep' : 'discard' });
+      const ts = Math.round(i * frameDuration);
+      const dur = Math.round(frameDuration);
+      const frame = read ? read(canvas, ts, dur) : new VideoFrame(canvas, { timestamp: ts, duration: dur, alpha: alpha ? 'keep' : 'discard' });
       encoder.encode(frame, { keyFrame: i % Math.max(1, Math.round(job.fps * 2)) === 0 });
       frame.close();
       while (encoder.encodeQueueSize > 6) await new Promise((r) => setTimeout(r, 2));

@@ -407,3 +407,15 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
 - **The editor refuses locked files** (`deserializeProject`); only `readProjectForViewing` opens them. The choice is stored in the project
   (`doc.publish`), so it applies to every viewer copy, including ones an agent saves.
 - **localhost always plays** a site-locked file, so site owners can test before uploading.
+
+## Video colour conversion
+
+- Exported video frames are converted RGBA → YUV by facecast (`src/export/yuv.ts`), not by the
+  browser. The browser's conversion differs per machine (hardware paths often point-sample the
+  half-resolution chroma, so coloured edges crawl as parts move) and it tagged frames as
+  full-range sRGB, which many players display with shifted colours. Our conversion uses BT.709
+  coefficients, standard video range and a 2×2 box filter for 4:2:0 chroma, and frames are
+  tagged BT.709 limited range.
+- Bitrate is set from a quality choice (0.12 / 0.25 / 0.45 bits per pixel per frame).
+- WebM without alpha tries VP9 profile 1 (4:4:4) first: no chroma subsampling at all. H.264
+  4:4:4 is not available through WebCodecs in current browsers, so MP4 stays 4:2:0.

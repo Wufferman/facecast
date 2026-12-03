@@ -164,13 +164,16 @@ dependencies (Node.js 18+); the editor also offers it as a download under **Agen
 
 | Tool | What the agent can do |
 | --- | --- |
-| `get_scene`, `get_setup_reference` | Read the project as `facecast-setup` JSON, the model's parts, the selection and the format reference |
-| `apply_setup` | Change surfaces, layers, scenes, timeline and look (partial setups keep the rest) |
+| `get_scene`, `get_setup_reference` | Read the project as `facecast-setup` JSON (or a quick summary), the model's parts (filterable by name), the selection, the editor view and the format reference |
+| `apply_setup` | Change surfaces, layers, scenes, timeline and look: a whole setup, or with `patch` only the changes, addressed by name (`{"surfaces": {"Screen": {"layers": {"Title": {"opacity": 0.5}, "Old": null}}}}`) |
 | `set_object`, `animate_insertion`, `add_sample` | Place and key objects, animate one into another, add sample models |
 | `camera_move`, `set_playhead` | Film camera moves (optionally as clips) and play |
-| `render_frame` | Look at any frame as an image, to check its own work |
-| `import_file`, `save_project`, `export_html` | Bring in models, audio, images and fonts from disk; save `.facecast` or a single-file HTML player |
+| `render_frame` | Look at its work exactly as an export renders it: one frame, or up to 16 times in one labelled contact sheet; from the timeline camera or the editor's view |
+| `import_file`, `save_project`, `export_html`, `export_video` | Bring in models, audio, images and fonts from disk; save `.facecast`, a single-file HTML player, or MP4 / WebM / GIF |
+| `batch` | Run several of these in one call (e.g. patch, move, film, then a contact sheet) |
 | `undo` | Undo or redo |
+
+Renders wait until models, fonts and media are ready, and work while the editor's tab is in the background.
 
 **How it connects.** The server listens on `127.0.0.1` only, and the editor tab polls it for commands. Every request needs
 the random token from the pairing link, which is new each time the server starts, and must come from the editor's
@@ -317,8 +320,8 @@ material editing and STEP models. Each element uses its own WebGL context, so ke
 
 | Output | How |
 | --- | --- |
-| **MP4 (H.264)** | Rendered offline frame by frame, encoded with WebCodecs and muxed with mp4-muxer. 720p, 1080p, 4K, square, vertical 9:16, portrait 4:5 or custom size. |
-| **WebM (VP9/VP8)** | Same pipeline with webm-muxer. Supports a transparent background where the browser can encode alpha. |
+| **MP4 (H.264)** | Rendered offline frame by frame, encoded with WebCodecs and muxed with mp4-muxer. 720p, 1080p, 4K, square, vertical 9:16, portrait 4:5 or custom size. Quality: Standard, High (default) or Maximum. Colour is converted by facecast itself (BT.709, standard video range, chroma averaged per 2×2 block), so edges stay clean on every machine and players show the right colours. |
+| **WebM (VP9/VP8)** | Same pipeline with webm-muxer. Encoded at full colour resolution (VP9 4:4:4) where the browser supports it: the best choice when thin, saturated details move. Supports a transparent background where the browser can encode alpha. |
 | **PNG sequence** | Zip of numbered PNGs, with optional transparency. Works in every browser. |
 | **Still PNG** | Any frame, up to 8K, with optional transparency. |
 | **Animated GIF** | Short loops (e.g. an LED blink), using one shared palette so colours don't flicker. |

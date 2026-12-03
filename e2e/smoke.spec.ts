@@ -695,10 +695,33 @@ test('a local agent drives the editor through the facecast MCP server', async ({
     doc = await page.evaluate(() => (window as any).__facecast.doc());
     expect(doc.objects[1].tracks.px.length).toBeGreaterThanOrEqual(2);
 
-    // The agent can look at its work.
-    const frame = await mcp.tool('render_frame', { time: 1, width: 320, height: 200 });
+    // The agent can look at its work: one frame (JPEG by default, PNG on request) or a contact sheet.
+    const frame = await mcp.tool('render_frame', { time: 1, width: 320, height: 200, format: 'png' });
     expect(frame.content[0].type).toBe('image');
     expect(Buffer.from(frame.content[0].data, 'base64').subarray(1, 4).toString()).toBe('PNG');
+    const sheet = await mcp.tool('render_frame', { times: [0, 1, 2, 3, 4], width: 160, height: 90 });
+    expect(sheet.content[0].mimeType).toBe('image/jpeg');
+    expect(sheet.content[1].text).toContain('5 frames (3×2 grid');
+
+    // Patches address surfaces and layers by name; batch runs several tools in one call.
+    const summary = JSON.parse((await mcp.tool('get_scene', { detail: 'summary' })).content[0].text);
+    const target = summary.summary.surfaces[0];
+    const layer = target.layers[0].replace(/ \(.*\)$/, '');
+    const batch = await mcp.tool('batch', {
+      steps: [
+        { tool: 'apply_setup', arguments: { patch: true, setup: { surfaces: { [target.name]: { layers: { [layer]: { opacity: 0.5 } } } } } } },
+        { tool: 'set_playhead', arguments: { time: 1.5 } },
+        { tool: 'get_scene', arguments: { detail: 'summary' } },
+      ],
+    });
+    expect(batch.isError).toBeFalsy();
+    expect(batch.content.map((c: any) => c.text.slice(0, 4))).toEqual(['[1] ', '[2] ', '[3] ']);
+    doc = await page.evaluate(() => (window as any).__facecast.doc());
+    const patched = doc.surfaces.find((s: any) => s.name === target.name);
+    expect(patched.layers.length).toBe(target.layers.length);
+    expect(patched.layers[0].opacity).toBe(0.5);
+    const parts = JSON.parse((await mcp.tool('get_scene', { parts: 'zzz-none' })).content[0].text);
+    expect(parts.model.meshes).toEqual([]);
 
     // Files from disk in, projects out.
     const dir = mkdtempSync(join(tmpdir(), 'facecast-mcp-'));
@@ -708,6 +731,9 @@ test('a local agent drives the editor through the facecast MCP server', async ({
     const saved = await mcp.tool('save_project', { path: join(dir, 'agent.facecast') });
     expect(saved.isError).toBeFalsy();
     expect(readFileSync(join(dir, 'agent.facecast')).subarray(0, 2).toString()).toBe('PK');
+    const video = await mcp.tool('export_video', { path: join(dir, 'clip.mp4'), width: 320, height: 180, start: 0, end: 0.5 });
+    expect(video.isError).toBeFalsy();
+    expect(readFileSync(join(dir, 'clip.mp4')).subarray(4, 8).toString()).toBe('ftyp');
 
     // Undo goes back one agent step.
     await mcp.tool('undo');

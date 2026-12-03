@@ -18,7 +18,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 // ---------------------------------------------------------------- options
@@ -267,9 +267,15 @@ const TOOLS = [
   {
     name: 'get_scene',
     description:
-      'The current project: its setup JSON (the facecast-setup format: surfaces and their layers, objects, scenes, camera, timeline), a table of the model parts (meshes with names, sizes, positions and facing), what the user has selected, the playhead and the soundtrack.',
-    inputSchema: { type: 'object', properties: {} },
-    run: async () => text(await call('get_scene')),
+      'The current project: its setup JSON (the facecast-setup format: surfaces and their layers, objects, scenes, camera, timeline), a table of the model parts (meshes with names, sizes, positions and facing), what the user has selected, the playhead, the soundtrack and the editor camera view. detail "summary" returns only names (objects, surfaces → layers, scenes): fast for checking state between edits. parts: false leaves out the parts table; a string keeps only parts whose name contains it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        detail: { type: 'string', enum: ['full', 'summary'] },
+        parts: { description: 'true (default), false, or a name filter', anyOf: [{ type: 'boolean' }, { type: 'string' }] },
+      },
+    },
+    run: async (a) => text(await call('get_scene', a)),
   },
   {
     name: 'get_setup_reference',
@@ -280,24 +286,39 @@ const TOOLS = [
   {
     name: 'apply_setup',
     description:
-      'Applies a facecast-setup (JSON object) to the open project as one undo step — the same format get_scene returns. Fields you leave out are kept; if "surfaces" is left out the existing surfaces stay. Returns a summary, errors (nothing applied) and automatic adjustments. Use dry_run to only check.',
+      'Applies a facecast-setup (JSON object) to the open project as one undo step — the same format get_scene returns. Fields you leave out are kept; if "surfaces" is left out the existing surfaces stay. Returns a summary, errors (nothing applied) and automatic adjustments. Use dry_run to only check.\n' +
+      'patch: true sends only the changes, merged into the current setup. Lists of named things (surfaces, layers, objects, scenes) take an object keyed by name: {"surfaces": {"Screen": {"layers": {"Title": {"text": "Hello"}, "Old glow": null, "New ring": {"kind": "ring", ...}}}}} updates Title, removes "Old glow" and adds "New ring". null removes any field. Much shorter and faster than resending the whole setup.',
     inputSchema: {
       type: 'object',
-      properties: { setup: { type: 'object', description: 'facecast-setup object ("format": "facecast-setup", "version": 1 are filled in if missing).' }, dry_run: { type: 'boolean' } },
+      properties: {
+        setup: { type: 'object', description: 'facecast-setup object, or with patch the changes only.' },
+        patch: { type: 'boolean' },
+        dry_run: { type: 'boolean' },
+      },
       required: ['setup'],
     },
-    run: async ({ setup, dry_run }) => text(await call('apply_setup', { setup, dry_run: !!dry_run })),
+    run: async ({ setup, patch, dry_run }) => text(await call('apply_setup', { setup, patch: !!patch, dry_run: !!dry_run })),
   },
   {
     name: 'render_frame',
-    description: 'Renders the scene at a time on the timeline and returns the image, so you can check your work. Default 960×540 at the playhead.',
+    description:
+      'Renders the scene exactly as an export would (after waiting for models, fonts and media) and returns the image, so you can check your work. Default 960×540 JPEG at the playhead. times: up to 16 times rendered into one labelled contact sheet (cells default 480×270) — the fastest way to check an animation. camera "view" renders from the editor\'s current view instead of the timeline camera. format "png" for lossless; transparent implies png.',
     inputSchema: {
       type: 'object',
-      properties: { time: num, width: { type: 'number', description: '64–1920' }, height: { type: 'number', description: '64–1920' }, transparent: { type: 'boolean' } },
+      properties: {
+        time: num,
+        times: { type: 'array', items: num, maxItems: 16 },
+        width: { type: 'number', description: '64–1920 (per cell for a contact sheet)' },
+        height: { type: 'number', description: '64–1920' },
+        format: { type: 'string', enum: ['jpeg', 'png'] },
+        camera: { type: 'string', enum: ['timeline', 'view'] },
+        transparent: { type: 'boolean' },
+      },
     },
     run: async (a) => {
-      const r = await call('render_frame', a, 120_000);
-      return { content: [{ type: 'image', data: r.png, mimeType: 'image/png' }, { type: 'text', text: `t = ${r.time.toFixed(2)} s, ${r.width}×${r.height}` }] };
+      const r = await call('render_frame', a, 180_000);
+      const info = r.times.length > 1 ? `${r.times.length} frames (${r.cols}×${r.rows} grid, left to right): ${r.times.map((t) => `${t.toFixed(2)} s`).join(', ')}` : `t = ${r.times[0].toFixed(2)} s, ${r.width}×${r.height}`;
+      return { content: [{ type: 'image', data: r.image, mimeType: r.mime }, { type: 'text', text: info }] };
     },
   },
   {
@@ -406,6 +427,34 @@ const TOOLS = [
     },
   },
   {
+    name: 'export_video',
+    description:
+      'Renders the timeline (or start–end) to a video or GIF file at a local path: mp4 (H.264), webm (VP9, full colour) or gif. Frame by frame, so it takes a while for long or large videos. The soundtrack is included in mp4/webm when the browser can encode it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string' },
+        format: { type: 'string', enum: ['mp4', 'webm', 'gif'] },
+        width: num,
+        height: num,
+        fps: num,
+        start: num,
+        end: num,
+        quality: { type: 'string', enum: ['standard', 'high', 'max'] },
+        transparent: { type: 'boolean', description: 'webm and gif only' },
+      },
+      required: ['path'],
+    },
+    run: async ({ path, ...a }) => {
+      const p = absPath(path);
+      const format = a.format ?? (/\.(webm|gif)$/i.exec(p)?.[1].toLowerCase() || 'mp4');
+      const r = await call('export_media', { ...a, format }, 30 * 60_000);
+      mkdirSync(dirname(p), { recursive: true });
+      writeFileSync(p, Buffer.from(r.data, 'base64'));
+      return text(`Wrote ${p}: ${r.format}, ${r.width}×${r.height}, ${r.fps} fps, ${r.start.toFixed(2)}–${r.end.toFixed(2)} s, ${(statSync(p).size / 1048576).toFixed(1)} MB.`);
+    },
+  },
+  {
     name: 'undo',
     description: 'Undoes (or with redo=true, redoes) the last change in the editor.',
     inputSchema: { type: 'object', properties: { redo: { type: 'boolean' } } },
@@ -413,8 +462,47 @@ const TOOLS = [
   },
 ];
 
+TOOLS.push({
+  name: 'batch',
+  description:
+    'Runs several tools in one call, in order, and returns all their results (images included): e.g. apply_setup with patch, set_object, camera_move, then render_frame with times. Stops at the first error unless continue_on_error. Saves a round trip per step.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      steps: {
+        type: 'array',
+        items: { type: 'object', properties: { tool: { type: 'string' }, arguments: { type: 'object' } }, required: ['tool'] },
+      },
+      continue_on_error: { type: 'boolean' },
+    },
+    required: ['steps'],
+  },
+  run: async ({ steps, continue_on_error }) => {
+    const content = [];
+    let failed = 0;
+    for (const [i, step] of (steps ?? []).entries()) {
+      const tool = TOOLS.find((t) => t.name === step.tool && t.name !== 'batch');
+      const head = `[${i + 1}] ${step.tool}`;
+      try {
+        if (!tool) throw new Error(`Unknown tool: ${step.tool}`);
+        const r = await tool.run(step.arguments ?? {});
+        for (const c of r.content) content.push(c.type === 'text' ? { type: 'text', text: `${head}: ${c.text}` } : c);
+      } catch (e) {
+        failed++;
+        content.push({ type: 'text', text: `${head} failed: ${e instanceof Error ? e.message : String(e)}` });
+        if (!continue_on_error) {
+          content.push({ type: 'text', text: `Stopped; ${steps.length - i - 1} step(s) not run.` });
+          break;
+        }
+      }
+    }
+    return failed ? { content, isError: !continue_on_error } : { content };
+  },
+});
+
 const INSTRUCTIONS = `facecast puts live visuals on the faces of 3D models (screens, LEDs, light rings) and animates objects and the camera.
-Workflow: open_editor (if not connected) → get_scene → get_setup_reference → apply_setup / set_object / animate_insertion / camera_move → render_frame to check → save_project or export_html.
+Workflow: open_editor (if not connected) → get_scene → get_setup_reference → apply_setup / set_object / animate_insertion / camera_move → render_frame to check → save_project, export_html or export_video.
+Work fast: edit with apply_setup patch:true (only the changes, addressed by name), check state with get_scene detail:"summary", check motion with one render_frame using times (a contact sheet), and chain steps with batch.
 Every change is one undo step in the editor, and the user sees it live. Keep existing surfaces unless asked; target mesh names from the parts table in get_scene.`;
 
 // ---------------------------------------------------------------- MCP over stdio (JSON-RPC, one message per line)

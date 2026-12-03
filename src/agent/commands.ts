@@ -20,7 +20,11 @@ interface Out {
   note?: string;
 }
 
-const frames = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+const frames = async () => {
+  const { nextFrame } = await import('../export/render');
+  await nextFrame();
+  await nextFrame();
+};
 const n = (v: unknown, dflt: number) => (typeof v === 'number' && Number.isFinite(v) ? v : dflt);
 const toast = (t: string) => useUI.getState().toast(`Agent: ${t}`, 'info');
 
@@ -53,9 +57,68 @@ async function objectsLoaded(ms = 60_000) {
   }
 }
 
+/**
+ * Everything the next render depends on is in place: models loaded, the engine has the latest
+ * document (surfaces rebuilt, fonts and media ready). Renders right after an edit used to catch
+ * the scene half-updated.
+ */
+async function settle(t: number) {
+  await objectsLoaded();
+  await frames();
+  const doc = useDoc.getState().doc;
+  engine.syncSurfaces(doc);
+  await document.fonts?.ready;
+  await engine.prepareFrame(doc, t);
+}
+
+let partsCache: { key: string; meshes: unknown } | null = null;
+
+/** The parts table is slow on big models and only changes when models do. */
+async function modelParts() {
+  const { modelInfo } = await import('../three/aiSetup');
+  const doc = useDoc.getState().doc;
+  const key = `${engine.modelVersion}|${doc.assets.map((a) => a.id).join(',')}`;
+  if (partsCache?.key !== key) partsCache = { key, meshes: engine.model ? modelInfo(engine, doc) : null };
+  return partsCache.meshes as ReturnType<typeof modelInfo> | null;
+}
+
+/** Name-addressed merge: arrays of named items take an object keyed by name; null removes. */
+function mergeNamed(base: unknown, patch: unknown): unknown {
+  if (patch === null || typeof patch !== 'object') return patch;
+  if (Array.isArray(patch)) return patch;
+  if (Array.isArray(base) && base.every((x) => x && typeof x === 'object' && 'name' in x)) {
+    const out = [...base] as Record<string, unknown>[];
+    for (const [name, v] of Object.entries(patch as Record<string, unknown>)) {
+      const i = out.findIndex((x) => String(x.name).toLowerCase() === name.toLowerCase());
+      if (v === null) {
+        if (i >= 0) out.splice(i, 1);
+      } else if (i >= 0) out[i] = mergeNamed(out[i], v) as Record<string, unknown>;
+      else out.push({ name, ...(v as Record<string, unknown>) });
+    }
+    return out;
+  }
+  const out: Record<string, unknown> = base && typeof base === 'object' && !Array.isArray(base) ? { ...(base as Record<string, unknown>) } : {};
+  for (const [k, v] of Object.entries(patch as Record<string, unknown>)) {
+    if (v === null) delete out[k];
+    else out[k] = mergeNamed(out[k], v);
+  }
+  return out;
+}
+
+function encodeImage(canvas: HTMLCanvasElement, png: boolean): Promise<{ data: string; mime: string }> {
+  const mime = png ? 'image/png' : 'image/jpeg';
+  return new Promise((ok, fail) =>
+    canvas.toBlob(
+      async (b) => (b ? ok({ data: toBase64(new Uint8Array(await b.arrayBuffer())), mime }) : fail(new Error('Could not encode the image.'))),
+      mime,
+      0.9,
+    ),
+  );
+}
+
 const handlers: Record<string, (p: Params) => Promise<Out>> = {
-  async get_scene() {
-    const [{ docToSetup }, { modelInfo }] = await Promise.all([import('../core/setup'), import('../three/aiSetup')]);
+  async get_scene(p) {
+    const { docToSetup } = await import('../core/setup');
     const doc = useDoc.getState().doc;
     const ui = useUI.getState();
     const surface = doc.surfaces.find((s) => s.id === ui.selectedSurfaceId);
@@ -67,15 +130,31 @@ const handlers: Record<string, (p: Params) => Promise<Out>> = {
       facesOn: [...new Set(ui.selection.map((p) => engine.objects.get(p.object ?? doc.objects[0]?.id ?? '')?.meshes[p.meshKey]?.name).filter(Boolean))],
     };
     const ph = usePlayhead.getState();
-    return {
-      result: {
-        setup: docToSetup(doc),
-        model: engine.model ? modelInfo(engine, doc) : null,
-        selected,
-        playhead: { time: ph.time, playing: ph.playing },
-        soundtrack: doc.audio ? { name: doc.audio.name, duration: doc.audio.duration, offset: doc.audio.offset } : null,
-      },
+    const result: Record<string, unknown> = {
+      selected,
+      playhead: { time: ph.time, playing: ph.playing },
+      soundtrack: doc.audio ? { name: doc.audio.name, duration: doc.audio.duration, offset: doc.audio.offset } : null,
+      view: engine.camera ? engine.currentPose() : null,
     };
+    if (p.detail === 'summary') {
+      result.summary = {
+        name: doc.name,
+        duration: doc.timeline.duration,
+        fps: doc.timeline.fps,
+        objects: doc.objects.map((o) => o.name),
+        surfaces: doc.surfaces.map((s) => ({ name: s.name, layers: s.layers.map((l) => `${l.name} (${l.kind})`) })),
+        scenes: doc.scenes.map((s) => ({ name: s.name, start: s.start, end: s.end })),
+        cameraKeys: doc.cameraKeys.length,
+      };
+    } else result.setup = docToSetup(doc);
+    if (p.parts !== false && p.detail !== 'summary') {
+      const info = await modelParts();
+      if (info && typeof p.parts === 'string' && p.parts) {
+        const q = p.parts.toLowerCase();
+        result.model = { ...info, meshes: info.meshes.filter((m) => m.name.toLowerCase().includes(q)) };
+      } else result.model = info;
+    }
+    return { result };
   },
 
   async get_reference() {
@@ -92,8 +171,9 @@ const handlers: Record<string, (p: Params) => Promise<Out>> = {
       setup = parsed.setup as unknown as Record<string, unknown>;
     }
     const doc = useDoc.getState().doc;
-    const full = { format: SETUP_FORMAT, version: 1, ...setup } as Record<string, unknown>;
-    if (!Array.isArray(full.surfaces)) full.surfaces = docToSetup(doc).surfaces;
+    let full = { format: SETUP_FORMAT, version: 1, ...setup } as Record<string, unknown>;
+    if (p.patch) full = { ...(mergeNamed(docToSetup(doc), setup) as Record<string, unknown>), format: SETUP_FORMAT, version: 1 };
+    else if (!Array.isArray(full.surfaces)) full.surfaces = docToSetup(doc).surfaces;
     const r = applySetup(doc, full as never, targetResolver(engine));
     const applied = !r.errors.length && !p.dry_run;
     if (applied) {
@@ -107,13 +187,76 @@ const handlers: Record<string, (p: Params) => Promise<Out>> = {
   },
 
   async render_frame(p) {
-    const { renderStill } = await import('../export/images');
+    const { renderFrames, snapshot } = await import('../export/render');
     const doc = useDoc.getState().doc;
-    const width = Math.round(Math.min(1920, Math.max(64, n(p.width, 960))));
-    const height = Math.round(Math.min(1920, Math.max(64, n(p.height, 540))));
-    const time = Math.min(doc.timeline.duration, Math.max(0, n(p.time, usePlayhead.getState().time)));
-    const blob = await renderStill({ width, height, fps: doc.timeline.fps, start: time, transparent: !!p.transparent });
-    return { result: { png: toBase64(new Uint8Array(await blob.arrayBuffer())), time, width, height }, note: `${width}×${height} at ${time.toFixed(2)} s` };
+    const clampT = (t: number) => Math.min(doc.timeline.duration, Math.max(0, t));
+    const times = (Array.isArray(p.times) && p.times.length ? p.times.slice(0, 16).map((t) => clampT(n(t, 0))) : [clampT(n(p.time, usePlayhead.getState().time))]) as number[];
+    const sheet = times.length > 1;
+    // Contact sheets default to smaller cells so the whole sheet stays readable and quick.
+    const width = Math.round(Math.min(1920, Math.max(64, n(p.width, sheet ? 480 : 960))));
+    const height = Math.round(Math.min(1920, Math.max(64, n(p.height, sheet ? 270 : 540))));
+    const transparent = !!p.transparent;
+    const png = transparent || p.format === 'png';
+    await settle(times[0]);
+    const cols = sheet ? Math.min(4, Math.ceil(Math.sqrt(times.length))) : 1;
+    const rows = Math.ceil(times.length / cols);
+    const out = document.createElement('canvas');
+    out.width = width * cols;
+    out.height = height * rows;
+    const ctx = out.getContext('2d')!;
+    if (!png) {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, out.width, out.height);
+    }
+    await renderFrames(
+      { width, height, fps: doc.timeline.fps, start: times[0], frames: times.length, times, transparent, followCamera: p.camera !== 'view' },
+      (canvas, i, t) => {
+        const x = (i % cols) * width;
+        const y = Math.floor(i / cols) * height;
+        ctx.drawImage(snapshot(canvas), x, y);
+        if (sheet) {
+          const label = `${t.toFixed(2)} s`;
+          ctx.font = '600 13px system-ui, sans-serif';
+          const w = ctx.measureText(label).width + 10;
+          ctx.fillStyle = 'rgba(0,0,0,.65)';
+          ctx.fillRect(x + 4, y + 4, w, 20);
+          ctx.fillStyle = '#fff';
+          ctx.fillText(label, x + 9, y + 19);
+        }
+      },
+    );
+    const img = await encodeImage(out, png);
+    return {
+      result: { image: img.data, mime: img.mime, times, width, height, cols, rows },
+      note: sheet ? `${times.length} frames` : `${width}×${height} at ${times[0].toFixed(2)} s`,
+    };
+  },
+
+  async export_media(p) {
+    const doc = useDoc.getState().doc;
+    const format = String(p.format ?? 'mp4') as 'mp4' | 'webm' | 'gif';
+    const width = Math.round(Math.min(3840, Math.max(64, n(p.width, 1280))));
+    const height = Math.round(Math.min(3840, Math.max(64, n(p.height, 720))));
+    const fps = Math.round(Math.min(60, Math.max(1, n(p.fps, format === 'gif' ? 15 : doc.timeline.fps))));
+    const start = Math.min(doc.timeline.duration, Math.max(0, n(p.start, 0)));
+    const end = Math.min(doc.timeline.duration, Math.max(start + 1 / fps, n(p.end, doc.timeline.duration)));
+    const frames = Math.max(1, Math.round((end - start) * fps));
+    const transparent = !!p.transparent;
+    await settle(start);
+    const job = { width, height, fps, start, frames, transparent };
+    let blob: Blob;
+    if (format === 'gif') {
+      const { renderGif } = await import('../export/images');
+      blob = await renderGif(job);
+    } else if (format === 'mp4' || format === 'webm') {
+      const [{ encodeVideo }, { getAssetBlob }] = await Promise.all([import('../export/video'), import('../state/assets')]);
+      const a = doc.audio;
+      const audioBlob = a?.assetId ? getAssetBlob(a.assetId) : null;
+      const quality = (['standard', 'high', 'max'] as const).find((q) => q === p.quality) ?? 'high';
+      blob = (await encodeVideo(format, job, a && audioBlob ? { blob: audioBlob, offset: a.offset, volume: a.volume } : null, quality)).blob;
+    } else throw new Error(`Unknown format "${format}" (mp4, webm or gif).`);
+    toast(`exported ${format.toUpperCase()}`);
+    return { result: { data: toBase64(new Uint8Array(await blob.arrayBuffer())), format, width, height, fps, start, end, frames }, note: `${format} ${(blob.size / 1048576).toFixed(1)} MB` };
   },
 
   async set_playhead(p) {

@@ -10,10 +10,10 @@ const SERVER_FILE = 'facecast-mcp.mjs';
 /** Tool names and short descriptions shown by the installing app (mcp/facecast-mcp.mjs has the full schemas). */
 export const BUNDLE_TOOLS: { name: string; description: string }[] = [
   { name: 'open_editor', description: 'Open the facecast editor in the browser and connect to it' },
-  { name: 'get_scene', description: 'Read the project, its model parts and the selection' },
+  { name: 'get_scene', description: 'Read the project (full or a quick summary), its model parts and the selection' },
   { name: 'get_setup_reference', description: 'Reference for the facecast-setup format' },
-  { name: 'apply_setup', description: 'Change surfaces, layers, scenes, timeline and look' },
-  { name: 'render_frame', description: 'Render a frame as an image' },
+  { name: 'apply_setup', description: 'Change surfaces, layers, scenes, timeline and look (whole setup or a patch by name)' },
+  { name: 'render_frame', description: 'Render a frame, or a contact sheet of several, as an image' },
   { name: 'set_playhead', description: 'Move the playhead, play or pause' },
   { name: 'set_object', description: 'Place or keyframe a 3D object' },
   { name: 'add_sample', description: 'Add a built-in sample model' },
@@ -22,7 +22,9 @@ export const BUNDLE_TOOLS: { name: string; description: string }[] = [
   { name: 'import_file', description: 'Open a model, audio, image or font file from disk' },
   { name: 'save_project', description: 'Save the project as a .facecast file' },
   { name: 'export_html', description: 'Export a single-file HTML player' },
+  { name: 'export_video', description: 'Render an MP4, WebM or GIF file' },
   { name: 'undo', description: 'Undo or redo the last change' },
+  { name: 'batch', description: 'Run several tools in one call' },
 ];
 
 export function bundleManifest(editorUrl: string, version: string) {
