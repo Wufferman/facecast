@@ -142,6 +142,8 @@ export class FacecastViewerElement extends HTMLElement {
   private time = 0;
   private lastTs = 0;
   private interacted = false;
+  /** The viewer orbited away from the project's camera; activating a scene brings it back. */
+  private cameraFree = false;
   private lastInteraction = 0;
   private loadedAt = 0;
   private goal: { pose: CameraPose; } | null = null;
@@ -346,6 +348,16 @@ export class FacecastViewerElement extends HTMLElement {
     if (name && !sc) {
       console.warn(`<facecast-viewer>: no scene named "${name}"`);
       return;
+    }
+    if (sc && this.engine) {
+      // Play the scene's own animation from its start, blending in from what is on screen
+      // (the camera glides back if the viewer had orbited away).
+      const animated = this.cameraAnimated() && !this.presentingAR;
+      this.engine.beginSceneTransition(sc, animated);
+      if (animated) {
+        this.cameraFree = false;
+        this.goal = null;
+      }
     }
     this.setActiveScene(sc?.id ?? null);
     if (sc) this.time = Math.max(0, sc.start);
@@ -750,14 +762,18 @@ export class FacecastViewerElement extends HTMLElement {
       this.setProgress(1);
       this.loadedAt = performance.now();
       this.interacted = false;
+      this.cameraFree = false;
       this.dirty = true;
       this.sceneId = null;
       if (this.hasAttribute('autoplay')) this.playing = true;
       this.resetSound();
       this.renderSceneButtons();
       const initial = this.getAttribute('scene');
-      if (initial) this.playScene(initial);
-      else this.markSceneTriggers();
+      if (initial) {
+        this.playScene(initial);
+        // The first frame shows the scene as is, without blending in from the start pose.
+        this.engine?.cancelSceneTransition();
+      } else this.markSceneTriggers();
       if (this.getAttribute('reveal') !== 'manual') this.dismissPoster();
       void this.updateAR();
       this.updateLoop();
@@ -1028,6 +1044,7 @@ export class FacecastViewerElement extends HTMLElement {
 
   private onUserInteraction() {
     this.interacted = true;
+    this.cameraFree = true;
     this.lastInteraction = performance.now();
     this.goal = null;
     this.promptEl.classList.remove('show');
@@ -1042,11 +1059,15 @@ export class FacecastViewerElement extends HTMLElement {
       const r = advancePlayback({ t: this.time, playing: true, scene: this.sceneId }, dt, doc.timeline, doc.scenes);
       this.time = r.t;
       this.playing = r.playing;
-      if (r.sceneChanged) this.setActiveScene(r.scene);
+      if (r.sceneChanged) {
+        // Handing over to the next scene blends from the last frame of this one.
+        engine.beginSceneTransition(findScene(doc.scenes, r.scene), this.cameraAnimated() && !this.cameraFree && !this.presentingAR);
+        this.setActiveScene(r.scene);
+      }
       if (r.ended) this.dispatch('finished', { scene: this.activeScene });
     }
     // Follow the project's camera keys until the user takes over (also when scrubbing while paused).
-    const follow = this.cameraAnimated() && !this.interacted;
+    const follow = this.cameraAnimated() && !this.cameraFree;
     engine.applyTime(doc, this.time, { playing: this.playing, followCamera: follow && !this.presentingAR });
     if (forceApply) this.dirty = false;
   }
@@ -1090,7 +1111,7 @@ export class FacecastViewerElement extends HTMLElement {
 
   private renderFrame() {
     if (!this.doc || !this.engine) return;
-    this.engine.applyTime(this.doc, this.time, { playing: false, followCamera: this.cameraAnimated() && !this.interacted });
+    this.engine.applyTime(this.doc, this.time, { playing: false, followCamera: this.cameraAnimated() && !this.cameraFree });
     this.postfx?.render();
   }
 

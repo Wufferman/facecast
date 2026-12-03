@@ -867,3 +867,44 @@ test('view-only copies play in <facecast-viewer>, can be site-locked, and the ed
   expect(elsewhere.events[0]).toMatch(/^error:.*locked to www\.shop\.example/);
   expect(baseURL).toBeTruthy();
 });
+
+test('activating a scene plays it from its start and blends in from what is on screen', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.goto('./embed.html#example-dock');
+  await page.waitForFunction(() => (document.getElementById('dock') as any)?.loaded === true, null, { timeout: 60_000 });
+  // Camera position along a scene switch, sampled every frame.
+  const track = (from: string, to: string) =>
+    page.evaluate(
+      async ([a, b]) => {
+        const el = document.getElementById('dock') as any;
+        const pos = () => {
+          const o = el.getCameraOrbit();
+          const t = el.getCameraTarget();
+          const r = o.radius;
+          return [t.x + r * Math.sin(o.phi) * Math.sin(o.theta), t.y + r * Math.cos(o.phi), t.z + r * Math.sin(o.phi) * Math.cos(o.theta)];
+        };
+        const frame = () => new Promise((r) => requestAnimationFrame(r));
+        el.playScene(a);
+        for (let i = 0; i < 40; i++) await frame();
+        const out: number[][] = [pos()];
+        el.playScene(b);
+        const t0 = performance.now();
+        while (performance.now() - t0 < 1500) {
+          await frame();
+          out.push(pos());
+        }
+        return { out, time: el.currentTime, scene: el.activeScene };
+      },
+      [from, to],
+    );
+  const r = await track('Showcase', 'Charging');
+  expect(r.scene).toBe('Charging');
+  const steps = r.out.slice(1).map((p, i) => Math.hypot(p[0] - r.out[i][0], p[1] - r.out[i][1], p[2] - r.out[i][2]));
+  const total = Math.hypot(...r.out[r.out.length - 1].map((v, i) => v - r.out[0][i]));
+  // The camera travels to the new scene's shot, but in many small steps rather than one cut.
+  expect(total).toBeGreaterThan(0.3);
+  // A cut would jump in the first frame; a blend starts where the camera was and eases over several frames.
+  expect(steps[0]).toBeLessThan(total * 0.1);
+  expect(steps.filter((s) => s > total * 0.05).length).toBeGreaterThanOrEqual(3);
+  expect(errors).toEqual([]);
+});

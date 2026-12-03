@@ -12,7 +12,9 @@ import { SurfaceVisual, autoResolution } from '../three/surfaceVisual';
 import { PressDriver } from '../three/press';
 import { applyObjectTransform } from '../three/sceneObject';
 import { MediaRegistry } from '../content/media';
-import { advancePlayback, evaluateCamera } from '../core/timeline';
+import { advancePlayback, evaluateCamera, findScene } from '../core/timeline';
+import { SceneBlend, transitionInto } from '../three/transition';
+import type { Scene } from '../types';
 import type { ViewerPayload } from '../export/html';
 import { autoProfile } from '../three/qualityProfiles';
 import { ensureFonts } from '../content/fonts';
@@ -177,7 +179,12 @@ export async function mount(canvas: HTMLCanvasElement) {
       b.dataset.scene = sc.id;
       b.onclick = () => {
         sceneId = sc.id || null;
-        if (sc.start >= 0) time = sc.start;
+        if (sc.start >= 0) {
+          // The scene's own animation from its start, blending in from what is on screen.
+          if (doc.cameraKeys.length) follow = true;
+          startBlend(sc as Scene);
+          time = sc.start;
+        }
         playing = true;
         label();
         markScenes();
@@ -227,6 +234,19 @@ export async function mount(canvas: HTMLCanvasElement) {
     if (v) v.autoRes = autoResolution(parts);
   }
   let shadowKey = '';
+  let blend: SceneBlend | null = null;
+  const startBlend = (sc: Scene | undefined) => {
+    blend?.end();
+    blend = null;
+    const spec = transitionInto(sc);
+    if (!spec || !sc) return;
+    blend = new SceneBlend(Math.max(0, sc.start), spec, {
+      roots: objectRoots.values(),
+      pivot,
+      camera: follow ? { position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov } : null,
+      visuals: visuals.values(),
+    });
+  };
   // Object roots carry their id in glTF extras.
   const objectRoots = new Map<string, THREE.Object3D>();
   root.traverse((o) => {
@@ -250,6 +270,7 @@ export async function mount(canvas: HTMLCanvasElement) {
       const r = advancePlayback({ t: time, playing, scene: sceneId }, dt, doc.timeline, doc.scenes);
       time = r.t;
       if (r.sceneChanged) {
+        startBlend(findScene(doc.scenes, r.scene));
         sceneId = r.scene;
         markScenes();
       }
@@ -263,6 +284,16 @@ export async function mount(canvas: HTMLCanvasElement) {
     if (mixer && clip) mixer.setTime((time * doc.animation.clipSpeed) % Math.max(0.001, clip.duration));
     let objectKey = '';
     for (const o of animatedObjects) objectKey += applyObjectTransform(objectRoots.get(o.id)!, o, time);
+    const w = blend?.weight(time) ?? null;
+    if (blend && w === null) {
+      blend.end();
+      blend = null;
+    }
+    if (blend && w !== null) {
+      blend.applyObjects(w);
+      blend.setFade(w);
+      objectKey += `|${w}`;
+    }
     if (pressEntries.length) press.apply(pressEntries, time);
     const key = `${pivot.rotation.y}|${mixer && clip ? time : 0}|${press.key}|${objectKey}`;
     if (key !== shadowKey) {
@@ -272,7 +303,8 @@ export async function mount(canvas: HTMLCanvasElement) {
     const surfaceT = playing ? Math.floor(time * profile.surfaceFps) / profile.surfaceFps : time;
     for (const s of doc.surfaces) visuals.get(s.id)?.update(s, surfaceT, doc.timeline.duration, playing);
     if (follow) {
-      const pose = evaluateCamera(doc.cameraKeys, doc.shots, time);
+      const scenePose = evaluateCamera(doc.cameraKeys, doc.shots, time);
+      const pose = scenePose && blend && w !== null ? blend.blendPose(scenePose, w) : scenePose;
       if (pose) {
         camera.position.set(...pose.position);
         controls.target.set(...pose.target);

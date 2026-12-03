@@ -3,7 +3,8 @@ import { useDoc } from '../state/store';
 import { usePlayhead } from '../state/playhead';
 import { useUI } from '../state/ui';
 import { IconButton, Select } from './controls';
-import { addCameraKey, gotoShot } from '../actions';
+import { addCameraKey, gotoShot, playSceneFromView } from '../actions';
+import { DEFAULT_TRANSITION } from '../three/transition';
 import type { Doc, EaseName, Keyframe, Layer, LayerSpan, Scene } from '../types';
 import { uid } from '../core/ids';
 import { EASES } from '../core/easing';
@@ -408,7 +409,11 @@ export function Timeline() {
                   ))}
               </select>
             )}
-            <IconButton icon="play" title="Play this scene" onClick={() => usePlayhead.getState().playScene(scene.id, scene.start)} />
+            <SceneTransitionPicker
+              value={scene.transition?.duration ?? DEFAULT_TRANSITION.duration}
+              onChange={(duration) => updateScene((s) => void (s.transition = { duration, ease: s.transition?.ease ?? DEFAULT_TRANSITION.ease }))}
+            />
+            <IconButton icon="play" title="Play this scene" onClick={() => playSceneFromView(scene)} />
             <IconButton
               icon="trash"
               title="Delete scene"
@@ -582,5 +587,26 @@ function AudioClip({ audio, duration, timeAt, onOffset }: { audio: Soundtrack; d
     >
       <canvas ref={canvasRef} />
     </div>
+  );
+}
+
+const TRANSITION_STEPS = [0, 0.3, 0.6, 1, 1.5, 2, 3];
+
+/** How a scene blends in when a button (or the previous scene) activates it. */
+function SceneTransitionPicker({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  const steps = TRANSITION_STEPS.includes(value) ? TRANSITION_STEPS : [...TRANSITION_STEPS, value].sort((a, b) => a - b);
+  return (
+    <select
+      value={String(value)}
+      title="Transition: when a button activates this scene, it plays from its start and blends in from whatever is on screen (camera, objects, screens)"
+      onChange={(e) => onChange(Number(e.target.value))}
+      data-testid="scene-transition"
+    >
+      {steps.map((v) => (
+        <option key={v} value={String(v)}>
+          {v === 0 ? 'cut in' : `blend in ${v} s`}
+        </option>
+      ))}
+    </select>
   );
 }

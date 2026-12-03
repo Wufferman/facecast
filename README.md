@@ -77,7 +77,7 @@ Everything runs locally in the browser. Nothing is uploaded.
 
 **Timeline**
 - Play, pause, scrub, loop, duration and frame rate.
-- **Scenes:** name sections of the timeline ("Idle", "Incoming call", "Charging") in the Scenes row, then let viewers switch between them with buttons. Each scene loops or continues into another.
+- **Scenes:** name sections of the timeline ("Idle", "Incoming call", "Charging") in the Scenes row, then let viewers switch between them with buttons. Each scene loops or continues into another. A button plays the scene's own animation from its start, whenever it is pressed, and **blends in** from whatever is on screen: the camera glides over (even after the viewer orbited away), objects move from where they were, and screens and glow cross-fade. Set *blend in* per scene (0.3–3 s, or *cut in*).
 - **Clips:** drag a layer's bar in the timeline (or type times in the inspector) to choose when an effect starts and ends, with optional fade in/out. The effect's own animation starts when its clip begins.
 - Keyframes (◆) on layer visibility, opacity, surface emissive strength and any numeric, colour or on/off generator parameter, with linear, ease-in, ease-out, ease-in-out and step easing.
 - **Camera shots**: save views as camera keys. facecast interpolates between them by orbiting around the target.
@@ -263,6 +263,11 @@ where their clips sit on the timeline.
 ```
 
 Add the `scene-buttons` attribute for a built-in button row, as in the preview above.
+
+A button can be pressed at any moment: the scene always starts from its beginning and blends in
+from what the viewer sees (camera, objects, screens), over the scene's transition time (default
+0.6 s; set it per scene in the editor, or `"transition": { "duration": 1, "ease": "easeInOut" }`
+in a setup). The same happens when a scene hands over to its `next` scene.
 
 #### Objects moving together, camera clips and sound
 

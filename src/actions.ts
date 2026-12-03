@@ -564,3 +564,12 @@ export function removeObject(id: string) {
   });
   useUI.getState().set({ selectedObjectId: null, selection: [] });
 }
+
+/**
+ * Activates a scene like a viewer's button does: it plays from its start and the viewport
+ * (camera included, even after orbiting) blends into it with the scene's transition.
+ */
+export function playSceneFromView(scene: { id: string; start: number }) {
+  useUI.getState().set({ cameraFollow: true });
+  usePlayhead.getState().playScene(scene.id, scene.start);
+}

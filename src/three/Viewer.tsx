@@ -106,22 +106,29 @@ function useAdaptiveDpr() {
 }
 
 function Driver() {
-  const last = useRef({ t: -1, doc: null as Doc | null, follow: false, rendered: 0 }).current;
+  const last = useRef({ t: -1, doc: null as Doc | null, follow: false, rendered: 0, cue: 0 }).current;
   const adapt = useAdaptiveDpr();
   useFrame((_, delta) => {
     if (engine.exporting) return;
     const doc = useDoc.getState().doc;
     const ph = usePlayhead.getState();
     const ui = useUI.getState();
+    const follow = ui.cameraFollow && doc.cameraKeys.length > 0;
+    // A scene was activated (scene button, play-scene): blend into it from what is on screen.
+    if (ph.cue !== last.cue) {
+      last.cue = ph.cue;
+      engine.beginSceneTransition(doc.scenes.find((s) => s.id === ph.scene), follow);
+    } else if (!ph.playing && engine.transitioning) engine.cancelSceneTransition();
     let t = ph.time;
     if (ph.playing) {
       const r = advancePlayback({ t, playing: true, scene: ph.scene }, Math.min(delta, 0.1), doc.timeline, doc.scenes);
       t = r.t;
+      // A scene handing over to its next scene blends too.
+      if (r.sceneChanged) engine.beginSceneTransition(doc.scenes.find((s) => s.id === r.scene), follow);
       usePlayhead.setState({ time: t, playing: r.playing, scene: r.scene });
     }
-    const follow = ui.cameraFollow && doc.cameraKeys.length > 0;
     // Render on demand: skip the frame when nothing moved.
-    const changed = ph.playing || t !== last.t || doc !== last.doc || follow !== last.follow;
+    const changed = ph.playing || t !== last.t || doc !== last.doc || follow !== last.follow || engine.transitioning;
     const pending = engine.consumeFrame();
     if (!changed && !pending) {
       adapt(false, delta);

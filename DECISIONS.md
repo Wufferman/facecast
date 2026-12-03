@@ -419,3 +419,19 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
 - Bitrate is set from a quality choice (0.12 / 0.25 / 0.45 bits per pixel per frame).
 - WebM without alpha tries VP9 profile 1 (4:4:4) first: no chroma subsampling at all. H.264
   4:4:4 is not available through WebCodecs in current browsers, so MP4 stays 4:2:0.
+
+## Scene transitions
+
+- Activating a scene plays that scene's own section of the timeline from its start, and blends
+  into it from the state on screen, not from the timeline position. A snapshot is taken at the
+  moment of activation (camera pose, object placements, turntable angle, each surface's current
+  image and glow) and mixed with the scene's live values with an eased weight over the
+  transition. The weight comes from the scene's own time (t − start), so the blend is
+  deterministic and needs no separate clock.
+- Blending values instead of cross-fading rendered frames keeps the motion physical (a camera
+  glides, a part slides) and costs nothing extra to render; screens cross-fade their textures.
+- One shared `SceneBlend` (`src/three/transition.ts`) serves the editor, `<facecast-viewer>` and
+  the single-file HTML viewer. Exports never blend: they render the timeline as it is.
+- Activating a scene brings the camera back from a viewer's free orbit (blending from where
+  they left it). Missing `transition` means 0.6 s ease-in-out, so older projects get smooth
+  scene changes too; 0 cuts.

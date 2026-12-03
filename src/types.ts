@@ -321,6 +321,11 @@ export interface Scene {
   /** Loop inside the scene; otherwise continue with `next` or stop at the end. */
   loop: boolean;
   next: string | null;
+  /**
+   * How the scene blends in when it is activated (button, link, previous scene ending): from
+   * whatever is on screen into the scene's own animation. Missing = 0.6 s ease-in-out; 0 = cut.
+   */
+  transition?: { duration: number; ease: EaseName };
 }
 
 export interface Doc {

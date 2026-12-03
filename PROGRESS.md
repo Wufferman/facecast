@@ -57,7 +57,8 @@
 - **View-only viewer copies:** *Visitors get: Editable file / View only*, with an optional site lock. Locked files play and stream in `<facecast-viewer>` (also on plain-HTTP sites), and the editor refuses to open them.
 - **Cleaner video colour:** facecast converts frames to YUV itself (BT.709, video range, 2×2-averaged chroma) instead of leaving it to the browser or GPU. MP4 is tagged correctly, WebM is 4:4:4 where possible, and a Quality setting (Standard / High / Maximum) sets the bitrate. In headless Chromium the MP4 is `yuv420p tv bt709` and the WebM is VP9 profile 1 `yuv444p`.
 - **Faster agent work:** `apply_setup` patches by name, `get_scene` has a summary mode and a parts filter (the parts table is cached), `render_frame` makes labelled contact sheets (JPEG by default) and can use the editor view, `export_video` renders MP4/WebM/GIF, and `batch` runs several tools in one call. Renders wait for models, fonts and media, warm up the first frame, and no longer depend on animation frames, so they also work while the editor tab is in the background.
-- **Tests:** 106 unit tests and 21 Playwright tests.
+- **Scene transitions:** buttons play a scene's own animation from its start, whenever they are pressed, and blend in from what is on screen (camera, objects, turntable, screen content and glow) over a per-scene transition (*blend in* 0.3–3 s or *cut in*). Works in the editor, `<facecast-viewer>` and the HTML viewer, and for scenes handing over to their next scene.
+- **Tests:** 108 unit tests and 22 Playwright tests.
 
 ## Verified manually (headless Chromium, software WebGL)
 - MP4 (H.264) export decodes at the right size and duration; GIF has 45 frames; GLB and

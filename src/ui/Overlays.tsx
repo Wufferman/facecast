@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { PROFILES, useQuality } from '../three/quality';
 import { useUI } from '../state/ui';
 import { useShallow } from 'zustand/react/shallow';
-import { openFiles, createSurfaceFromSelection, addCameraKey, nudgeSelectedObject, keyObjectTransform } from '../actions';
+import { openFiles, createSurfaceFromSelection, addCameraKey, nudgeSelectedObject, keyObjectTransform, playSceneFromView } from '../actions';
 import { useDoc, undo, redo } from '../state/store';
 import { usePlayhead } from '../state/playhead';
 import { engine } from '../three/engine';
@@ -76,7 +76,7 @@ function SceneButtons() {
         Whole timeline
       </button>
       {scenes.map((s) => (
-        <button key={s.id} className={active === s.id ? 'on' : ''} onClick={() => usePlayhead.getState().playScene(s.id, s.start)}>
+        <button key={s.id} className={active === s.id ? 'on' : ''} onClick={() => playSceneFromView(s)}>
           {s.name}
         </button>
       ))}

@@ -58,10 +58,43 @@ export class SurfaceVisual {
   private lastRes = 0;
   private lastKey: string | null = null;
 
+  /** Scene transitions: how much of the previous content still shows (1 → 0). */
+  fade = 0;
+  private fadeFrom: HTMLCanvasElement | null = null;
+  private fadeEmissive = 0;
+  private lastEmissive = 0;
+
+  /** Keeps what the surface shows now, to fade it out over new content. */
+  beginFade() {
+    const src = this.compositor.canvas;
+    const c = this.fadeFrom ?? document.createElement('canvas');
+    c.width = src.width;
+    c.height = src.height;
+    const ctx = c.getContext('2d')!;
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.drawImage(src, 0, 0);
+    this.fadeFrom = c;
+    this.fadeEmissive = this.lastEmissive;
+    this.fade = 1;
+  }
+
+  endFade() {
+    if (!this.fade && !this.fadeFrom) return;
+    this.fade = 0;
+    this.fadeFrom = null;
+    this.invalidate();
+  }
+
   /** Returns true when the texture was redrawn (and will be uploaded). */
   update(surface: Surface, t: number, duration: number, playing: boolean, full = false): boolean {
     // Material parameters (emissive keyframes etc.) are cheap: always apply them.
-    const emissive = trackOr(surface.tracks, 'emissive', t, surface.material.emissive);
+    let emissive = trackOr(surface.tracks, 'emissive', t, surface.material.emissive);
+    this.lastEmissive = emissive;
+    const fading = this.fade > 0 && !!this.fadeFrom;
+    if (fading) {
+      emissive = emissive + (this.fadeEmissive - emissive) * this.fade;
+      this.invalidate();
+    }
     updateSurfaceMaterial(this.material, surface.material, emissive, this.aspect);
     this.material.visible = surface.visible;
     this.material.transparent = surface.material.baseOpacity < 1;
@@ -83,6 +116,16 @@ export class SurfaceVisual {
     // A canvas resize needs a fresh GPU texture.
     if (resized) this.texture.dispose();
     this.compositor.render(surface, t, duration, playing);
+    if (fading) {
+      const c = this.compositor.canvas;
+      const ctx = c.getContext('2d') as CanvasRenderingContext2D;
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = this.fade;
+      ctx.drawImage(this.fadeFrom!, 0, 0, c.width, c.height);
+      ctx.restore();
+    }
     this.texture.needsUpdate = true;
     return true;
   }

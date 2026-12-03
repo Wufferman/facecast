@@ -67,6 +67,7 @@ export async function renderFrames(job: FrameJob, onFrame: (canvas: HTMLCanvasEl
   const prevClear = gl.getClearAlpha();
   const followCamera = job.followCamera !== false && doc.cameraKeys.length > 0;
   engine.exporting = true;
+  engine.cancelSceneTransition();
   engine.setHighlightVisible(false);
   try {
     // Let the live loop see the flag before we take over.

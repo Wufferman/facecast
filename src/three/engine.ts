@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Doc, ModelSource, SceneSettings, Surface, SurfacePart } from '../types';
+import type { Doc, ModelSource, Scene, SceneSettings, Surface, SurfacePart } from '../types';
 import type { TriangleGraph } from '../core/meshGraph';
 import { evaluateCamera, trackOr, type CameraPose } from '../core/timeline';
 import { MediaRegistry } from '../content/media';
@@ -19,6 +19,7 @@ import { ObjectEntry, applyObjectTransform, disposeObject3D } from './sceneObjec
 import { createSample } from './samples';
 import { findHiddenMeshes } from './hiddenParts';
 import { PressDriver } from './press';
+import { SceneBlend, transitionInto } from './transition';
 import type { Stage } from './stage';
 import type { PostFX } from './postfx';
 import { PROFILES, type QualityProfile } from './qualityProfiles';
@@ -727,13 +728,47 @@ export class Engine {
     return { center: sphere.center.toArray() as [number, number, number], radius: sphere.radius };
   }
 
+  private blend: SceneBlend | null = null;
+
+  /**
+   * A scene was activated: blend from what is on screen now into it (call before its first
+   * frame is applied). Scenes without a transition cut.
+   */
+  beginSceneTransition(scene: Scene | null | undefined, followCamera: boolean) {
+    this.cancelSceneTransition();
+    const spec = transitionInto(scene);
+    if (!spec || !scene) return;
+    this.blend = new SceneBlend(Math.max(0, scene.start), spec, {
+      roots: [...this.objects.values()].map((e) => e.root),
+      pivot: this.pivot,
+      camera: followCamera && this.camera ? this.currentPose() : null,
+      visuals: [...this.surfaces.values()].map((e) => e.visual),
+    });
+  }
+
+  cancelSceneTransition() {
+    this.blend?.end();
+    this.blend = null;
+  }
+
+  get transitioning() {
+    return !!this.blend;
+  }
+
   applyTime(doc: Doc, t: number, opts: { playing: boolean; followCamera: boolean; full?: boolean }) {
     const { duration } = doc.timeline;
+    const blend = this.blend;
+    const w = blend?.weight(t) ?? null;
+    if (blend && w === null) this.cancelSceneTransition();
     const full = opts.full || this.exporting;
     const tt = doc.animation.turntable;
     this.pivot.rotation.y = tt.enabled ? (Math.PI * 2 * tt.revolutions * t) / Math.max(0.01, duration) : 0;
     // Objects move relative to each other (keyframed transforms, parenting).
-    const objectKey = this.applyObjectTransforms(doc, t);
+    let objectKey = this.applyObjectTransforms(doc, t);
+    if (blend && w !== null) {
+      blend.applyObjects(w);
+      objectKey += `|blend ${w}`;
+    }
     // glTF animation: the selected clip plays on the object it belongs to.
     const selected = this.clipList().find((c) => c.name === doc.animation.clip);
     let clipActive = false;
@@ -768,8 +803,9 @@ export class Engine {
     // Camera first: visibility below depends on where it ends up.
     if (opts.followCamera) {
       const pose = evaluateCamera(doc.cameraKeys, doc.shots, t);
-      if (pose) this.applyPose(pose);
+      if (pose) this.applyPose(blend && w !== null ? blend.blendPose(pose, w) : pose);
     }
+    if (blend && w !== null) blend.setFade(w);
     // Live preview: cap surface texture size and redraw rate to the quality profile.
     const surfaceT = full || !opts.playing ? t : Math.floor(t * this.profile.surfaceFps) / this.profile.surfaceFps;
     const maxRes = full ? PROFILES.high.surfaceRes : this.profile.surfaceRes;

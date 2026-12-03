@@ -104,6 +104,8 @@ export interface SetupScene {
   loop?: boolean;
   /** Name of the scene that follows when this one ends (when loop is false). */
   next?: string | null;
+  /** Blend into the scene when it is activated: seconds (0 = cut) and easing. */
+  transition?: { duration: number; ease?: EaseName };
 }
 
 export interface SetupObject {
@@ -231,7 +233,14 @@ export function docToSetup(doc: Doc): Setup {
       keyframes: keysOut(s.tracks),
       ...(s.pressDepth !== undefined ? { pressDepth: s.pressDepth } : {}),
     })),
-    scenes: doc.scenes.map((s) => ({ name: s.name, start: r3(s.start), end: r3(s.end), loop: s.loop, next: s.next ? sceneName.get(s.next) ?? null : null })),
+    scenes: doc.scenes.map((s) => ({
+      name: s.name,
+      start: r3(s.start),
+      end: r3(s.end),
+      loop: s.loop,
+      next: s.next ? sceneName.get(s.next) ?? null : null,
+      ...(s.transition ? { transition: { ...s.transition } } : {}),
+    })),
     camera: {
       shots: doc.shots.map((s) => ({ name: s.name, position: s.position.map(r3) as [number, number, number], target: s.target.map(r3) as [number, number, number], fov: r3(s.fov) })),
       keys: doc.cameraKeys.map((k) => ({ t: r3(k.t), shot: shotName.get(k.shotId) ?? '', ease: k.ease })),
@@ -289,7 +298,7 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 **Generators** (\`kind\` and \`params\`):
 ${gens}
 
-**Scenes** — named timeline sections viewers can switch between with buttons: \`{ "name", "start", "end", "loop" (bool), "next" (name of the scene that follows when loop is false, or null to stop) }\`. Scenes may overlap; effects inside a scene come from the layer spans/keyframes at those times.
+**Scenes** — named timeline sections viewers can switch between with buttons: \`{ "name", "start", "end", "loop" (bool), "next" (name of the scene that follows when loop is false, or null to stop), "transition" }\`. Scenes may overlap; effects inside a scene come from the layer spans/keyframes at those times. Activating a scene plays its own animation from its start, wherever playback was, and blends into it from what is on screen (camera, object placement, surface content and glow): \`"transition": { "duration": 0.6, "ease": "easeInOut" }\` (the default when omitted; duration 0 cuts). Design each scene to stand on its own: a button can start it at any moment.
 
 **Camera**: \`shots\`: [{ "name", "position": [x, y, z], "target": [x, y, z], "fov" (degrees) }] in scene units; \`keys\`: [{ "t", "shot": "<shot name>", "ease" }] — the camera moves between shots over the timeline. Leave camera as-is unless asked.
 
@@ -785,7 +794,16 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       const id = doc.scenes.find((x) => x.name === sc.name)?.id ?? uid('sc');
       ids.set(sc.name, id);
       const start = clampT(sc.start);
-      scenes.push({ id, name: String(sc.name), start, end: Math.max(start + 0.05, clamp(sc.end, 0, duration, duration)), loop: sc.loop !== false, next: null });
+      const tr = sc.transition && typeof sc.transition === 'object' ? sc.transition : null;
+      scenes.push({
+        id,
+        name: String(sc.name),
+        start,
+        end: Math.max(start + 0.05, clamp(sc.end, 0, duration, duration)),
+        loop: sc.loop !== false,
+        next: null,
+        ...(tr ? { transition: { duration: clamp(tr.duration, 0, 10, 0.6), ease: EASES.includes(tr.ease as EaseName) ? (tr.ease as EaseName) : 'easeInOut' } } : {}),
+      });
     }
     setup.scenes.forEach((sc, i) => {
       if (!sc?.next || !scenes[i]) return;
