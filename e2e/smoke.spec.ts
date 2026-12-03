@@ -782,3 +782,62 @@ test('a quiet "buy me a coffee" note shows in Help and after an export, and can 
   await expect(dialog.getByTestId('support-note')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('view-only copies play in <facecast-viewer>, can be site-locked, and the editor refuses to open them', async ({ page, baseURL }) => {
+  const errors = await openApp(page);
+  await page.getByTestId('export-open').click();
+  await page.getByTestId('tab-project').click();
+  const box = page.getByTestId('viewer-copy');
+  await box.getByRole('radio', { name: 'View only' }).click();
+  await page.getByTestId('viewer-domains').fill('https://www.Shop.example/products, ');
+  await page.getByTestId('viewer-domains').press('Enter');
+  await expect(page.getByTestId('viewer-domains')).toHaveValue('www.shop.example');
+  const download = page.waitForEvent('download');
+  await page.getByTestId('save-for-viewer').click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/-view-only\.facecast$/);
+  const bytes = readFileSync(await file.path());
+  const { unzipSync } = await import('fflate');
+  expect(Object.keys(unzipSync(bytes))).toContain('locked.json');
+  // The setting is part of the project (and undoable).
+  expect(await page.evaluate(() => (window as any).__facecast.doc().publish)).toEqual({ viewOnly: true, domains: ['www.shop.example'] });
+
+  // The editor won't open it.
+  const refused = await page.evaluate(async (b64) => {
+    try {
+      await (window as any).__facecast.loadBytes(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
+      return 'opened';
+    } catch (e) {
+      return (e as Error).message;
+    }
+  }, bytes.toString('base64'));
+  expect(refused).toMatch(/view-only facecast file/);
+  expect(errors).toEqual([]);
+
+  // On the allowed site it plays; elsewhere the viewer reports why it can't.
+  const viewerJs = readFileSync(fileURLToPath(new URL('../dist/facecast-viewer.min.js', import.meta.url)));
+  const serve = async (origin: string) => {
+    const p = await page.context().newPage();
+    await p.route(`${origin}/**`, (route) => {
+      const u = route.request().url();
+      if (u.endsWith('/facecast-viewer.min.js')) return route.fulfill({ body: viewerJs, contentType: 'text/javascript' });
+      if (u.endsWith('/locked.facecast')) return route.fulfill({ body: bytes, contentType: 'application/octet-stream' });
+      return route.fulfill({
+        contentType: 'text/html',
+        body: `<!doctype html><script src="/facecast-viewer.min.js"></script><facecast-viewer id="v" src="/locked.facecast" style="width:400px;height:300px;display:block"></facecast-viewer>
+<script>window.events=[];for(const t of ['load','error'])v.addEventListener(t,(e)=>events.push(t+':'+(e.detail&&e.detail.sourceError?e.detail.sourceError.message:'')));</script>`,
+      });
+    });
+    await p.goto(`${origin}/page.html`);
+    await p.waitForFunction(() => (window as any).events?.length > 0, null, { timeout: 60_000 });
+    const out = await p.evaluate(() => ({ events: (window as any).events, surfaces: (document.getElementById('v') as any).project?.surfaces.length ?? 0 }));
+    await p.close();
+    return out;
+  };
+  const ok = await serve('http://cdn.www.shop.example');
+  expect(ok.events[0]).toBe('load:');
+  expect(ok.surfaces).toBe(3);
+  const elsewhere = await serve('http://copycat.example');
+  expect(elsewhere.events[0]).toMatch(/^error:.*locked to www\.shop\.example/);
+  expect(baseURL).toBeTruthy();
+});

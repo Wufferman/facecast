@@ -416,9 +416,15 @@ export async function viewerAssetBlob(doc: Doc, id: string): Promise<Blob | unde
   return audioForViewer(blob);
 }
 
-/** The project as .facecast bytes. `forViewer` applies the soundtrack's viewer delivery. */
-export async function projectBytes(opts: { forViewer?: boolean } = {}): Promise<Uint8Array> {
-  const doc = opts.forViewer ? structuredClone(docForViewer(useDoc.getState().doc)) : useDoc.getState().doc;
+/**
+ * The project as .facecast bytes. `forViewer` applies the soundtrack's viewer delivery and
+ * the project's publish setting: view-only copies are locked (see core/locked.ts) unless
+ * `viewOnly` overrides it.
+ */
+export async function projectBytes(opts: { forViewer?: boolean; viewOnly?: boolean } = {}): Promise<Uint8Array> {
+  const source = useDoc.getState().doc;
+  const doc = opts.forViewer ? structuredClone(docForViewer(source)) : source;
+  if (opts.forViewer) delete doc.publish;
   const assets: AssetBytes[] = [];
   for (const a of doc.assets) {
     const blob = opts.forViewer ? await viewerAssetBlob(doc, a.id) : getAssetBlob(a.id);
@@ -429,14 +435,31 @@ export async function projectBytes(opts: { forViewer?: boolean } = {}): Promise<
   // A small still of the current view lets <facecast-viewer> show something right away.
   const still = engine.exporting ? null : await engine.capturePoster();
   const poster = still ? { data: new Uint8Array(await still.arrayBuffer()), ext: still.type === 'image/webp' ? 'webp' : 'png' } : undefined;
-  return serializeProject(doc, assets, poster);
+  const bytes = serializeProject(doc, assets, poster);
+  if (!opts.forViewer || !(opts.viewOnly ?? source.publish?.viewOnly)) return bytes;
+  const { lockProject } = await import('./core/locked');
+  return lockProject(bytes, source.publish?.domains ?? []);
+}
+
+/** Sets how viewer copies are saved (one undo step). */
+export function setPublish(p: { viewOnly?: boolean; domains?: string[] }) {
+  useDoc.getState().mutate((d) => {
+    const cur = d.publish ?? { viewOnly: false, domains: [] };
+    d.publish = { viewOnly: p.viewOnly ?? cur.viewOnly, domains: p.domains ?? cur.domains };
+  });
 }
 
 export async function saveProject(opts: { forViewer?: boolean } = {}) {
   const doc = useDoc.getState().doc;
   const bytes = await projectBytes(opts);
-  downloadBlob(new Blob([bytes as BlobPart], { type: 'application/zip' }), `${slug(doc.name)}${opts.forViewer ? '-viewer' : ''}${PROJECT_EXT}`);
-  toast(opts.forViewer ? `Saved for viewers (${(bytes.length / 1048576).toFixed(2)} MB)` : 'Project saved', 'success');
+  const locked = opts.forViewer && !!doc.publish?.viewOnly;
+  downloadBlob(new Blob([bytes as BlobPart], { type: 'application/zip' }), `${slug(doc.name)}${opts.forViewer ? (locked ? '-view-only' : '-viewer') : ''}${PROJECT_EXT}`);
+  toast(
+    opts.forViewer
+      ? `Saved for viewers${locked ? ', view-only' : ''} (${(bytes.length / 1048576).toFixed(2)} MB)${locked ? '. Keep the editable project to make changes later.' : ''}`
+      : 'Project saved',
+    'success',
+  );
 }
 
 export async function loadProjectBytes(bytes: Uint8Array) {

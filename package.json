@@ -18,6 +18,8 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@noble/ciphers": "2.0.1",
+    "@noble/hashes": "2.0.1",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
     "fflate": "^0.8.3",

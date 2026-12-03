@@ -201,6 +201,16 @@ It supports model-viewer's familiar API:
 
 **Loading in stages.** A `.facecast` file is read while it downloads: a small poster image (saved in the file) appears almost at once, the model becomes interactive as soon as everything except the soundtrack has arrived, and the sound button appears when the audio lands. On a 1 MB/s connection, a 2.7 MB project with a minute of audio shows its poster after 0.14 s and is interactive after 0.22 s. The single-file HTML export is staged the same way.
 
+**Editable or view-only.** *Export → Project* (or *3D & web*) → **Visitors get** decides what the copy for viewers is:
+- **Editable file:** a normal `.facecast`. Anyone who downloads it can open and edit it in facecast.
+- **View only:** it plays in `<facecast-viewer>` exactly the same and still loads in stages, but facecast refuses to open it. Unzipping it
+  shows only the poster: the project and every asset are encrypted (AES-GCM). Optionally, **Only on sites** limits where it plays
+  (those sites and their subdomains, plus localhost for testing). The site list is part of the key, so editing it breaks the file.
+  Keep your editable project to make changes later. A browser has to decode what it shows, so like any 3D on the web a determined
+  person can still capture it; this stops the easy ways to copy, re-edit and re-publish your work.
+
+The setting is saved with the project. An agent's `save_project` tool takes `view_only` and `domains` too.
+
 **Sound.** Viewers start muted, with a sound button (part `audio-button`, property `muted`, `sound-ready` event). In the editor, *Soundtrack → In viewers* decides what viewers get:
 - **Embed:** the audio travels in the file, compressed automatically to mono AAC/Opus (a 3-minute song is about 1.1 MB instead of ~2.9 MB as MP3).
 - **Link:** the file stays small, and the audio streams from a URL only when someone turns sound on.

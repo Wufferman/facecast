@@ -226,7 +226,12 @@ const handlers: Record<string, (p: Params) => Promise<Out>> = {
   },
 
   async save_project(p) {
-    const bytes = await A.projectBytes({ forViewer: !!p.for_viewer });
+    if (Array.isArray(p.domains)) {
+      const { normalizeDomains } = await import('../core/locked');
+      A.setPublish({ domains: normalizeDomains(p.domains.map(String)) });
+    }
+    const viewOnly = typeof p.view_only === 'boolean' ? p.view_only : undefined;
+    const bytes = await A.projectBytes({ forViewer: !!p.for_viewer, viewOnly });
     return { result: { data: toBase64(bytes) }, note: `${(bytes.length / 1024).toFixed(0)} kB` };
   },
 

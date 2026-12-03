@@ -14,7 +14,7 @@ import { Stage } from '../three/stage';
 import { PostFX } from '../three/postfx';
 import { setDecoderBase, setLoaderRenderer } from '../three/loaders';
 import { autoProfile, PROFILES } from '../three/qualityProfiles';
-import { createProjectStream, deserializeProject } from '../core/project';
+import { createProjectStream, readProjectForViewing } from '../core/project';
 import { emptyDoc, migrateDoc } from '../core/docDefaults';
 import { advancePlayback, evaluateCamera, findScene, type CameraPose } from '../core/timeline';
 import { bakeGlb } from '../export/bake';
@@ -634,7 +634,9 @@ export class FacecastViewerElement extends HTMLElement {
           }
         } else check();
       },
-    });
+      // Fall back to reading the whole file, which reports the reason (e.g. a site lock).
+      onError: () => (streaming = false),
+    }, location.hostname);
     let streaming: boolean | null = null;
     const bytes = (async () => {
       const res = await fetch(url);
@@ -676,7 +678,8 @@ export class FacecastViewerElement extends HTMLElement {
       return out;
     })();
     bytes.then(
-      () => {
+      async () => {
+        await stream.settled();
         if (!started) {
           started = true;
           resolveReady(streaming && doc ? { doc, blobs } : null);
@@ -716,7 +719,7 @@ export class FacecastViewerElement extends HTMLElement {
         blobs = early.blobs;
       } else if (isZip(await dl.bytes)) {
         const bytes = await dl.bytes;
-        const project = deserializeProject(bytes);
+        const project = await readProjectForViewing(bytes, location.hostname);
         doc = project.doc;
         for (const a of project.assets) {
           const meta = doc.assets.find((m) => m.id === a.id);

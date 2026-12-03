@@ -393,3 +393,17 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
 - **MCP Bundle (.mcpb) built in the browser.** The editor fetches the published server file and zips it with a
   `manifest.json` (fflate, already a dependency). The bundle's `editor_url` defaults to the editor it came from, so a
   self-hosted or local copy produces a bundle for itself. The installing app can change it in its settings.
+
+## View-only (locked) project files
+
+- **Same zip layout, encrypted entries** (`src/core/locked.ts`): poster first and readable, then `locked.json`, then project.json
+  (deflated, then encrypted) and the assets, with the soundtrack last. A file stays one file and still streams: each entry is decrypted as
+  it arrives, in order.
+- **AES-GCM with a key from HKDF(SHA-256)** over a fixed, public pepper, a random per-file salt and the site list. This is honestly
+  obfuscation, not DRM: the viewer is open source and must decode to display. It does stop unzipping the file for its assets,
+  opening it in the editor, and moving a site-locked file to another domain by editing `locked.json` (the GCM tag then fails).
+- **Pure-JS crypto (`@noble/ciphers`, `@noble/hashes`)**, because `crypto.subtle` only exists in secure contexts (HTTPS and localhost),
+  and embeds on plain-HTTP pages must play too.
+- **The editor refuses locked files** (`deserializeProject`); only `readProjectForViewing` opens them. The choice is stored in the project
+  (`doc.publish`), so it applies to every viewer copy, including ones an agent saves.
+- **localhost always plays** a site-locked file, so site owners can test before uploading.

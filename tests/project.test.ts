@@ -120,6 +120,76 @@ describe('streaming', () => {
     });
     // Feed in small chunks, like a network download.
     for (let i = 0; i < bytes.length; i += 700) stream.push(bytes.subarray(i, i + 700), i + 700 >= bytes.length);
+    await stream.settled();
     expect(events).toEqual(['poster:500', 'project:2', 'img:3000:3', 'song:4000:7']);
+  });
+});
+
+describe('view-only (locked) projects', () => {
+  async function sample() {
+    const { serializeProject } = await import('../src/core/project');
+    const { emptyDoc, migrateDoc } = await import('../src/core/docDefaults');
+    const doc = migrateDoc({
+      ...emptyDoc(),
+      name: 'Secret sauce',
+      assets: [
+        { id: 'img', name: 'a.png', mime: 'image/png', size: 3000, kind: 'image' },
+        { id: 'song', name: 'song.m4a', mime: 'audio/mp4', size: 4000, kind: 'audio' },
+      ] as never,
+      audio: { assetId: 'song', name: 'song.m4a', duration: 1, offset: 0, volume: 1, delivery: 'embed', url: '', envelope: null },
+    });
+    return serializeProject(doc, [
+      { id: 'img', data: new Uint8Array(3000).fill(3) },
+      { id: 'song', data: new Uint8Array(4000).fill(7) },
+    ], { data: new Uint8Array(500).fill(1), ext: 'webp' });
+  }
+
+  it('cannot be opened for editing, has nothing readable but the poster, and plays in viewers', async () => {
+    const { deserializeProject, readProjectForViewing, VIEW_ONLY_MESSAGE } = await import('../src/core/project');
+    const { lockProject } = await import('../src/core/locked');
+    const { unzipSync, strFromU8 } = await import('fflate');
+    const locked = await lockProject(await sample());
+    expect(() => deserializeProject(locked)).toThrow(VIEW_ONLY_MESSAGE);
+    const files = unzipSync(locked);
+    expect(Object.keys(files)).toEqual(['poster.webp', 'locked.json', 'project.json', 'assets/img', 'assets/song']);
+    expect(strFromU8(files['project.json'], true)).not.toContain('Secret sauce');
+    expect(files['assets/img'].every((b) => b === 3)).toBe(false);
+    const { doc, assets } = await readProjectForViewing(locked, 'anywhere.example');
+    expect(doc.name).toBe('Secret sauce');
+    expect(assets.map((a) => [a.id, a.data.length, a.data[0]])).toEqual([['img', 3000, 3], ['song', 4000, 7]]);
+  });
+
+  it('streams in order, and a site lock is enforced and tamper-evident', async () => {
+    const { createProjectStream, readProjectForViewing } = await import('../src/core/project');
+    const { lockProject, hostAllowed, normalizeDomains, LOCK_FILE } = await import('../src/core/locked');
+    const { unzipSync, zipSync, strFromU8, strToU8 } = await import('fflate');
+    const locked = await lockProject(await sample(), ['https://www.Example.com/shop', 'shop.test', 'not a domain']);
+    const events: string[] = [];
+    const stream = createProjectStream({
+      onPoster: (d) => events.push(`poster:${d.length}`),
+      onProject: (d) => events.push(`project:${d.name}`),
+      onAsset: (id, d) => events.push(`${id}:${d.length}:${d[0]}`),
+    }, 'cdn.shop.test');
+    for (let i = 0; i < locked.length; i += 900) stream.push(locked.subarray(i, i + 900), i + 900 >= locked.length);
+    await stream.settled();
+    expect(events).toEqual(['poster:500', 'project:Secret sauce', 'img:3000:3', 'song:4000:7']);
+
+    expect(normalizeDomains(['https://www.Example.com/shop', 'shop.test', 'not a domain'])).toEqual(['shop.test', 'www.example.com']);
+    expect(hostAllowed(['example.com'], 'www.example.com')).toBe(true);
+    expect(hostAllowed(['example.com'], 'badexample.com')).toBe(false);
+    expect(hostAllowed(['example.com'], 'localhost')).toBe(true);
+    await expect(readProjectForViewing(locked, 'other.site')).rejects.toThrow(/locked to shop\.test, www\.example\.com/);
+
+    // Adding a site to locked.json doesn't help: the key depends on the list.
+    const files = unzipSync(locked);
+    const info = JSON.parse(strFromU8(files[LOCK_FILE]));
+    info.domains = [];
+    files[LOCK_FILE] = strToU8(JSON.stringify(info));
+    await expect(readProjectForViewing(zipSync(files), 'other.site')).rejects.toThrow(/damaged or was changed/);
+    const errors: string[] = [];
+    const s2 = createProjectStream({ onError: (e) => errors.push(e.message) }, 'other.site');
+    s2.push(locked, true);
+    await s2.settled();
+    expect(errors[0]).toMatch(/locked to/);
   });
 });

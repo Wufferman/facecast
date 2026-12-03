@@ -341,4 +341,6 @@ export interface Doc {
   assets: AssetMeta[];
   /** Background audio, optional. */
   audio?: Soundtrack | null;
+  /** How copies for viewers are saved: editable, or view-only (locked), optionally to some sites. */
+  publish?: { viewOnly: boolean; domains: string[] };
 }

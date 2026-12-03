@@ -3,10 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 import { useUI, type ExportTab } from '../state/ui';
 import { useDoc } from '../state/store';
 import { usePlayhead } from '../state/playhead';
-import { Field, NumberInput, Segmented, Select, Toggle } from './controls';
+import { Field, NumberInput, Segmented, Select, TextInput, Toggle } from './controls';
 import { Icon } from './icons';
 import { downloadBlob } from '../export/download';
-import { slug, saveProject, loadProjectFile } from '../actions';
+import { slug, saveProject, loadProjectFile, setPublish } from '../actions';
+import { normalizeDomains } from '../core/locked';
 import { AbortedError } from '../export/render';
 import { getAssetBlob } from '../state/assets';
 
@@ -329,12 +330,13 @@ function ThreeDTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
       </p>
       <pre className="snippet">{`<script src="${new URL(`${import.meta.env.BASE_URL}facecast-viewer.min.js`, location.href).href}"></script>
 <facecast-viewer src="${slug(doc.name)}.facecast" camera-controls autoplay ar></facecast-viewer>`}</pre>
+      <ViewerCopyOptions />
       <div className="export-actions">
         <button className="btn" onClick={() => navigator.clipboard?.writeText((document.querySelector('.snippet') as HTMLElement).innerText)}>
           Copy snippet
         </button>
-        <button className="btn primary" onClick={() => saveProject({ forViewer: true })}>
-          <Icon name="download" /> Save .facecast
+        <button className="btn primary" onClick={() => saveProject({ forViewer: true })} data-testid="save-viewer-3d">
+          <Icon name="download" /> Save .facecast{doc.publish?.viewOnly ? ' (view only)' : ''}
         </button>
       </div>
       <h3>Interactive HTML viewer</h3>
@@ -363,6 +365,41 @@ function ThreeDTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
         </button>
       </div>
     </>
+  );
+}
+
+/** Editable or view-only copies for viewers (saved with the project). */
+function ViewerCopyOptions() {
+  const publish = useDoc((s) => s.doc.publish);
+  const viewOnly = !!publish?.viewOnly;
+  return (
+    <div className="viewer-copy" data-testid="viewer-copy">
+      <Field label="Visitors get">
+        <Segmented
+          value={viewOnly ? 'locked' : 'editable'}
+          onChange={(v) => setPublish({ viewOnly: v === 'locked' })}
+          options={[
+            { value: 'editable', label: 'Editable file', title: 'A normal .facecast: anyone who downloads it can open it in facecast' },
+            { value: 'locked', label: 'View only', title: 'Plays in <facecast-viewer>, but facecast refuses to open it for editing' },
+          ]}
+        />
+      </Field>
+      {viewOnly ? (
+        <>
+          <p className="muted small">
+            The file plays in <code>&lt;facecast-viewer&gt;</code>, but facecast won't open it for editing and unzipping it shows only the poster: the project and every
+            asset are encrypted. <b>Keep your editable project</b> to make changes later. Like any 3D shown on the web, a determined person can still capture what the
+            browser displays; this stops casual copying and re-editing.
+          </p>
+          <Field label="Only on sites" title="Optional: the file only plays on these sites and their subdomains (and on localhost for testing)">
+            <TextInput value={(publish?.domains ?? []).join(', ')} onChange={(v) => setPublish({ domains: normalizeDomains(v) })} testId="viewer-domains" />
+          </Field>
+          <p className="muted small">Optional, e.g. <code>example.com, shop.example.org</code>. Leave empty to play anywhere.</p>
+        </>
+      ) : (
+        <p className="muted small">A normal project file: visitors who download it can open and edit it in facecast.</p>
+      )}
+    </div>
   );
 }
 
@@ -395,6 +432,7 @@ function ProjectTab() {
         The same file, minus anything a viewer doesn't need to download. The soundtrack follows its “In viewers” setting (Embed, Link or Leave out); its small
         reaction data is always kept, so visuals still move to the music.
       </p>
+      <ViewerCopyOptions />
       <div className="export-actions">
         <button className="btn" onClick={() => saveProject({ forViewer: true })} data-testid="save-for-viewer">
           <Icon name="download" /> Save for viewer

@@ -1,6 +1,7 @@
 import { Unzip, UnzipInflate, strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
 import type { Doc } from '../types';
 import { migrateDoc } from './docDefaults';
+import { LOCK_FILE, createUnlocker, unlockEntries } from './locked';
 
 export const PROJECT_EXT = '.facecast';
 export const PROJECT_FORMAT = 'facecast-project';
@@ -59,8 +60,9 @@ export function readLeadingPoster(head: Uint8Array): { data: Uint8Array; mime: s
   return { data: head.slice(start, start + size), mime: m[1] === 'png' ? 'image/png' : m[1] === 'webp' ? 'image/webp' : 'image/jpeg' };
 }
 
-export function deserializeProject(bytes: Uint8Array): { doc: Doc; assets: AssetBytes[] } {
-  const files = unzipSync(bytes);
+export const VIEW_ONLY_MESSAGE = "This is a view-only facecast file: it plays in <facecast-viewer>, but it can't be opened for editing. Open the original project instead.";
+
+function projectFromFiles(files: Record<string, Uint8Array>): { doc: Doc; assets: AssetBytes[] } {
   const json = files['project.json'];
   if (!json) throw new Error('Not a facecast project: project.json missing');
   const parsed = JSON.parse(strFromU8(json));
@@ -74,6 +76,19 @@ export function deserializeProject(bytes: Uint8Array): { doc: Doc; assets: Asset
   return { doc, assets };
 }
 
+/** Opens an editable project (the editor). View-only files are refused. */
+export function deserializeProject(bytes: Uint8Array): { doc: Doc; assets: AssetBytes[] } {
+  const files = unzipSync(bytes);
+  if (files[LOCK_FILE]) throw new Error(VIEW_ONLY_MESSAGE);
+  return projectFromFiles(files);
+}
+
+/** Opens any project for viewing, including view-only ones (when `host` may play them). */
+export async function readProjectForViewing(bytes: Uint8Array, host: string): Promise<{ doc: Doc; assets: AssetBytes[] }> {
+  const files = unzipSync(bytes);
+  return projectFromFiles(files[LOCK_FILE] ? await unlockEntries(files, host) : files);
+}
+
 export interface ProjectStreamHandlers {
   /** The leading poster image, as soon as its bytes are in. */
   onPoster?(data: Uint8Array, mime: string): void;
@@ -81,15 +96,48 @@ export interface ProjectStreamHandlers {
   onProject?(doc: Doc): void;
   /** One asset's bytes. */
   onAsset?(id: string, data: Uint8Array): void;
+  /** Reading failed (e.g. a view-only file this site may not play). */
+  onError?(error: Error): void;
 }
 
 /**
  * Reads a project zip while it downloads and reports each part as soon as it is complete:
  * poster → project.json → assets (soundtrack last). Feed it chunks with push(); throws on
- * malformed data, in which case callers fall back to deserializeProject on the whole file.
+ * malformed zip data, in which case callers fall back to reading the whole file. View-only
+ * files are decrypted entry by entry when `host` may play them; parts are still reported in
+ * file order.
  */
-export function createProjectStream(h: ProjectStreamHandlers) {
+export function createProjectStream(h: ProjectStreamHandlers, host = '') {
   let doc: Doc | null = null;
+  let unlocker: ReturnType<typeof createUnlocker> | null = null;
+  let chain: Promise<void> = Promise.resolve();
+  let failed = false;
+  const handle = (name: string, bytes: Uint8Array) => {
+    const poster = /^poster\.(webp|png|jpe?g)$/.exec(name);
+    if (poster) h.onPoster?.(bytes, poster[1] === 'png' ? 'image/png' : poster[1] === 'webp' ? 'image/webp' : 'image/jpeg');
+    else if (name === 'project.json') {
+      const parsed = JSON.parse(strFromU8(bytes));
+      if (parsed.format !== PROJECT_FORMAT) throw new Error('Not a facecast project');
+      doc = migrateDoc(parsed.doc);
+      h.onProject?.(doc);
+    } else if (name.startsWith('assets/')) h.onAsset?.(name.slice(7), bytes);
+  };
+  const enqueue = (name: string, bytes: Uint8Array) => {
+    chain = chain.then(async () => {
+      if (failed) return;
+      try {
+        if (name === LOCK_FILE) {
+          unlocker = createUnlocker(bytes, host);
+          return;
+        }
+        const plain = unlocker && !name.startsWith('poster.') ? await unlocker.open(name, bytes) : bytes;
+        handle(name, plain);
+      } catch (e) {
+        failed = true;
+        h.onError?.(e as Error);
+      }
+    });
+  };
   const unzip = new Unzip((file) => {
     const parts: Uint8Array[] = [];
     file.ondata = (err, data, final) => {
@@ -106,14 +154,7 @@ export function createProjectStream(h: ProjectStreamHandlers) {
           o += p.length;
         }
       }
-      const poster = /^poster\.(webp|png|jpe?g)$/.exec(file.name);
-      if (poster) h.onPoster?.(bytes, poster[1] === 'png' ? 'image/png' : poster[1] === 'webp' ? 'image/webp' : 'image/jpeg');
-      else if (file.name === 'project.json') {
-        const parsed = JSON.parse(strFromU8(bytes));
-        if (parsed.format !== PROJECT_FORMAT) throw new Error('Not a facecast project');
-        doc = migrateDoc(parsed.doc);
-        h.onProject?.(doc);
-      } else if (file.name.startsWith('assets/')) h.onAsset?.(file.name.slice(7), bytes);
+      enqueue(file.name, bytes);
     };
     file.start();
   });
@@ -121,6 +162,10 @@ export function createProjectStream(h: ProjectStreamHandlers) {
   return {
     push(chunk: Uint8Array, final = false) {
       unzip.push(chunk, final);
+    },
+    /** Resolves when every part pushed so far has been handled. */
+    settled() {
+      return chain;
     },
     get doc() {
       return doc;

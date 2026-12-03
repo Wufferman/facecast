@@ -1431,3 +1431,4 @@ body.popout #popout-root {
 .support-hide { width: 22px; height: 22px; font-size: 15px; line-height: 1; }
 .support-qr { display: flex; flex-direction: column; align-items: center; gap: 4px; flex-basis: 100%; text-decoration: none !important; padding-top: 6px; }
 .support-qr img { border-radius: 10px; }
+.viewer-copy { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line, #262b37); border-radius: 8px; } .viewer-copy p { margin: 6px 0; }

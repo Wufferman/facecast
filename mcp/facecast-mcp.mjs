@@ -378,10 +378,15 @@ const TOOLS = [
   },
   {
     name: 'save_project',
-    description: 'Saves the project as a .facecast file at a local path. for_viewer applies the soundtrack delivery and compression meant for <facecast-viewer> pages.',
-    inputSchema: { type: 'object', properties: { path: { type: 'string' }, for_viewer: { type: 'boolean' } }, required: ['path'] },
-    run: async ({ path, for_viewer }) => {
-      const r = await call('save_project', { for_viewer: !!for_viewer }, 180_000);
+    description:
+      'Saves the project as a .facecast file at a local path. for_viewer makes the copy for <facecast-viewer> pages (soundtrack delivery and compression). view_only (with for_viewer) locks it: it plays in viewers, but facecast will not open it for editing; domains optionally limits the sites it plays on. Without view_only, the project\'s own setting (Export → Visitors get) applies. Keep an editable save too.',
+    inputSchema: {
+      type: 'object',
+      properties: { path: { type: 'string' }, for_viewer: { type: 'boolean' }, view_only: { type: 'boolean' }, domains: { type: 'array', items: { type: 'string' } } },
+      required: ['path'],
+    },
+    run: async ({ path, for_viewer, view_only, domains }) => {
+      const r = await call('save_project', { for_viewer: !!for_viewer, view_only, domains }, 180_000);
       const p = absPath(path);
       mkdirSync(dirname(p), { recursive: true });
       writeFileSync(p, Buffer.from(r.data, 'base64'));
