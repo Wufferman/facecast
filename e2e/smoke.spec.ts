@@ -21,6 +21,15 @@ async function openApp(page: Page) {
 test('loads the sample device with demo surfaces', async ({ page }) => {
   const errors = await openApp(page);
   await expect(page.getByTestId('timeline')).toBeVisible();
+  // The top bar never squeezes or overlaps its controls, also in narrower windows.
+  for (const width of [1440, 1280, 1100, 900]) {
+    await page.setViewportSize({ width, height: 900 });
+    const fit = await page.evaluate(() => {
+      const bar = document.querySelector('.topbar')!;
+      return bar.scrollWidth <= bar.clientWidth && [...bar.children].every((c) => c.scrollWidth <= Math.ceil(c.getBoundingClientRect().width) + 1);
+    });
+    expect(fit, `top bar at ${width}px`).toBe(true);
+  }
   expect(errors).toEqual([]);
 });
 
@@ -620,9 +629,9 @@ test('the docking example opens in the editor and plays its clips and sound in t
 });
 
 /** Talks MCP (JSON-RPC over stdio) to mcp/facecast-mcp.mjs, like an agent's MCP client. */
-function startMcp(editorUrl: string, stateDir = mkdtempSync(join(tmpdir(), 'facecast-mcp-state-')), serverFile = 'mcp/facecast-mcp.mjs') {
+function startMcp(editorUrl: string, stateDir = mkdtempSync(join(tmpdir(), 'facecast-mcp-state-')), serverFile = 'mcp/facecast-mcp.mjs', port = 47690) {
   // Its own pairing folder: tests never touch ~/.facecast-mcp.
-  const proc = spawn(process.execPath, [serverFile, '--url', editorUrl, '--port', '47690'], {
+  const proc = spawn(process.execPath, [serverFile, '--url', editorUrl, '--port', String(port)], {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: { ...process.env, FACECAST_STATE_DIR: stateDir },
   });
@@ -1352,5 +1361,39 @@ test('history: changes by you and an agent can each be taken back, and the histo
   expect(counts.restored[4]).toContain('Restored');
   expect(counts.restored[5]).toBe('Opened with its history');
   expect(counts.plain).toBe(1);
+  expect(errors).toEqual([]);
+});
+
+test('the installed extension is the helper: the editor connects to it with one click, no link', async ({ page, baseURL }) => {
+  const errors = await openApp(page);
+  // Nothing running: the editor says so.
+  await page.getByTestId('share-open').click();
+  await page.getByTestId('share-find').click();
+  await expect(page.getByTestId('share-find-problem')).toContainText("isn't running");
+
+  // Started by an AI app, as the extension is (on a port the editor looks at).
+  const mcp = startMcp(baseURL!, undefined, undefined, 47626);
+  try {
+    await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    // Only the editor it is for gets the token.
+    const refused = await fetch('http://127.0.0.1:47626/pair', { headers: { Origin: 'https://example.org' } });
+    expect(refused.status).toBe(403);
+    expect((await refused.json()).token).toBeUndefined();
+
+    await page.getByTestId('share-find').click();
+    await expect(page.getByTestId('share-toggle')).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem('facecast.agent.auto'))).toBe('1');
+    // The agent works through the same connection.
+    const scene = await mcp.tool('get_scene', { summary: true });
+    expect(scene.isError).toBeFalsy();
+    await page.keyboard.press('Escape');
+
+    // Later visits connect by themselves (not from this tab's remembered link).
+    await page.evaluate(() => sessionStorage.clear());
+    await page.goto('./?fresh');
+    await expect(page.getByTestId('agent-open')).toContainText('Agent connected', { timeout: 15_000 });
+  } finally {
+    await mcp.stop();
+  }
   expect(errors).toEqual([]);
 });

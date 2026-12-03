@@ -7,6 +7,7 @@
  * Zero dependencies; Node 18+.  Run:  node facecast-mcp.mjs [--url <editor url>] [--port <port>]
  *   --helper   run without an agent app (prints a link to open the editor), e.g. for sharing
  *              projects with people on the same network (see "sharing" below)
+ *   --no-pair  only connect editors through the pairing link (see /pair below)
  *
  *  agent ⇄ (MCP over stdio) ⇄ this server ⇄ (HTTP on 127.0.0.1, pairing token) ⇄ editor tab
  *
@@ -28,7 +29,7 @@ import dgram from 'node:dgram';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
-const VERSION = '0.5.0';
+const VERSION = '0.6.0';
 /** What this server can do beyond the basic bridge; the editor says what it can do in /hello. */
 const FEATURES = ['blobs', 'progress', 'catalog', 'share'];
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -43,6 +44,8 @@ const EDITOR_URL = new URL(opt('url', 'FACECAST_URL', 'https://wufferman.github.
 const log = (...a) => console.error('[facecast-mcp]', ...a);
 /** --helper: run without an agent app (sharing on the network, or to keep an editor connected). */
 const HELPER = argv.includes('--helper');
+/** --no-pair: the editor can't connect itself (only through the pairing link). */
+const NO_PAIR = argv.includes('--no-pair') || process.env.FACECAST_NO_PAIR === '1';
 
 // ---------------------------------------------------------------- pairing kept between runs
 const STATE_DIR = opt('state-dir', 'FACECAST_STATE_DIR', join(homedir(), '.facecast-mcp'));
@@ -166,6 +169,20 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/') {
     res.writeHead(200, { 'Content-Type': 'text/plain' }).end(`facecast MCP bridge ${VERSION} is running. Open the editor with the link from the open_editor tool.\n`);
     return;
+  }
+  // The editor this server is for connects itself, without a link: it asks here, from its
+  // own address (browsers set Origin; other sites are refused). So an installed extension or
+  // a running helper is enough: nobody copies a link, and the editor reconnects later.
+  if (url.pathname === '/pair' && req.method === 'GET') {
+    let mine = false;
+    try {
+      mine = !!origin && new URL(origin).origin === EDITOR_URL.origin;
+    } catch {
+      mine = false;
+    }
+    if (NO_PAIR) return send(res, 403, { error: 'This facecast helper only connects through its link (--no-pair).' }, origin);
+    if (!mine) return send(res, 403, { error: `This facecast helper is for ${EDITOR_URL.origin}.`, editor: EDITOR_URL.origin }, origin);
+    return send(res, 200, { name: 'facecast-mcp', version: VERSION, port, token: TOKEN, mode: HELPER ? 'helper' : 'mcp' }, origin);
   }
   if (url.searchParams.get('token') !== TOKEN) return send(res, 403, { error: 'bad token — the pairing link is from an earlier run of facecast-mcp' }, origin);
   const tab = url.searchParams.get('tab') ?? '';

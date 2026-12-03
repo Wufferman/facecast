@@ -78,7 +78,6 @@ kbd {
   border: 1px solid transparent;
   border-radius: var(--radius);
   padding: 4px 8px;
-  width: 200px;
   color: var(--muted);
 }
 .doc-name input:hover,
@@ -94,6 +93,38 @@ kbd {
 }
 .topbar-group:first-of-type {
   margin-left: auto;
+}
+/* Nothing in the top bar is squeezed: the project name gives way first, then labels go
+   (the buttons keep their icons and tooltips). */
+.topbar > * {
+  flex: none;
+}
+.topbar > .doc-name {
+  flex: 0 1 200px;
+  min-width: 70px;
+}
+.doc-name input {
+  width: 100%;
+}
+/* A select is as wide as its longest option; this one only ever shows "Samples…". */
+.topbar select[data-testid='samples'] {
+  width: 104px;
+}
+@media (max-width: 1380px) {
+  .topbar .tb-label:not(.tb-status) {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .topbar > .doc-name {
+    display: none;
+  }
+}
+@media (max-width: 1180px) {
+  .topbar .tb-label,
+  .topbar .brand span {
+    display: none;
+  }
 }
 
 /* ---------- buttons */

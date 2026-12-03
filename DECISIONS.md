@@ -582,3 +582,18 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   for amd64 and arm64; pull requests that touch the image only build it.
 - The local helper (MCP, sharing) is not in the image: it must run on the user's computer to
   read their files and reach their network.
+
+## Connecting without a link
+
+- An installed extension is already a running helper, but the editor used to need its pairing
+  link (from the agent's `open_editor`, or printed by `--helper`). Now the editor can ask a
+  running facecast for its token at `/pair`, which answers only requests from the editor
+  address it was set up for (browsers set the Origin header; other websites are refused).
+  The token exists to keep websites out; the editor's own address is who the pairing link
+  gives it to anyway. `--no-pair` (or `FACECAST_NO_PAIR=1`) turns this off, e.g. on computers
+  shared by several accounts.
+- The editor looks only when asked (a button in Agent and Share), and on later visits only if
+  it connected before, because browsers may ask permission before a page reaches this
+  computer. It looks on the ports facecast tries (47621–47630).
+- The top bar keeps every control at its natural width; the project name shrinks first, then
+  button labels give way to their icons and tooltips.

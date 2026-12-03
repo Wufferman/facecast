@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { MCP_SERVER_VERSION } from '../agent/version';
-import { connectAgent, disconnectAgent, parsePairing, useAgent } from '../agent/bridge';
+import { connectAgent, connectToRunning, disconnectAgent, findProblem, parsePairing, useAgent } from '../agent/bridge';
 import { useUI } from '../state/ui';
 import { Icon } from './icons';
 import { downloadBlob } from '../export/download';
@@ -27,6 +27,38 @@ export function Snippet({ text, testId }: { text: string; testId?: string }) {
   );
 }
 
+/**
+ * Connects to facecast already running on this computer (the extension in an AI app, or the
+ * helper), without a link.
+ */
+export function ConnectRunning({ label = 'Connect', testId = 'agent-find' }: { label?: string; testId?: string }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const find = async () => {
+    setBusy(true);
+    setProblem('');
+    try {
+      setProblem(findProblem(await connectToRunning()));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <div className="row">
+        <button className="btn primary" disabled={busy} onClick={() => void find()} data-testid={testId}>
+          <Icon name="plug" /> {busy ? 'Looking…' : label}
+        </button>
+      </div>
+      {problem && (
+        <p className="share-warn small" data-testid={`${testId}-problem`}>
+          {problem}
+        </p>
+      )}
+    </>
+  );
+}
+
 /** Top-bar button: shows whether a local agent is connected and opens the connection panel. */
 export function AgentButton() {
   const status = useAgent((s) => s.status);
@@ -37,7 +69,7 @@ export function AgentButton() {
   return (
     <>
       <button className={`btn agent-btn ${status}`} onClick={() => setOpen(true)} title="Let a local AI agent (an MCP client) work directly in this editor" data-testid="agent-open">
-        <span className="agent-dot" aria-hidden /> <Icon name="plug" /> {label}
+        <span className="agent-dot" aria-hidden /> <Icon name="plug" /> <span className="tb-label tb-status">{label}</span>
         {update && <span className="update-pip" title="A newer facecast MCP server is available" aria-label="update available" />}
       </button>
       {open && <AgentDialog onClose={() => setOpen(false)} />}
@@ -85,7 +117,7 @@ function AgentDialog({ onClose }: { onClose: () => void }) {
             {message && <div className="muted small">{message}</div>}
           </div>
           {status !== 'off' && (
-            <button className="btn" onClick={() => disconnectAgent(status === 'error' ? '' : 'Disconnected.')} data-testid="agent-disconnect">
+            <button className="btn" onClick={() => disconnectAgent(status === 'error' ? '' : 'Disconnected.', true)} data-testid="agent-disconnect">
               {status === 'error' ? 'Dismiss' : 'Disconnect'}
             </button>
           )}
@@ -144,11 +176,15 @@ function AgentDialog({ onClose }: { onClose: () => void }) {
             </section>
             <section className="ai-step">
               <h3>
-                <span className="step-no">2</span> Ask the agent to open facecast
+                <span className="step-no">2</span> Connect this editor
               </h3>
               <p className="small">
-                It calls <code>open_editor</code>, which opens the editor with a one-time pairing link and connects. If your browser asks to allow access to devices on
-                your local network, allow it: the agent runs on this computer. You can also paste the link here:
+                With the agent app open (it starts facecast), connect here; this editor then reconnects by itself on later visits. If your browser asks to allow
+                access to devices on your local network, allow it: facecast runs on this computer.
+              </p>
+              <ConnectRunning label="Connect to facecast on this computer" />
+              <p className="small muted">
+                Or ask the agent to open facecast (<code>open_editor</code>): it opens the editor with a pairing link. You can also paste that link here:
               </p>
               <div className="row">
                 <input className="grow" placeholder="https://…#agent=47621:…" value={link} onChange={(e) => setLink(e.target.value)} data-testid="agent-link" />

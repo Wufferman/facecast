@@ -37,8 +37,8 @@ export function TopBar() {
         <TextInput value={name} onChange={(v) => useDoc.getState().mutate((d) => void (d.name = v || 'Untitled'))} />
       </div>
       <div className="topbar-group">
-        <button className="btn" onClick={() => fileRef.current?.click()} data-testid="open-file">
-          <Icon name="upload" /> Open…
+        <button className="btn" onClick={() => fileRef.current?.click()} title="Open a 3D model, media, a font or a project" data-testid="open-file">
+          <Icon name="upload" /> <span className="tb-label">Open…</span>
         </button>
         <input
           ref={fileRef}
@@ -81,7 +81,7 @@ export function TopBar() {
           <option value="new">Empty project</option>
         </select>
         <button className="btn" onClick={() => saveProject()} title="Save project (.facecast)">
-          <Icon name="download" /> Save
+          <Icon name="download" /> <span className="tb-label">Save</span>
         </button>
       </div>
       <div className="segmented view-mode" role="group" aria-label="Viewport mode">
@@ -107,7 +107,7 @@ export function TopBar() {
         <IconButton icon="redo" title="Redo (Ctrl+Shift+Z)" onClick={redo} disabled={!canRedo} />
         <HistoryButton />
         <button className="btn" onClick={() => set({ aiOpen: true })} title="Let an AI agent design the effects: copy a prompt, paste the answer back" data-testid="ai-open">
-          <Icon name="wand" /> AI setup
+          <Icon name="wand" /> <span className="tb-label">AI setup</span>
         </button>
         <AgentButton />
         <ShareButton />

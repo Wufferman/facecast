@@ -176,8 +176,9 @@ dependencies (Node.js 18+); the editor also offers it as a download under **Agen
      ```json
      { "mcpServers": { "facecast": { "command": "node", "args": ["/path/to/facecast-mcp.mjs"] } } }
      ```
-2. Ask the agent to open facecast. Its `open_editor` tool opens the editor in your browser with a
-   one-time pairing link, and the **Agent** button turns green.
+2. In the editor, open **Agent** and press *Connect to facecast on this computer* (the agent app must be
+   open). Or ask the agent to open facecast: its `open_editor` tool opens the editor with a pairing link.
+   Either way the **Agent** button turns green, and later visits connect by themselves.
 3. Ask for changes, for example *"put a charging animation on the screen, slide the phone into the dock and
    film it with an orbit"*. Every change appears live and is one undo step.
 
@@ -216,8 +217,10 @@ agent is told once, too. The server never downloads or replaces its own code: it
 permissions, so updating it stays your decision.
 
 **How it connects.** The server listens on `127.0.0.1` only, and the editor tab polls it for commands. Every request needs
-the token from the pairing link and must come from the editor's origin (or localhost). Some browsers ask before a
-website may reach your own computer: allow it.
+the token from the pairing link and must come from the editor's origin (or localhost). The editor can also ask a
+running server for the token (*Connect to facecast on this computer*); the server only gives it to the editor
+address it was set up for, and `--no-pair` turns this off. Some browsers ask before a website may reach your own
+computer: allow it.
 
 - **Pair once.** The token and port are kept in `~/.facecast-mcp/pairing.json` (readable only by you). When your agent
   app restarts the server, an editor tab that is already open reconnects by itself within seconds, with no new link.
@@ -235,14 +238,19 @@ moves the pairing file.
 ## Share with people on the same network
 
 Hand work to a colleague without saving and sending files. Each computer runs the small **facecast helper**,
-the same single file as the MCP server ([`mcp/facecast-mcp.mjs`](mcp/facecast-mcp.mjs), Node.js 18+):
+the same single file as the MCP server ([`mcp/facecast-mcp.mjs`](mcp/facecast-mcp.mjs)).
+
+**Installed the facecast extension (`facecast.mcpb`) in your AI app?** Then that is the helper: nothing else to
+install. Keep the app open (it starts facecast), open **Share** and press *Connect to facecast on this computer*.
+The editor finds it and connects without a link, and on later visits connects by itself.
+
+Without an AI app, run the helper on its own (Node.js 18+):
 
 ```bash
 node facecast-mcp.mjs --helper
 ```
 
-It opens the editor with a link that connects it (if facecast already runs in your AI agent app, that works as
-the helper too). Then, under **Share** in the top bar, turn on *Visible on this network*:
+It opens the editor with a link that connects it. Then, under **Share** in the top bar, turn on *Visible on this network*:
 
 - **People nearby** appear by themselves (or add someone by the address their Share dialog shows, on networks
   that block discovery).

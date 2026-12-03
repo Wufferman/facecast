@@ -3,7 +3,7 @@ import { connectAgent, parsePairing, useAgent } from '../agent/bridge';
 import { addPeer, answerOffer, answerRequest, requestFollow, requestTakeover, sendProject, setSharing, stopFollower, stopFollowing, useShare } from '../share/share';
 import { useUI } from '../state/ui';
 import { Icon } from './icons';
-import { Snippet } from './AgentPanel';
+import { ConnectRunning, Snippet } from './AgentPanel';
 
 const SERVER_FILE = 'facecast-mcp.mjs';
 const fail = (e: unknown) => useUI.getState().toast((e as Error).message, 'error');
@@ -23,7 +23,7 @@ export function ShareButton() {
         title="Share with people on the same network: send the project, hand it over, or watch each other work"
         data-testid="share-open"
       >
-        <Icon name="share" /> {label}
+        <Icon name="share" /> <span className="tb-label tb-status">{label}</span>
         {pending > 0 && <span className="share-count">{pending}</span>}
       </button>
       {open && <ShareDialog onClose={() => setOpen(false)} />}
@@ -77,22 +77,29 @@ function ShareDialog({ onClose }: { onClose: () => void }) {
                 again.
               </p>
             ) : (
+              <>
               <section className="ai-step">
                 <h3>
-                  <span className="step-no">1</span> Start the helper on this computer
+                  <span className="step-no">1</span> Installed facecast in your AI app?
                 </h3>
                 <p className="small">
-                  Download{' '}
+                  Then that is the helper already, nothing else to install. Keep the app open (it starts facecast) and connect:
+                </p>
+                <ConnectRunning label="Connect to facecast on this computer" testId="share-find" />
+              </section>
+              <section className="ai-step">
+                <h3>
+                  <span className="step-no">2</span> Or start the helper by itself
+                </h3>
+                <p className="small">
+                  No AI app? Get facecast.mcpb under <b>Agent</b> and install it in one, or download{' '}
                   <a href={serverUrl} download={SERVER_FILE}>
                     {SERVER_FILE}
                   </a>{' '}
                   (one file, needs Node.js 18 or newer) and run:
                 </p>
                 <Snippet text={`node ${SERVER_FILE} --helper`} />
-                <p className="small muted">
-                  It opens this editor with a link that connects it. If facecast already runs in your AI agent app, that works as the helper too: connect it
-                  under <b>Agent</b>.
-                </p>
+                <p className="small muted">It opens this editor with a link that connects it; later visits connect by themselves.</p>
                 <div className="row">
                   <input className="grow" placeholder="…or paste the link it printed" value={link} onChange={(e) => setLink(e.target.value)} />
                   <button className="btn primary" disabled={!pairing} onClick={() => pairing && void connectAgent(pairing.port, pairing.token)}>
@@ -100,6 +107,7 @@ function ShareDialog({ onClose }: { onClose: () => void }) {
                   </button>
                 </div>
               </section>
+              </>
             )}
           </>
         )}

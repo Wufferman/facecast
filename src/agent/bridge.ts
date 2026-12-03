@@ -44,6 +44,69 @@ export function parsePairing(text: string): { port: number; token: string } | nu
   return m ? { port: Number(m[1]), token: m[2] } : null;
 }
 
+/** Ports facecast-mcp tries, in order (it moves on when one is taken). */
+const PORTS = Array.from({ length: 10 }, (_, i) => 47621 + i);
+const AUTO_KEY = 'facecast.agent.auto';
+
+export type FindResult = { found: true; mode: 'mcp' | 'helper' } | { found: false; reason: 'none' | 'old' | 'other-editor' | 'no-pair'; editor?: string };
+
+/**
+ * Finds facecast running on this computer (the extension installed in an AI app, or the
+ * helper) and connects to it, without a link. The first time, the browser may ask to allow
+ * this page to reach this computer. Remembered, so later visits connect by themselves.
+ */
+export async function connectToRunning(): Promise<FindResult> {
+  const probe = async (port: number) => {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 2500);
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/pair`, { signal: ctrl.signal });
+      const body = await res.json().catch(() => ({}));
+      if (res.ok && typeof body.token === 'string') return { port: Number(body.port) || port, token: body.token as string, mode: body.mode === 'helper' ? ('helper' as const) : ('mcp' as const) };
+      if (body.editor) return { reason: 'other-editor' as const, editor: String(body.editor) };
+      if (/no-pair/.test(String(body.error))) return { reason: 'no-pair' as const };
+      // Servers before 0.6.0 answer every request without a token with "bad token".
+      if (res.status === 403) return { reason: 'old' as const };
+      return null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(t);
+    }
+  };
+  const results = await Promise.all(PORTS.map(probe));
+  const hit = results.find((r): r is { port: number; token: string; mode: 'mcp' | 'helper' } => !!r && 'token' in r);
+  if (hit) {
+    try {
+      localStorage.setItem(AUTO_KEY, '1');
+    } catch {
+      // ignore
+    }
+    void connectAgent(hit.port, hit.token);
+    return { found: true, mode: hit.mode };
+  }
+  const other = results.find((r) => r && 'reason' in r && r.reason === 'other-editor') as { editor?: string } | undefined;
+  if (other) return { found: false, reason: 'other-editor', editor: other.editor };
+  if (results.some((r) => r && 'reason' in r && r.reason === 'no-pair')) return { found: false, reason: 'no-pair' };
+  if (results.some((r) => r && 'reason' in r && r.reason === 'old')) return { found: false, reason: 'old' };
+  return { found: false, reason: 'none' };
+}
+
+/** What to tell the user when connectToRunning found nothing usable. */
+export function findProblem(r: FindResult): string {
+  if (r.found) return '';
+  switch (r.reason) {
+    case 'old':
+      return 'facecast is running on this computer, but it is too old to connect by itself. Update it: download facecast.mcpb under Agent and install it again (or use its link).';
+    case 'other-editor':
+      return `facecast is running on this computer, but it was set up for ${r.editor}. Open that editor, or make a new facecast.mcpb for this one under Agent.`;
+    case 'no-pair':
+      return 'facecast is running with --no-pair: connect with the link it printed.';
+    default:
+      return 'facecast isn\'t running on this computer. Open the AI app that has the facecast extension (it starts facecast), or start the helper, then try again.';
+  }
+}
+
 /** Connects when the page was opened with a pairing link, or reconnects after a reload. */
 export function initAgentFromUrl() {
   // A pairing link opened in a tab that already shows the editor only changes the hash.
@@ -64,13 +127,31 @@ export function initAgentFromUrl() {
     }
   }
   if (pairing) void connectAgent(pairing.port, pairing.token);
+  else {
+    // Connected by itself before: look again (quietly; nothing happens if facecast isn't running).
+    let auto: boolean;
+    try {
+      auto = localStorage.getItem(AUTO_KEY) === '1';
+    } catch {
+      auto = false;
+    }
+    if (auto) {
+      void connectToRunning();
+      // Facecast starts with the AI app: keep looking while not connected.
+      setInterval(() => {
+        if (useAgent.getState().status === 'off' && localStorage.getItem(AUTO_KEY) === '1') void connectToRunning();
+      }, 30_000);
+    }
+  }
 }
 
-export function disconnectAgent(message = '') {
+export function disconnectAgent(message = '', forget = false) {
   session?.abort.abort();
   session = null;
   try {
     sessionStorage.removeItem(KEY);
+    // Disconnecting by hand: don't connect by itself next time.
+    if (forget) localStorage.removeItem(AUTO_KEY);
   } catch {
     // ignore
   }
@@ -114,6 +195,12 @@ export async function connectAgent(port: number, token: string) {
         hello = false;
         failures = 0;
         const serverVersion = typeof info.version === 'string' ? info.version : '0.1.0';
+        // Connected once: on later visits, look for facecast on this computer by itself.
+        try {
+          localStorage.setItem(AUTO_KEY, '1');
+        } catch {
+          // ignore
+        }
         const updateAvailable = isNewer(MCP_SERVER_VERSION, serverVersion);
         // Servers from 0.4.0 take this editor's tool list, so tools stay current without a reinstall.
         if (s.features.has('catalog')) await sendTools(base, q, s.abort.signal);
