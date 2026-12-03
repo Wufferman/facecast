@@ -452,3 +452,19 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   timeout, so a long export only times out when the editor goes silent.
 - Results also go out as `structuredContent` (protocol 2025-06-18 and later), with compact
   JSON in the text for older clients; tools carry titles and read-only/destructive hints.
+
+## Assistant changes merge with the user's edits
+
+- Assistants (agents, or an AI chat answer pasted into the AI dialog) tend to send back the whole
+  setup they were shown. Applied as is, that undoes anything the user changed in the editor
+  in the meantime. So a whole setup is rebased (`src/core/setupMerge.ts`): the patch from what
+  the assistant saw to what it sent, merged by name into the current project. Fields both
+  changed take the assistant's (newer, explicit) value and are reported as conflicts; edits to
+  items the user removed or renamed are skipped and reported.
+- The editor tracks what the agent knows (its last full read plus the effect of its own
+  commands), so no revision numbers have to round-trip through the agent. `replace: true`
+  opts out.
+- Each command result lists what the user changed since the agent's previous command, so the
+  agent can take it into account in its next steps.
+- In a patch, `null` removes an item from a named list; for any other field it sets null
+  (as the setup format uses null for "none"), it no longer deletes the field.

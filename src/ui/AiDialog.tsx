@@ -3,6 +3,8 @@ import { useUI } from '../state/ui';
 import { useDoc } from '../state/store';
 import { engine } from '../three/engine';
 import { applySetup, buildPrompt, docToSetup, parseSetupText, type ApplyResult } from '../core/setup';
+import { rebaseSetup } from '../core/setupMerge';
+import type { Doc } from '../types';
 import { modelInfo, targetResolver } from '../three/aiSetup';
 import { downloadBlob } from '../export/download';
 import { slug } from '../actions';
@@ -40,6 +42,13 @@ const EXAMPLES = [
   'Make everything feel premium: subtle glow, slower animations, a charging pulse on the button after 4 seconds.',
 ];
 
+/**
+ * The setup the AI was given (when the prompt or setup was copied). Its answer is applied as
+ * changes against this, so edits made in the editor while the AI was working are kept.
+ */
+let sentSetup: unknown = null;
+const remember = (doc: Doc) => (sentSetup = docToSetup(doc));
+
 export default function AiDialog() {
   const open = useUI((s) => s.aiOpen);
   const set = useUI((s) => s.set);
@@ -50,6 +59,7 @@ export default function AiDialog() {
   const [result, setResult] = useState<ApplyResult | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [merge, setMerge] = useState<{ kept: string[]; conflicts: string[] } | null>(null);
 
   const prompt = useMemo(() => (open && engine.model ? buildPrompt(doc, modelInfo(engine, doc), request) : ''), [open, doc, request]);
   if (!open) return null;
@@ -67,7 +77,19 @@ export default function AiDialog() {
   const check = (text = answer) => {
     const parsed = parseSetupText(text);
     setParseError(parsed.error);
-    setResult(parsed.setup ? applySetup(useDoc.getState().doc, parsed.setup, targetResolver(engine)) : null);
+    setMerge(null);
+    if (!parsed.setup) return setResult(null);
+    const current = useDoc.getState().doc;
+    let setup = parsed.setup;
+    if (sentSetup) {
+      // Keep what was changed in the editor since the prompt was copied.
+      const r = rebaseSetup(sentSetup, setup, docToSetup(current) as unknown as Record<string, unknown>);
+      if (r.userChanges.length) {
+        setup = r.setup as unknown as typeof setup;
+        setMerge({ kept: r.userChanges, conflicts: r.conflicts });
+      }
+    }
+    setResult(applySetup(current, setup, targetResolver(engine)));
   };
 
   const apply = () => {
@@ -82,6 +104,8 @@ export default function AiDialog() {
     toast('AI setup applied — press Ctrl+Z to undo', 'success');
     setAnswer('');
     setResult(null);
+    setMerge(null);
+    sentSetup = null;
     close();
   };
 
@@ -134,6 +158,7 @@ export default function AiDialog() {
               disabled={!prompt}
               onClick={async () => {
                 const ok = await copy(prompt);
+                if (ok) remember(useDoc.getState().doc);
                 setCopied(ok);
                 toast(ok ? 'Prompt copied — paste it into your AI chat' : 'Could not copy; use Download instead', ok ? 'success' : 'error');
                 setTimeout(() => setCopied(false), 2500);
@@ -141,10 +166,10 @@ export default function AiDialog() {
             >
               <Icon name="copy" /> {copied ? 'Copied!' : 'Copy prompt'}
             </button>
-            <button className="btn" disabled={!prompt} onClick={() => downloadBlob(new Blob([prompt], { type: 'text/markdown' }), `${slug(doc.name)}-ai-prompt.md`)}>
+            <button className="btn" disabled={!prompt} onClick={() => remember(useDoc.getState().doc) && downloadBlob(new Blob([prompt], { type: 'text/markdown' }), `${slug(doc.name)}-ai-prompt.md`)}>
               <Icon name="download" /> Download .md
             </button>
-            <button className="btn" onClick={() => copy(JSON.stringify(docToSetup(doc), null, 1)).then((ok) => ok && toast('Setup JSON copied', 'success'))} title="Only the current setup as JSON, without instructions">
+            <button className="btn" onClick={() => copy(JSON.stringify(docToSetup(doc), null, 1)).then((ok) => ok && (remember(useDoc.getState().doc), toast('Setup JSON copied', 'success')))} title="Only the current setup as JSON, without instructions">
               Copy setup JSON
             </button>
             <span className="muted small">{sizeKb} KB · {engine.meshes.length} model parts described</span>
@@ -199,6 +224,25 @@ export default function AiDialog() {
                 <div className="ai-msg ok">
                   <b>Ready to apply:</b>
                   <ul>{result.summary.map((s, i) => <li key={i}>{s}</li>)}</ul>
+                </div>
+              )}
+              {merge && (
+                <div className="ai-msg ok" data-testid="ai-kept">
+                  <b>
+                    Keeps {merge.kept.length} change{merge.kept.length === 1 ? '' : 's'} you made in the editor since copying the prompt
+                  </b>
+                  <ul>
+                    {merge.kept.slice(0, 8).map((k, i) => (
+                      <li key={i}>{k}</li>
+                    ))}
+                    {merge.kept.length > 8 && <li>…and {merge.kept.length - 8} more</li>}
+                  </ul>
+                  {merge.conflicts.length > 0 && (
+                    <span className="small">
+                      Also changed by the AI (its version is used): {merge.conflicts.slice(0, 5).join('; ')}
+                      {merge.conflicts.length > 5 ? '…' : ''}
+                    </span>
+                  )}
                 </div>
               )}
               {result.warnings.length > 0 && (

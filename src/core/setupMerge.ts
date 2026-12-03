@@ -1,0 +1,157 @@
+/**
+ * Merging setups without losing anyone's work. An assistant (a connected agent, or an AI chat
+ * answer pasted into the AI dialog) usually sends back a whole setup, based on the project as
+ * it was when it read it. If the user edited the project in the meantime, applying that setup
+ * as is would undo those edits. Instead we work out what the assistant changed compared with
+ * what it saw, and apply only that on top of the current project.
+ *
+ * Lists of named things (surfaces, layers, objects, scenes) are matched by name, so a patch is
+ * an object keyed by name: {"surfaces": {"Screen": {"layers": {"Title": {"opacity": 0.5}}}}}.
+ * In such a list null removes the item and "$order" gives the new order of the names.
+ */
+
+type Json = unknown;
+type Obj = Record<string, Json>;
+
+const isObj = (v: Json): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
+const isNamed = (v: Json): v is Obj[] => Array.isArray(v) && v.every((x) => isObj(x) && typeof x.name === 'string');
+const key = (name: unknown) => String(name).toLowerCase();
+
+export function deepEqual(a: Json, b: Json): boolean {
+  if (a === b) return true;
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 1e-9;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((x, i) => deepEqual(x, b[i]));
+  }
+  if (isObj(a) && isObj(b)) {
+    const ka = Object.keys(a).filter((k) => a[k] !== undefined);
+    const kb = Object.keys(b).filter((k) => b[k] !== undefined);
+    return ka.length === kb.length && ka.every((k) => deepEqual(a[k], b[k]));
+  }
+  return false;
+}
+
+/** Applies a patch: objects merge, named lists merge by name, anything else is replaced. */
+export function mergeNamed(base: Json, patch: Json): Json {
+  if (!isObj(patch)) return patch;
+  if (isNamed(base)) {
+    const out = [...base];
+    for (const [name, v] of Object.entries(patch)) {
+      if (name === '$order') continue;
+      const i = out.findIndex((x) => key(x.name) === key(name));
+      if (v === null) {
+        if (i >= 0) out.splice(i, 1);
+      } else if (i >= 0) out[i] = mergeNamed(out[i], v) as Obj;
+      else out.push({ name, ...(isObj(v) ? v : {}) });
+    }
+    const order = patch.$order;
+    if (!Array.isArray(order)) return out;
+    // Named items take the given order; others stay where they were.
+    const rank = new Map(order.map((n, i) => [key(n), i]));
+    const ranked = out.filter((x) => rank.has(key(x.name))).sort((a, b) => rank.get(key(a.name))! - rank.get(key(b.name))!);
+    const result: Obj[] = [];
+    let r = 0;
+    for (const x of out) result.push(rank.has(key(x.name)) ? ranked[r++] : x);
+    return result;
+  }
+  const out: Obj = isObj(base) ? { ...base } : {};
+  for (const [k, v] of Object.entries(patch)) out[k] = v === null ? null : mergeNamed(out[k], v);
+  return out;
+}
+
+const SAME = Symbol('same');
+
+function diff(base: Json, next: Json): Json | typeof SAME {
+  if (deepEqual(base, next)) return SAME;
+  if (Array.isArray(base) && Array.isArray(next) && isNamed(base) && isNamed(next) && (base.length || next.length)) {
+    const out: Obj = {};
+    for (const item of next) {
+      const b = base.find((x) => key(x.name) === key(item.name));
+      if (!b) out[item.name as string] = item;
+      else {
+        const d = diff(b, item);
+        if (d !== SAME) out[item.name as string] = d;
+      }
+    }
+    for (const b of base) if (!next.some((x) => key(x.name) === key(b.name))) out[b.name as string] = null;
+    const common = (list: Obj[], other: Obj[]) => list.map((x) => key(x.name)).filter((n) => other.some((y) => key(y.name) === n));
+    if (!deepEqual(common(base, next), common(next, base))) out.$order = next.map((x) => x.name);
+    return Object.keys(out).length ? out : SAME;
+  }
+  if (isObj(base) && isObj(next)) {
+    // Fields left out are kept: only what is given can change.
+    const out: Obj = {};
+    for (const [k, v] of Object.entries(next)) {
+      const d = diff(base[k], v);
+      if (d !== SAME) out[k] = d;
+    }
+    return Object.keys(out).length ? out : SAME;
+  }
+  return next;
+}
+
+/** The changes from `base` to `next` as a patch (null when nothing changed). */
+export function diffSetup(base: Json, next: Json): Obj | null {
+  const d = diff(base, next);
+  return d === SAME || !isObj(d) ? null : d;
+}
+
+/** Readable paths of what a patch changes: "surfaces › Screen › layers › Title › opacity". */
+export function changedPaths(patch: Json, prefix: string[] = [], out: string[] = []): string[] {
+  if (!isObj(patch)) {
+    out.push(prefix.join(' › ') + (patch === null ? ' (removed)' : ''));
+    return out;
+  }
+  for (const [k, v] of Object.entries(patch)) {
+    if (k === '$order') out.push([...prefix, '(order)'].join(' › '));
+    else if (isObj(v) && prefix.length < 6) changedPaths(v, [...prefix, k], out);
+    else out.push([...prefix, k].join(' › ') + (v === null ? ' (removed)' : ''));
+  }
+  return out;
+}
+
+export interface Rebased {
+  /** The setup to apply: the current project plus the assistant's own changes. */
+  setup: Obj;
+  /** The assistant's changes, as a patch. */
+  patch: Obj | null;
+  /** What the user changed since the assistant looked (kept). */
+  userChanges: string[];
+  /** Fields both changed; the assistant's newer request wins. */
+  conflicts: string[];
+}
+
+/**
+ * `seen` is the setup the assistant based its answer on, `theirs` its answer, `current` the
+ * project now (all in the facecast-setup shape).
+ */
+export function rebaseSetup(seen: Json, theirs: Json, current: Obj): Rebased {
+  const patch = diffSetup(seen, theirs);
+  const user = diffSetup(seen, current);
+  const mine = new Set(patch ? changedPaths(patch) : []);
+  const userChanges = user ? changedPaths(user) : [];
+  const conflicts = userChanges.filter((p) => mine.has(p));
+  if (patch) prune(patch, seen, current, [], conflicts);
+  return { setup: (patch ? mergeNamed(current, patch) : current) as Obj, patch, userChanges, conflicts };
+}
+
+/**
+ * Edits to an item the user has since removed or renamed can't be applied (they are only part
+ * of the item): drop them and report a conflict. New items are kept.
+ */
+function prune(patch: Obj, seen: Json, current: Json, path: string[], conflicts: string[]) {
+  for (const [k, v] of Object.entries(patch)) {
+    if (k === '$order' || !isObj(v)) continue;
+    if (isNamed(seen) && isNamed(current)) {
+      const wasThere = seen.some((x) => key(x.name) === key(k));
+      const cur = current.find((x) => key(x.name) === key(k));
+      if (wasThere && !cur) {
+        delete patch[k];
+        conflicts.push(`${[...path, k].join(' › ')} (removed or renamed in the editor; the assistant's edits to it were skipped)`);
+        continue;
+      }
+      if (wasThere && cur) prune(v, seen.find((x) => key(x.name) === key(k)), cur, [...path, k], conflicts);
+    } else if (isObj(seen) && isObj(current)) prune(v, seen[k], current[k], [...path, k], conflicts);
+  }
+}

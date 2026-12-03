@@ -162,6 +162,13 @@ dependencies (Node.js 18+); the editor also offers it as a download under **Agen
 3. Ask for changes, for example *"put a charging animation on the screen, slide the phone into the dock and
    film it with an orbit"*. Every change appears live and is one undo step.
 
+**You and the agent can both work in the editor.** Between prompts, change anything by hand: the agent's next
+changes are applied *on top of* your edits instead of replacing the project with the version it last read. When it
+sends a whole setup, facecast applies only what the agent changed compared with what it saw, keeps everything you
+changed meanwhile (reported back as `kept_user_changes`), and lists fields you both changed as `conflicts`. Every
+command also tells the agent what you edited since its last one, so it builds on your work. The AI dialog's
+copy-and-paste flow does the same: edits made after copying the prompt are kept when you apply the answer.
+
 | Tool | What the agent can do |
 | --- | --- |
 | `get_scene`, `get_setup_reference` | Read the project as `facecast-setup` JSON (or a quick summary), the model's parts (filterable by name), the selection, the editor view and the format reference |

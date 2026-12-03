@@ -12,6 +12,8 @@ import { objectTransformAt } from '../three/sceneObject';
 import type { SampleId } from '../types';
 import type { CameraMoveKind } from '../core/cameraMoves';
 import type { InsertDirection, InsertStyle } from '../core/insertion';
+import { changedPaths, diffSetup, mergeNamed, rebaseSetup } from '../core/setupMerge';
+import type { Doc } from '../types';
 
 type Params = Record<string, unknown>;
 /** Reports progress of a long command to the agent (done of total, optional message). */
@@ -78,29 +80,6 @@ async function modelParts() {
   return partsCache.meshes as ReturnType<typeof modelInfo> | null;
 }
 
-/** Name-addressed merge: arrays of named items take an object keyed by name; null removes. */
-function mergeNamed(base: unknown, patch: unknown): unknown {
-  if (patch === null || typeof patch !== 'object') return patch;
-  if (Array.isArray(patch)) return patch;
-  if (Array.isArray(base) && base.every((x) => x && typeof x === 'object' && 'name' in x)) {
-    const out = [...base] as Record<string, unknown>[];
-    for (const [name, v] of Object.entries(patch as Record<string, unknown>)) {
-      const i = out.findIndex((x) => String(x.name).toLowerCase() === name.toLowerCase());
-      if (v === null) {
-        if (i >= 0) out.splice(i, 1);
-      } else if (i >= 0) out[i] = mergeNamed(out[i], v) as Record<string, unknown>;
-      else out.push({ name, ...(v as Record<string, unknown>) });
-    }
-    return out;
-  }
-  const out: Record<string, unknown> = base && typeof base === 'object' && !Array.isArray(base) ? { ...(base as Record<string, unknown>) } : {};
-  for (const [k, v] of Object.entries(patch as Record<string, unknown>)) {
-    if (v === null) delete out[k];
-    else out[k] = mergeNamed(out[k], v);
-  }
-  return out;
-}
-
 /** Image bytes (sent to the agent raw, or base64 by the bridge for older servers). */
 function encodeImage(canvas: HTMLCanvasElement, png: boolean): Promise<{ data: Uint8Array; mime: string }> {
   const mime = png ? 'image/png' : 'image/jpeg';
@@ -112,6 +91,19 @@ function encodeImage(canvas: HTMLCanvasElement, png: boolean): Promise<{ data: U
     ),
   );
 }
+
+/**
+ * What the agent knows of the project: the setup it last read, plus its own changes since.
+ * Whole setups it sends are applied as changes against this, so edits the user makes in the
+ * editor between prompts are kept instead of being overwritten.
+ */
+let agentView: Record<string, unknown> | null = null;
+/** True when the running command already updated agentView itself. */
+let viewHandled = false;
+/** The project right after the agent's last command (to notice the user's edits). */
+let lastAgentDoc: Doc | null = null;
+
+const toSetup = async (doc: Doc) => (await import('../core/setup')).docToSetup(doc) as unknown as Record<string, unknown>;
 
 const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>> = {
   async get_scene(p) {
@@ -143,7 +135,11 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
         scenes: doc.scenes.map((s) => ({ name: s.name, start: s.start, end: s.end })),
         cameraKeys: doc.cameraKeys.length,
       };
-    } else result.setup = docToSetup(doc);
+    } else {
+      result.setup = docToSetup(doc);
+      agentView = structuredClone(result.setup) as Record<string, unknown>;
+      viewHandled = true;
+    }
     if (p.parts !== false && p.detail !== 'summary') {
       const info = await modelParts();
       if (info && typeof p.parts === 'string' && p.parts) {
@@ -168,9 +164,21 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
       setup = parsed.setup as unknown as Record<string, unknown>;
     }
     const doc = useDoc.getState().doc;
+    const current = docToSetup(doc) as unknown as Record<string, unknown>;
     let full = { format: SETUP_FORMAT, version: 1, ...setup } as Record<string, unknown>;
-    if (p.patch) full = { ...(mergeNamed(docToSetup(doc), setup) as Record<string, unknown>), format: SETUP_FORMAT, version: 1 };
-    else if (!Array.isArray(full.surfaces)) full.surfaces = docToSetup(doc).surfaces;
+    let kept: string[] = [];
+    let conflicts: string[] = [];
+    let agentPatch: Record<string, unknown> | null = null;
+    if (p.patch) full = { ...(mergeNamed(current, setup) as Record<string, unknown>), format: SETUP_FORMAT, version: 1 };
+    else if (agentView && p.replace !== true) {
+      // A whole setup, based on what the agent saw: apply only what it changed, on top of the
+      // project as it is now (with whatever the user did in the editor meanwhile).
+      const r = rebaseSetup(agentView, full, current);
+      full = { ...r.setup, format: SETUP_FORMAT, version: 1 };
+      kept = r.userChanges;
+      conflicts = r.conflicts;
+      agentPatch = r.patch;
+    } else if (!Array.isArray(full.surfaces)) full.surfaces = current.surfaces;
     const r = applySetup(doc, full as never, targetResolver(engine));
     const applied = !r.errors.length && !p.dry_run;
     if (applied) {
@@ -179,8 +187,21 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
       const sel = useUI.getState().selectedSurfaceId;
       if (sel && !next.surfaces.some((s) => s.id === sel)) useUI.getState().selectSurface(next.surfaces[0]?.id ?? null);
       toast(r.summary[0] ?? 'applied a setup');
+      if (agentView && agentPatch) {
+        agentView = mergeNamed(agentView, agentPatch) as Record<string, unknown>;
+        viewHandled = true;
+      }
     }
-    return { result: { applied, summary: r.summary, errors: r.errors, adjusted: r.warnings }, note: r.errors.length ? `${r.errors.length} errors` : r.summary.slice(0, 2).join('; ') };
+    return {
+      result: {
+        applied,
+        summary: r.summary,
+        errors: r.errors,
+        adjusted: r.warnings,
+        ...(kept.length ? { kept_user_changes: kept.slice(0, 40) } : {}),
+        ...(conflicts.length ? { conflicts } : {}),
+      },
+      note: r.errors.length ? `${r.errors.length} errors` : r.summary.slice(0, 2).join('; ') };
   },
 
   async render_frame(p, progress) {
@@ -408,5 +429,25 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
 export async function runAgentCommand(method: string, params: Params, progress?: Progress): Promise<Out> {
   const h = handlers[method];
   if (!h) throw new Error(`Unknown command "${method}" — update facecast-mcp to match this editor.`);
-  return h(params, progress);
+  const before = useDoc.getState().doc;
+  // What the user changed in the editor since the agent's last command: reported, so the
+  // agent builds on it rather than undoing it.
+  let userEdits: string[] = [];
+  if (lastAgentDoc && before !== lastAgentDoc) {
+    const d = diffSetup(await toSetup(lastAgentDoc), await toSetup(before));
+    if (d) userEdits = changedPaths(d);
+  }
+  viewHandled = false;
+  const out = await h(params, progress);
+  const after = useDoc.getState().doc;
+  // The agent knows the effect of its own commands.
+  if (!viewHandled && agentView && after !== before) {
+    const d = diffSetup(await toSetup(before), await toSetup(after));
+    if (d) agentView = mergeNamed(agentView, d) as Record<string, unknown>;
+  }
+  lastAgentDoc = after;
+  if (userEdits.length && out.result && typeof out.result === 'object' && !Array.isArray(out.result)) {
+    out.result = { ...(out.result as Record<string, unknown>), user_edits_since_last_command: userEdits.slice(0, 40) };
+  }
+  return out;
 }

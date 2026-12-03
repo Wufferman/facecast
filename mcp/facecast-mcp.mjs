@@ -400,17 +400,19 @@ const TOOLS = [
     name: 'apply_setup',
     description:
       'Applies a facecast-setup (JSON object) to the open project as one undo step — the same format get_scene returns. Fields you leave out are kept; if "surfaces" is left out the existing surfaces stay. Returns a summary, errors (nothing applied) and automatic adjustments. Use dry_run to only check.\n' +
-      'patch: true sends only the changes, merged into the current setup. Lists of named things (surfaces, layers, objects, scenes) take an object keyed by name: {"surfaces": {"Screen": {"layers": {"Title": {"text": "Hello"}, "Old glow": null, "New ring": {"kind": "ring", ...}}}}} updates Title, removes "Old glow" and adds "New ring". null removes any field. Much shorter and faster than resending the whole setup.',
+      'The user may edit the project in the editor between your calls. A whole setup is therefore applied as the changes you made compared with what you last read (get_scene), on top of the project as it is now: their edits are kept (listed in kept_user_changes) and fields you both changed are listed in conflicts. replace: true applies your setup exactly instead.\n' +
+      'patch: true sends only the changes, merged into the current setup. Lists of named things (surfaces, layers, objects, scenes) take an object keyed by name: {"surfaces": {"Screen": {"layers": {"Title": {"text": "Hello"}, "Old glow": null, "New ring": {"kind": "ring", ...}}}}} updates Title, removes "Old glow" and adds "New ring". In those lists null removes the item; elsewhere null sets the field to none. Much shorter and faster than resending the whole setup.',
     inputSchema: {
       type: 'object',
       properties: {
         setup: { type: 'object', description: 'facecast-setup object, or with patch the changes only.' },
         patch: { type: 'boolean' },
+        replace: { type: 'boolean', description: 'Apply the setup exactly, discarding edits the user made since you read it.' },
         dry_run: { type: 'boolean' },
       },
       required: ['setup'],
     },
-    run: async ({ setup, patch, dry_run }) => text(await call('apply_setup', { setup, patch: !!patch, dry_run: !!dry_run })),
+    run: async ({ setup, patch, replace, dry_run }) => text(await call('apply_setup', { setup, patch: !!patch, replace: !!replace, dry_run: !!dry_run })),
   },
   {
     name: 'render_frame',
@@ -656,7 +658,7 @@ for (const t of TOOLS) {
 const INSTRUCTIONS = `facecast puts live visuals on the faces of 3D models (screens, LEDs, light rings) and animates objects and the camera.
 Workflow: open_editor (if not connected) → get_scene → get_setup_reference → apply_setup / set_object / animate_insertion / camera_move → render_frame to check → save_project, export_html or export_video.
 Work fast: edit with apply_setup patch:true (only the changes, addressed by name), check state with get_scene detail:"summary", check motion with one render_frame using times (a contact sheet), and chain steps with batch.
-Every change is one undo step in the editor, and the user sees it live. Keep existing surfaces unless asked; target mesh names from the parts table in get_scene.`;
+Every change is one undo step in the editor, and the user sees it live. The user can edit in the editor between your calls: results then list user_edits_since_last_command — build on those edits, never undo them unless asked. Keep existing surfaces unless asked; target mesh names from the parts table in get_scene.`;
 
 // ---------------------------------------------------------------- MCP over stdio (JSON-RPC, one message per line)
 function reply(id, result, error) {

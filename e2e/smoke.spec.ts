@@ -971,3 +971,69 @@ test('the agent connection survives a server restart, reports progress and sends
     await mcp.stop();
   }
 });
+
+test("edits made in the editor between an agent's calls are kept", async ({ page, baseURL }) => {
+  const errors = await openApp(page);
+  const mcp = startMcp(baseURL!);
+  try {
+    await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    const link = /(http\S+#agent=\d+:\S+)/.exec((await mcp.tool('open_editor', { launch: false, wait_seconds: 0.2 })).content[0].text)![1];
+    await page.goto(link);
+    await expect(page.getByTestId('agent-open')).toContainText('Agent connected');
+    await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+
+    // The agent reads the project…
+    const seen = JSON.parse((await mcp.tool('get_scene', { parts: false })).content[0].text).setup;
+    // …the user edits it in the editor: a longer timeline and a hidden surface…
+    await page.evaluate(() =>
+      (window as any).__facecast.store.getState().mutate((d: any) => {
+        d.timeline.duration = 9;
+        d.surfaces[1].visible = false;
+      }),
+    );
+    // …and the agent answers with a whole setup, based on what it read: a new look for the background.
+    const theirs = structuredClone(seen);
+    theirs.scene.color = '#224466';
+    const applied = (await mcp.tool('apply_setup', { setup: theirs })).structuredContent;
+    expect(applied.applied).toBe(true);
+    expect(applied.kept_user_changes.join('\n')).toContain('timeline › duration');
+    const doc = await page.evaluate(() => (window as any).__facecast.doc());
+    expect(doc.scene.color).toBe('#224466');
+    expect(doc.timeline.duration).toBe(9);
+    expect(doc.surfaces[1].visible).toBe(false);
+
+    // The next command tells the agent what the user changed in the meantime.
+    await page.evaluate(() => (window as any).__facecast.store.getState().mutate((d: any) => void (d.surfaces[0].name = 'Big screen')));
+    const next = (await mcp.tool('get_scene', { detail: 'summary' })).structuredContent;
+    expect(next.user_edits_since_last_command.join('\n')).toContain('Big screen');
+
+    // replace: true applies a setup exactly.
+    const exact = (await mcp.tool('apply_setup', { setup: { timeline: { duration: 5 } }, replace: true })).structuredContent;
+    expect(exact.applied).toBe(true);
+    expect(await page.evaluate(() => (window as any).__facecast.doc().timeline.duration)).toBe(5);
+    expect(errors).toEqual([]);
+  } finally {
+    await mcp.stop();
+  }
+});
+
+test('AI setup keeps edits made in the editor after the prompt was copied', async ({ page }) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await openApp(page);
+  await page.getByTestId('ai-open').click();
+  await page.getByTestId('ai-request').fill('Make the LED red');
+  await page.locator('.ai-preview summary').click();
+  const prompt = (await page.locator('.ai-preview pre').textContent())!;
+  await page.getByTestId('ai-copy').click();
+  // While the AI works, the user lengthens the timeline in the editor.
+  await page.evaluate(() => (window as any).__facecast.store.getState().mutate((d: any) => void (d.timeline.duration = 11)));
+  const answer = JSON.parse(/## Current setup\n```json\n([\s\S]*?)\n```/.exec(prompt)![1]);
+  answer.surfaces.find((s: any) => s.name === 'Power LED').layers = [{ name: 'Red', kind: 'solid', params: { color: '#ff0000' } }];
+  await page.getByTestId('ai-answer').fill('```json\n' + JSON.stringify(answer) + '\n```');
+  await page.getByTestId('ai-check').click();
+  await expect(page.getByTestId('ai-kept')).toContainText('timeline › duration');
+  await page.getByTestId('ai-apply').click();
+  const doc = await page.evaluate(() => (window as any).__facecast.doc());
+  expect(doc.timeline.duration).toBe(11);
+  expect(doc.surfaces.find((s: any) => s.name === 'Power LED').layers[0].params.color).toBe('#ff0000');
+});
