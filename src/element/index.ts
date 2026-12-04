@@ -237,7 +237,8 @@ export class FacecastViewerElement extends HTMLElement {
     // On screen: play and render. Viewers just outside it would otherwise take turns with
     // the ones in view for nothing.
     this.screenObserver = new IntersectionObserver((entries) => {
-      const v = entries.some((e) => e.isIntersecting);
+      // A viewer that only touches the edge of the screen counts as intersecting: it needs pixels.
+      const v = entries.some((e) => e.isIntersecting && e.intersectionRect.width * e.intersectionRect.height > 0);
       if (v === this.visible) return;
       this.visible = v;
       this.dispatch('model-visibility', { visible: v && !!this.doc });

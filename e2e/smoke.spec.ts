@@ -1576,7 +1576,7 @@ test('viewers on one page take turns: only those on screen render, spread over d
       counts: Object.fromEntries(counts),
     };
   });
-  expect(r.offScreenRunning).toBe(0);
+  expect(r.offScreenRunning, JSON.stringify(r)).toBe(0);
   expect(r.running.length, JSON.stringify(r)).toBeGreaterThanOrEqual(2);
   // At most half of the running viewers draw on the same display frame...
   expect(r.maxPerFrame).toBeLessThanOrEqual(Math.ceil(r.running.length / 2));
