@@ -1516,17 +1516,18 @@ test('surface layers drawn straight onto the surface look the same as through th
           };
           const a = px(true);
           const b = px(false);
-          let sum = 0;
-          for (let k = 0; k < a.length; k++) sum += Math.abs(a[k] - b[k]);
-          const diff = sum / a.length;
+          // Share of channel values that clearly differ: compositing a faint glow in one step
+          // instead of two only rounds differently (a level or two), a misplaced layer differs a lot.
+          let off = 0;
+          for (let k = 0; k < a.length; k++) if (Math.abs(a[k] - b[k]) > 8) off++;
+          const diff = off / a.length;
           if (diff > worst.diff) worst = { diff, at: `${s.name} @ ${t.toFixed(2)}s` };
         }
       }
       api.compositorDirect(true);
       return worst;
     });
-    // Mean per-channel difference out of 255: only antialiasing and float rounding may differ.
-    expect(worst.diff, `${file}: ${worst.at}`).toBeLessThan(0.5);
+    expect(worst.diff, `${file}: ${worst.at}`).toBeLessThan(0.005);
   }
   expect(errors).toEqual([]);
 });
