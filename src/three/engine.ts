@@ -793,6 +793,7 @@ export class Engine {
     if (!this.exporting) {
       this.postfx?.setQuality(p.msaa, p.bloomScale);
       this.stage?.setShadowMapSize(p.shadowMapSize);
+      if (this.gl) this.gl.transmissionResolutionScale = p.transmissionScale;
     }
     for (const e of this.surfaces.values()) e.visual.invalidate();
     this.invalidate();
@@ -802,6 +803,7 @@ export class Engine {
   setExportQuality(on: boolean) {
     const p = on ? PROFILES.high : this.profile;
     this.postfx?.setQuality(p.msaa, p.bloomScale);
+    if (this.gl) this.gl.transmissionResolutionScale = p.transmissionScale;
     this.stage?.setShadowMapSize(p.shadowMapSize);
     this.shadowKey = '';
     this.invalidate();

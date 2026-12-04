@@ -32,6 +32,7 @@ function SceneSetup() {
     });
     const postfx = new PostFX(gl, scene, camera);
     engine.gl = gl;
+    gl.transmissionResolutionScale = engine.profile.transmissionScale;
     setLoaderRenderer(gl);
     engine.scene = scene;
     engine.camera = camera;

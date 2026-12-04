@@ -13,7 +13,7 @@ import { Engine } from '../three/engine';
 import { Stage } from '../three/stage';
 import { PostFX } from '../three/postfx';
 import { setDecoderBase, setLoaderRenderer } from '../three/loaders';
-import { autoProfile, PROFILES } from '../three/qualityProfiles';
+import { autoProfile, playerFpsCap, PROFILES } from '../three/qualityProfiles';
 import { createProjectStream, readProjectForViewing } from '../core/project';
 import { emptyDoc, migrateDoc } from '../core/docDefaults';
 import { advancePlayback, evaluateCamera, findScene, type CameraPose } from '../core/timeline';
@@ -855,6 +855,7 @@ export class FacecastViewerElement extends HTMLElement {
     const q = this.getAttribute('quality');
     const profile = q === 'high' || q === 'balanced' || q === 'low' ? PROFILES[q] : autoProfile();
     this.engine.setProfile(profile);
+    this.renderer.transmissionResolutionScale = profile.transmissionScale;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, profile.maxDpr));
     this.resize();
   }
@@ -1073,6 +1074,11 @@ export class FacecastViewerElement extends HTMLElement {
   }
 
   private frame(ts: number) {
+    // Frame budget: playback at the project frame rate, 60 fps while the camera moves.
+    const moving = this.interacting || !!this.goal || performance.now() - this.lastInteraction < 1000 || !!this.controls?.autoRotate;
+    const cap = playerFpsCap({ playing: this.playing, interacting: moving, fps: this.doc?.timeline.fps ?? 30 });
+    // Skipped callbacks count into the next frame's time step.
+    if (this.lastTs && ts - this.lastTs < 1000 / cap - 2) return;
     const dt = this.lastTs ? Math.min(0.1, (ts - this.lastTs) / 1000) : 0;
     this.lastTs = ts;
     const c = this.controls!;

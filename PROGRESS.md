@@ -68,6 +68,7 @@
 - **History:** a git-style log of every change with its author (you, agent, AI setup, someone on the network); take back one change while keeping later work (three-way merge by id), or restore a version; kept across reloads as patches; `get_history` and `revert_change` tools for agents; `.facecast-history` files (and network sends) carry the history, plain `.facecast` files don't.
 - **Container image:** Dockerfile (static build served unprivileged on 8080) published to the repository's packages for amd64/arm64 on every change to main.
 - **One-click connect:** the editor finds facecast running on this computer (the installed extension or the helper) and connects without a link, then reconnects by itself on later visits; facecast-mcp 0.6.0. Top bar no longer squeezes controls in narrower windows.
+- **Player performance:** HTML players keep objects shown later in the timeline (flipbooks); glass renders its see-through pass at half resolution on Balanced/Low; players cap playback at the project frame rate; `open_editor` reuses an open tab instead of opening more (facecast-mcp 0.6.1).
 - **Tests:** 113 unit tests and 25 Playwright tests.
 
 ## Verified manually (headless Chromium, software WebGL)

@@ -29,7 +29,7 @@ import dgram from 'node:dgram';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
-const VERSION = '0.6.0';
+const VERSION = '0.6.1';
 /** What this server can do beyond the basic bridge; the editor says what it can do in /hello. */
 const FEATURES = ['blobs', 'progress', 'catalog', 'share'];
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -1749,6 +1749,10 @@ const OPEN_EDITOR = {
   },
   run: async ({ launch = true, wait_seconds = 45 }) => {
     if (connected()) return text('The editor is already connected. Use get_scene to see what it shows.');
+    // An editor tab that is already open reconnects by itself within seconds (after the agent
+    // app restarted this server, it is still backing off): give it that time instead of opening
+    // another tab, so tabs don't pile up.
+    if (await waitForEditor(Math.min(8, Math.max(0, wait_seconds)) * 1000)) return text(`Connected to the facecast editor that was already open. Next: get_scene, then get_setup_reference before editing.${outdatedNote()}`);
     const url = pairingUrl();
     const opened = launch && openInBrowser(url);
     const ok = await waitForEditor(Math.max(1, wait_seconds) * 1000);

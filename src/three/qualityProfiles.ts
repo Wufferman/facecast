@@ -17,14 +17,30 @@ export interface QualityProfile {
   surfaceRes: number;
   /** Live Surface textures are redrawn at most this often while playing. */
   surfaceFps: number;
+  /**
+   * Resolution of what glass (transmissive materials) sees through it, relative to the
+   * viewport. Glass draws the scene a second time each frame; at half size that pass costs a
+   * quarter, and the blur of glass hides the difference.
+   */
+  transmissionScale: number;
 }
 
 export const PROFILES: Record<'high' | 'balanced' | 'low', QualityProfile> = {
-  high: { maxDpr: 2, interactionDpr: 1.25, msaa: 4, bloomScale: 1, shadowMapSize: 2048, surfaceRes: 2048, surfaceFps: 60 },
+  high: { maxDpr: 2, interactionDpr: 1.25, msaa: 4, bloomScale: 1, shadowMapSize: 2048, surfaceRes: 2048, surfaceFps: 60, transmissionScale: 1 },
   // Desktop default: visually close to High at roughly half the pixels and texture traffic.
-  balanced: { maxDpr: 1.5, interactionDpr: 1, msaa: 2, bloomScale: 0.5, shadowMapSize: 1024, surfaceRes: 1024, surfaceFps: 30 },
-  low: { maxDpr: 1.25, interactionDpr: 0.85, msaa: 0, bloomScale: 0.5, shadowMapSize: 1024, surfaceRes: 512, surfaceFps: 30 },
+  balanced: { maxDpr: 1.5, interactionDpr: 1, msaa: 2, bloomScale: 0.5, shadowMapSize: 1024, surfaceRes: 1024, surfaceFps: 30, transmissionScale: 0.5 },
+  low: { maxDpr: 1.25, interactionDpr: 0.85, msaa: 0, bloomScale: 0.5, shadowMapSize: 1024, surfaceRes: 512, surfaceFps: 30, transmissionScale: 0.5 },
 };
+
+/**
+ * Frames per second worth drawing in a player: never above 60 (120/144 Hz screens would
+ * double the work); playback at the project frame rate (at least 24), since nothing on the
+ * timeline changes faster; 60 while someone orbits, so the camera stays smooth.
+ */
+export function playerFpsCap(o: { playing: boolean; interacting: boolean; fps: number }): number {
+  if (o.interacting || !o.playing) return 60;
+  return Math.min(60, Math.max(24, o.fps));
+}
 
 /** Phones, tablets and low-core machines get the low profile in auto mode. */
 export function detectLowEnd(): boolean {

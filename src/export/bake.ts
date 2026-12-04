@@ -78,15 +78,38 @@ export async function withBakedSurfaces<T>(engine: Engine, doc: Doc, t: number, 
   }
 }
 
-/** Binary glTF of the model with Surfaces baked at time t. */
+/**
+ * Binary glTF of the model with Surfaces baked at time t. For players (bake false) it also
+ * holds objects hidden at t that show at another time (e.g. one step of a flipbook): the
+ * player switches them on and off, so they must be in the file.
+ */
 export function bakeGlb(engine: Engine, doc: Doc, t: number, bake = true): Promise<ArrayBuffer> {
   return withBakedSurfaces(engine, doc, t, bake, async () => {
-    const result = await new GLTFExporter().parseAsync(engine.pivot, {
-      binary: true,
-      onlyVisible: true,
-      animations: engine.clips,
-      maxTextureSize: 4096,
-    });
-    return result as ArrayBuffer;
+    const shown: THREE.Object3D[] = [];
+    if (!bake) {
+      for (const o of doc.objects) {
+        const root = engine.objects.get(o.id)?.root;
+        const ever = o.visible || (o.tracks?.visible ?? []).some((k) => !!k.v);
+        if (root && !root.visible && ever) {
+          root.visible = true;
+          shown.push(root);
+        }
+      }
+    }
+    try {
+      return await exportPivot(engine);
+    } finally {
+      for (const r of shown) r.visible = false;
+    }
   });
+}
+
+async function exportPivot(engine: Engine): Promise<ArrayBuffer> {
+  const result = await new GLTFExporter().parseAsync(engine.pivot, {
+    binary: true,
+    onlyVisible: true,
+    animations: engine.clips,
+    maxTextureSize: 4096,
+  });
+  return result as ArrayBuffer;
 }

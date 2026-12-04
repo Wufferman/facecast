@@ -47,6 +47,8 @@ export function parsePairing(text: string): { port: number; token: string } | nu
 /** Ports facecast-mcp tries, in order (it moves on when one is taken). */
 const PORTS = Array.from({ length: 10 }, (_, i) => 47621 + i);
 const AUTO_KEY = 'facecast.agent.auto';
+/** Another editor tab took over the connection. */
+let displaced = false;
 
 export type FindResult = { found: true; mode: 'mcp' | 'helper' } | { found: false; reason: 'none' | 'old' | 'other-editor' | 'no-pair'; editor?: string };
 
@@ -139,7 +141,7 @@ export function initAgentFromUrl() {
       void connectToRunning();
       // Facecast starts with the AI app: keep looking while not connected.
       setInterval(() => {
-        if (useAgent.getState().status === 'off' && localStorage.getItem(AUTO_KEY) === '1') void connectToRunning();
+        if (!displaced && useAgent.getState().status === 'off' && localStorage.getItem(AUTO_KEY) === '1') void connectToRunning();
       }, 30_000);
     }
   }
@@ -165,6 +167,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * reachable (not started yet, or restarting with the agent app) it keeps trying quietly.
  */
 export async function connectAgent(port: number, token: string) {
+  displaced = false;
   session?.abort.abort();
   const s = { port, token, tab: Math.random().toString(36).slice(2), abort: new AbortController(), features: new Set<string>() };
   session = s;
@@ -222,6 +225,9 @@ export async function connectAgent(port: number, token: string) {
       const res = await fetch(`${base}/next?${q}`, { signal: s.abort.signal });
       if (res.status === 409 || res.status === 403) {
         const why = (await res.json().catch(() => null))?.error ?? 'The agent ended this connection.';
+        // Another tab took the connection: this one stays out of the way (no reconnecting by
+        // itself, or the two tabs would keep taking it from each other).
+        if (res.status === 409) displaced = true;
         if (session === s) disconnectAgent(why);
         return;
       }

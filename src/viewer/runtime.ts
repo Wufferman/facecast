@@ -16,7 +16,7 @@ import { advancePlayback, evaluateCamera, findScene } from '../core/timeline';
 import { SceneBlend, transitionInto } from '../three/transition';
 import type { Scene } from '../types';
 import type { ViewerPayload } from '../export/html';
-import { autoProfile } from '../three/qualityProfiles';
+import { autoProfile, playerFpsCap } from '../three/qualityProfiles';
 import { ensureFonts } from '../content/fonts';
 import { audioReader } from '../core/audio';
 import { SoundtrackPlayer, soundtrackSource } from '../audio/player';
@@ -45,6 +45,7 @@ export async function mount(canvas: HTMLCanvasElement) {
   postfx.apply(doc.scene);
   postfx.setQuality(profile.msaa, profile.bloomScale);
   stage.setShadowMapSize(profile.shadowMapSize);
+  renderer.transmissionResolutionScale = profile.transmissionScale;
 
   const gltf = await new GLTFLoader().parseAsync(base64ToBuffer(modelB64), '');
   const root = gltf.scene;
@@ -259,7 +260,16 @@ export async function mount(canvas: HTMLCanvasElement) {
     .filter((s) => s.tracks.press?.length)
     .map((s) => ({ surface: s, overlays: (overlayMeshes.get(s.id) ?? []).map((p) => p.mesh as THREE.Mesh) }));
   const timer = new THREE.Timer();
+  // Orbiting (and the damping after it) renders at 60 fps; playback at the project frame rate.
+  let interactingUntil = 0;
+  controls.addEventListener('start', () => (interactingUntil = Infinity));
+  controls.addEventListener('end', () => (interactingUntil = performance.now() + 800));
+  let lastRender = -Infinity;
   renderer.setAnimationLoop((ts) => {
+    const cap = playerFpsCap({ playing, interacting: performance.now() < interactingUntil, fps: doc.timeline.fps });
+    // Skipped callbacks count into the next frame's time step.
+    if (ts - lastRender < 1000 / cap - 2) return;
+    lastRender = ts;
     timer.update(ts);
     const dt = Math.min(0.1, timer.getDelta());
     controls.update();

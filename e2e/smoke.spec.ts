@@ -1458,3 +1458,34 @@ test('the first facecast-mcp (0.1.0) still renders frames, and its agent hears a
   }
   expect(errors).toEqual([]);
 });
+
+test('the HTML player keeps objects that are hidden at the start and shown later (flipbooks)', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.getByTestId('add-sample-object').selectOption('speaker');
+  await page.waitForFunction(() => {
+    const e = (window as any).__facecast.engine;
+    return e.objects.size === 2 && [...e.objects.values()].every((o: any) => o.model);
+  }, null, { timeout: 60_000 });
+  // The second object only shows from 1 s on.
+  const id = await page.evaluate(() => {
+    const api = (window as any).__facecast;
+    const o = api.doc().objects[1];
+    api.store.getState().mutate((d: any) => {
+      d.objects[1].tracks.visible = [
+        { id: 'a', t: 0, v: false, ease: 'step' },
+        { id: 'b', t: 1, v: true, ease: 'step' },
+      ];
+    });
+    api.playhead.getState().setTime(0);
+    return o.id;
+  });
+  const html: string = (await page.evaluate(() => (window as any).__facecast.agent('export_html', {}))).result.html;
+  const b64 = /id="facecast-model">([A-Za-z0-9+/=\s]+)</.exec(html)![1];
+  const glb = Buffer.from(b64, 'base64');
+  const json = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString('utf8'));
+  const roots = json.nodes.map((n: any) => n.extras?.objectId).filter(Boolean);
+  expect(roots).toContain(id);
+  // The editor is unchanged: the object is still hidden at 0 s.
+  expect(await page.evaluate((oid) => (window as any).__facecast.engine.objects.get(oid).root.visible, id)).toBe(false);
+  expect(errors).toEqual([]);
+});

@@ -601,3 +601,19 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   from render_frame, so the editor adds them for servers before 0.2.0. Servers before 0.4.0
   can't say they are outdated, so the editor adds a one-time `server_update` note to a result
   they pass on as JSON. A copy of 0.1.0 is kept in `e2e/fixtures` and tested.
+
+## Player performance and flipbooks
+
+- HTML players get every object that is shown at some point on the timeline, not only those
+  visible when the file is made: a flipbook (one object per step, switched with visibility
+  keys) otherwise loses all steps but the first. Static GLB downloads still hold what is
+  visible at their time.
+- Glass (transmissive materials) draws the scene a second time per frame. Balanced and Low
+  draw that pass at half resolution (about a quarter of the cost; the blur of glass hides it);
+  High and offline exports keep full resolution.
+- Players (the HTML export and `<facecast-viewer>`) draw at the project frame rate while
+  playing and at most 60 fps, like the editor; 60 fps while the camera moves. 120/144 Hz
+  screens otherwise draw two to six times more frames than the animation has.
+- `open_editor` gives an open editor tab up to 8 s to reconnect before opening a new one, and a
+  tab another tab took the connection from doesn't take it back by itself, so tabs don't pile
+  up or fight over the connection.
