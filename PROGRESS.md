@@ -80,3 +80,4 @@
 
 ## Next (roadmap ideas)
 - Per-layer transforms, spline camera paths, beat detection for keyframe snapping.
+- **Examples from real CAD files:** three example projects built from open-licensed STEP files of real hardware, each part its own model lined up in shared CAD coordinates: the Framework Laptop 16 (lid opens with a glTF clip, six expansion cards slide in, CC BY 4.0), the Adafruit MacroPad RP2040 kit (assembles, OLED menu, RGB keys, MIT) and the Open Source Sixty keyboard (assembles, RGB wave with typing ripples, Apache 2.0). `scripts/examples/cad-models.mjs` converts and simplifies the STEP files into meshopt-compressed GLBs (`scripts/examples/models/`), and `laptop.mjs`, `macropad.mjs` and `keyboard.mjs` build the projects and GIFs. Credits, licenses and changes are in `public/samples/CREDITS.md`.

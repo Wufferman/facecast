@@ -44,7 +44,7 @@ Everything runs locally in the browser. Nothing is uploaded.
 - Drag and drop **GLB / GLTF, OBJ, STL and STEP** (STEP through OpenCascade compiled to WebAssembly, loaded only when needed).
 - Orbit, pan and zoom; automatic framing; Y-up / Z-up toggle for CAD files.
 - Studio lighting with a built-in procedural softbox environment, or **your own HDRI** (`.hdr` / `.exr`); a soft ground shadow; solid, gradient or transparent backgrounds.
-- Four **procedural sample models**, generated in code: a handheld, a smartwatch, a smart speaker and a charging dock, each with ready-made Surfaces. **Samples → Example projects** opens finished projects, such as the phone sliding into the dock with camera clips and a soundtrack.
+- Four **procedural sample models**, generated in code: a handheld, a smartwatch, a smart speaker and a charging dock, each with ready-made Surfaces. **Samples → Example projects** opens finished projects, such as the phone sliding into the dock with camera clips and a soundtrack, and three made from [real open-hardware CAD files](#real-cad-files-parts-that-fit-together): a laptop with expansion cards, a macro keypad and a keyboard.
 
 **Selecting faces**
 - Click to select a **surface region**: connected triangles whose normals stay within an adjustable angle tolerance.
@@ -368,6 +368,23 @@ and setup format the editor uses.
 ```
 
 Viewers start muted; the sound button appears when the audio has loaded (`sound-ready` event).
+
+#### Real CAD files: parts that fit together
+
+Three projects start from open-licensed STEP files of real hardware. Each part is its own model in
+the project, lined up in the shared CAD coordinates and animated into place with the insertion helper.
+
+| | |
+| --- | --- |
+| <a href="https://wufferman.github.io/facecast/embed.html#example-cad"><img src="docs/examples/laptop.gif" width="400" alt="A laptop opens its lid and wakes up; six expansion cards slide into its sides and light up a row of dots on the screen"></a> | **Framework Laptop 16.** The lid opens with a glTF clip inside the model. The screen wakes, the numpad runs a rainbow shader, and six expansion cards (a second model) slide into their bays. Each one turns a dot on the screen green and flashes the side LED. |
+| <a href="https://wufferman.github.io/facecast/embed.html#example-cad"><img src="docs/examples/macropad.gif" width="400" alt="A macro keypad assembles itself layer by layer; its OLED shows a menu and the keys light up in a rainbow"></a> | **Adafruit MacroPad RP2040.** Board, keyplate with switches, and keycaps drop onto the bottom plate. Then the OLED shows a menu with a volume bar, and the twelve keys light up. |
+| <a href="https://wufferman.github.io/facecast/embed.html#example-cad"><img src="docs/examples/keyboard.gif" width="400" alt="A 60 percent keyboard assembles from its case, plate and keycaps, then a rainbow wave and typing ripples run across the keys"></a> | **Open Source Sixty keyboard.** Plate with switches, top case and keycaps drop into the case, then an RGB wave with typing ripples runs across all 61 keys. |
+
+The models were converted from STEP and simplified by [`scripts/examples/cad-models.mjs`](scripts/examples/cad-models.mjs),
+and the projects were built by [`laptop.mjs`](scripts/examples/laptop.mjs), [`macropad.mjs`](scripts/examples/macropad.mjs)
+and [`keyboard.mjs`](scripts/examples/keyboard.mjs). The models keep their own licenses
+(CC BY 4.0, MIT and Apache 2.0): see [`public/samples/CREDITS.md`](public/samples/CREDITS.md). The examples
+are demonstrations, not endorsed by or affiliated with the products' makers.
 
 #### Staging: auto-rotate on a transparent background
 

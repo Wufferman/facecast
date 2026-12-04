@@ -509,6 +509,10 @@ export const EXAMPLE_PROJECTS = [
   { file: 'dock.facecast', label: 'Phone docking (moves, camera clips, sound)' },
   { file: 'timed.facecast', label: 'Phone with scenes (call, charging)' },
   { file: 'speaker.facecast', label: 'Speaker with light ring' },
+  // Built from open-licensed CAD by other authors: see public/samples/CREDITS.md.
+  { file: 'laptop.facecast', label: 'Laptop: lid opens, expansion cards slide in' },
+  { file: 'macropad.facecast', label: 'MacroPad: assembles, OLED and RGB keys' },
+  { file: 'keyboard.facecast', label: 'Keyboard: assembles, RGB wave' },
 ];
 
 export async function openExampleProject(file: string) {

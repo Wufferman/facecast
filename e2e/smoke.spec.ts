@@ -628,6 +628,38 @@ test('the docking example opens in the editor and plays its clips and sound in t
   expect(errors).toEqual([]);
 });
 
+test('the CAD examples open with their parts, and play in the viewer', async ({ page }) => {
+  test.setTimeout(180_000);
+  const errors = await openApp(page);
+  const expected = [
+    { file: 'laptop.facecast', name: 'Laptop demo', objects: ['Laptop', 'Card 1', 'Card 2', 'Card 3', 'Card 4', 'Card 5', 'Card 6'], scenes: ['Open', 'Expansion cards', 'Showcase'] },
+    { file: 'macropad.facecast', name: 'MacroPad demo', objects: ['Bottom plate', 'Board', 'Keyplate', 'Keycaps'], scenes: ['Assemble', 'Light up'] },
+    { file: 'keyboard.facecast', name: 'Keyboard demo', objects: ['Bottom case', 'Plate', 'Top case', 'Keycaps'], scenes: ['Assemble', 'RGB'] },
+  ];
+  for (const ex of expected) {
+    await page.getByTestId('samples').selectOption(`project:${ex.file}`);
+    await page.waitForFunction((n) => (window as any).__facecast.doc().name === n, ex.name, { timeout: 60_000 });
+    const doc = await page.evaluate(() => (window as any).__facecast.doc());
+    expect(doc.objects.map((o: any) => o.name)).toEqual(ex.objects);
+    // Every part after the first is animated into place.
+    for (const o of doc.objects.slice(1)) expect(Object.keys(o.tracks)).toEqual(expect.arrayContaining(['px', 'py', 'pz']));
+    expect(doc.scenes.map((s: any) => s.name)).toEqual(ex.scenes);
+    expect(doc.surfaces.length).toBeGreaterThan(0);
+  }
+  // The laptop's lid opens with the glTF clip inside the model.
+  await page.getByTestId('samples').selectOption('project:laptop.facecast');
+  await page.waitForFunction(() => (window as any).__facecast.engine.clipNames.includes('Open lid'), null, { timeout: 60_000 });
+  expect(await page.evaluate(() => (window as any).__facecast.doc().animation.clip)).toBe('Open lid');
+  expect(errors).toEqual([]);
+
+  await page.goto('./embed.html#example-cad');
+  for (const id of ['laptop', 'macropad', 'keyboard']) {
+    await page.locator(`#${id}`).scrollIntoViewIfNeeded();
+    await page.waitForFunction((i) => (document.getElementById(i) as any)?.loaded === true, id, { timeout: 60_000 });
+  }
+  expect(errors).toEqual([]);
+});
+
 /** Talks MCP (JSON-RPC over stdio) to mcp/facecast-mcp.mjs, like an agent's MCP client. */
 function startMcp(editorUrl: string, stateDir = mkdtempSync(join(tmpdir(), 'facecast-mcp-state-')), serverFile = 'mcp/facecast-mcp.mjs', port = 47690) {
   // Its own pairing folder: tests never touch ~/.facecast-mcp.
