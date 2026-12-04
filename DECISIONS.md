@@ -642,4 +642,6 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   first; a viewer being dragged always draws. Viewers keep their own time steps, so waiting a
   frame doesn't slow playback. Rendering also stops as soon as a viewer leaves the screen;
   the 200 px margin now only loads it and draws one warm-up frame (shader compiles, texture
-  uploads) so scrolling it in doesn't hitch.
+  uploads) so scrolling it in doesn't hitch. Visibility follows the last IntersectionObserver
+  entry of a batch, not any of them: on a slow load, "visible at the top" and "hidden after the
+  jump to an #anchor" arrive together, and a viewer far off screen kept rendering.

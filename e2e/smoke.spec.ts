@@ -1146,7 +1146,7 @@ test("an older facecast-mcp takes the editor's current tools and offers an updat
     await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
     const applied = await mcp.tool('apply_setup', { patch: true, setup: { scene: { color: '#102030' } } });
     const undone = await mcp.tool('undo', {});
-    expect(undone.isError).toBeFalsy();
+    expect(undone.isError, JSON.stringify(undone).slice(0, 400)).toBeFalsy();
     expect(await page.evaluate(() => (window as any).__facecast.doc().scene.color)).not.toBe('#102030');
     // Relayed tools keep their result formats: an image with its caption.
     const shot = await mcp.tool('render_frame', { width: 160, height: 90 });
@@ -1442,7 +1442,7 @@ test('the first facecast-mcp (0.1.0) still renders frames, and its agent hears a
     await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
 
     const frame = await mcp.tool('render_frame', { time: 1, width: 320, height: 180 });
-    expect(frame.isError).toBeFalsy();
+    expect(frame.isError, JSON.stringify(frame).slice(0, 400)).toBeFalsy();
     expect(frame.content[0].type).toBe('image');
     expect(frame.content[0].mimeType).toBe('image/png');
     // A real PNG.

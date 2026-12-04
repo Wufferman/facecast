@@ -226,7 +226,8 @@ export class FacecastViewerElement extends HTMLElement {
     // Near the viewport (200 px ahead): load, so it is ready when it scrolls in.
     this.intersectionObserver = new IntersectionObserver(
       (entries) => {
-        const near = entries.some((e) => e.isIntersecting);
+        // Entries come oldest first and can pile up (page start, then a jump to an #anchor): the last one counts.
+        const near = entries[entries.length - 1].isIntersecting;
         if (near === this.near) return;
         this.near = near;
         if (near) this.maybeLoad();
@@ -238,7 +239,8 @@ export class FacecastViewerElement extends HTMLElement {
     // the ones in view for nothing.
     this.screenObserver = new IntersectionObserver((entries) => {
       // A viewer that only touches the edge of the screen counts as intersecting: it needs pixels.
-      const v = entries.some((e) => e.isIntersecting && e.intersectionRect.width * e.intersectionRect.height > 0);
+      const e = entries[entries.length - 1];
+      const v = e.isIntersecting && e.intersectionRect.width * e.intersectionRect.height > 0;
       if (v === this.visible) return;
       this.visible = v;
       this.dispatch('model-visibility', { visible: v && !!this.doc });
