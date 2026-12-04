@@ -16,6 +16,8 @@ import { changedPaths, diffSetup, mergeNamed, rebaseSetup } from '../core/setupM
 import type { Doc } from '../types';
 import { beginCommand, commandLabel, endCommand } from './activity';
 import { freezeView } from '../three/viewFreeze';
+import { useAgent } from './bridge';
+import { MCP_SERVER_VERSION, isNewer } from './version';
 import { asAuthor, authorLabel, commitPending, restoreVersion, revertChange, useHistory } from '../state/history';
 
 type Params = Record<string, unknown>;
@@ -83,6 +85,16 @@ async function modelParts() {
 }
 
 /** Image bytes (sent to the agent raw, or base64 by the bridge for older servers). */
+let toldUpdate = '';
+/** Results old servers turn into their own text (extra fields would not reach the agent). */
+const SERVER_FORMATTED = new Set(['render_frame', 'export_media', 'save_project', 'export_html']);
+
+/** The connected facecast-mcp is older than this version (false when unknown, e.g. in tests). */
+const serverBefore = (v: string) => {
+  const s = useAgent.getState().serverVersion;
+  return !!s && isNewer(v, s);
+};
+
 function encodeImage(canvas: HTMLCanvasElement, png: boolean): Promise<{ data: Uint8Array; mime: string }> {
   const mime = png ? 'image/png' : 'image/jpeg';
   return new Promise((ok, fail) =>
@@ -255,8 +267,11 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
       },
     );
     const img = await encodeImage(out, png);
+    // facecast-mcp 0.1.0 read `time` and a PNG in `png`; without them every call failed there.
+    const legacy = serverBefore('0.2.0') ? { time: times[0], png: png ? img.data : (await encodeImage(out, true)).data } : {};
     return {
       result: {
+        ...legacy,
         image: img.data,
         mime: img.mime,
         times,
@@ -507,6 +522,16 @@ export async function runAgentCommand(method: string, params: Params, progress?:
       if (d) flashChanges(d, after);
     }
     lastAgentDoc = after;
+    // Servers before 0.4.0 (no tool catalog) don't tell the agent they are outdated; the
+    // editor does, once per connection.
+    const agent = useAgent.getState();
+    if (agent.serverVersion && !agent.features.includes('catalog') && toldUpdate !== agent.serverVersion && !SERVER_FORMATTED.has(method) && out.result && typeof out.result === 'object' && !Array.isArray(out.result)) {
+      toldUpdate = agent.serverVersion;
+      out.result = {
+        ...(out.result as Record<string, unknown>),
+        server_update: `This facecast MCP server (${useAgent.getState().serverVersion}) is outdated; ${MCP_SERVER_VERSION} fixes errors and adds tools. Ask the user to download facecast.mcpb under Agent in the editor, install it and restart the app.`,
+      };
+    }
     if (userEdits.length && out.result && typeof out.result === 'object' && !Array.isArray(out.result)) {
       out.result = {
         ...(out.result as Record<string, unknown>),

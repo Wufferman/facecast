@@ -597,3 +597,7 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   computer. It looks on the ports facecast tries (47621–47630).
 - The top bar keeps every control at its natural width; the project name shrinks first, then
   button labels give way to their icons and tooltips.
+- Old servers stay supported from the editor side: facecast-mcp 0.1.0 read `time` and `png`
+  from render_frame, so the editor adds them for servers before 0.2.0. Servers before 0.4.0
+  can't say they are outdated, so the editor adds a one-time `server_update` note to a result
+  they pass on as JSON. A copy of 0.1.0 is kept in `e2e/fixtures` and tested.
