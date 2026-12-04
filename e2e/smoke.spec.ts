@@ -1531,3 +1531,57 @@ test('surface layers drawn straight onto the surface look the same as through th
   }
   expect(errors).toEqual([]);
 });
+
+test('viewers on one page take turns: only those on screen render, spread over display frames', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('./embed.html#example-cad');
+  for (const id of ['laptop', 'macropad', 'keyboard']) await page.waitForFunction((i) => (document.getElementById(i) as any)?.loaded === true, id, { timeout: 90_000 });
+  await page.evaluate(() => document.getElementById('laptop')!.scrollIntoView({ block: 'start' }));
+  await page.waitForTimeout(1500);
+  const r = await page.evaluate(async () => {
+    const vs = [...document.querySelectorAll('facecast-viewer')] as any[];
+    const onScreen = (v: Element) => {
+      const b = v.getBoundingClientRect();
+      return b.bottom > 0 && b.top < innerHeight;
+    };
+    // Which viewer drew on which display frame.
+    let frame = 0;
+    const perFrame = new Map<number, number>();
+    const counts = new Map<string, number>();
+    for (const v of vs) {
+      const f = v.frame.bind(v);
+      v.frame = (ts: number) => {
+        const drew = f(ts);
+        if (drew) {
+          perFrame.set(frame, (perFrame.get(frame) ?? 0) + 1);
+          counts.set(v.id || v.getAttribute('src'), (counts.get(v.id || v.getAttribute('src')) ?? 0) + 1);
+        }
+        return drew;
+      };
+    }
+    await new Promise<void>((res) => {
+      const t0 = performance.now();
+      const step = (ts: number) => {
+        frame++;
+        if (ts - t0 < 4000) requestAnimationFrame(step);
+        else res();
+      };
+      requestAnimationFrame(step);
+    });
+    return {
+      running: vs.filter((v) => v.started).map((v) => v.id || v.getAttribute('src')),
+      offScreenRunning: vs.filter((v) => v.started && !onScreen(v)).length,
+      maxPerFrame: Math.max(...perFrame.values()),
+      counts: Object.fromEntries(counts),
+    };
+  });
+  expect(r.offScreenRunning).toBe(0);
+  expect(r.running.length, JSON.stringify(r)).toBeGreaterThanOrEqual(2);
+  // At most half of the running viewers draw on the same display frame...
+  expect(r.maxPerFrame).toBeLessThanOrEqual(Math.ceil(r.running.length / 2));
+  // ...and they take turns fairly.
+  const n = r.running.map((id: string) => r.counts[id] ?? 0);
+  expect(Math.min(...n)).toBeGreaterThan(0);
+  expect(Math.max(...n) - Math.min(...n)).toBeLessThanOrEqual(Math.max(2, Math.max(...n) * 0.25));
+});

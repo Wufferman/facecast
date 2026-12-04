@@ -14,6 +14,7 @@ import { Stage } from '../three/stage';
 import { PostFX } from '../three/postfx';
 import { setDecoderBase, setLoaderRenderer } from '../three/loaders';
 import { autoProfile, playerFpsCap, PROFILES } from '../three/qualityProfiles';
+import { schedule, unschedule } from './scheduler';
 import { createProjectStream, readProjectForViewing } from '../core/project';
 import { emptyDoc, migrateDoc } from '../core/docDefaults';
 import { advancePlayback, evaluateCamera, findScene, type CameraPose } from '../core/timeline';
@@ -150,6 +151,9 @@ export class FacecastViewerElement extends HTMLElement {
   private hotspots = new Map<Element, HTMLDivElement>();
   private resizeObserver: ResizeObserver | null = null;
   private intersectionObserver: IntersectionObserver | null = null;
+  private screenObserver: IntersectionObserver | null = null;
+  /** Within 200 px of the viewport: loaded ahead of time. */
+  private near = false;
   private presentingAR = false;
   private sceneId: string | null = null;
   private sceneBar: HTMLDivElement;
@@ -219,18 +223,28 @@ export class FacecastViewerElement extends HTMLElement {
     this.updatePoster();
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(this);
+    // Near the viewport (200 px ahead): load, so it is ready when it scrolls in.
     this.intersectionObserver = new IntersectionObserver(
       (entries) => {
-        const v = entries.some((e) => e.isIntersecting);
-        if (v === this.visible) return;
-        this.visible = v;
-        this.dispatch('model-visibility', { visible: v && !!this.doc });
-        if (v) this.maybeLoad();
-        this.updateLoop();
+        const near = entries.some((e) => e.isIntersecting);
+        if (near === this.near) return;
+        this.near = near;
+        if (near) this.maybeLoad();
       },
       { rootMargin: '200px' },
     );
     this.intersectionObserver.observe(this);
+    // On screen: play and render. Viewers just outside it would otherwise take turns with
+    // the ones in view for nothing.
+    this.screenObserver = new IntersectionObserver((entries) => {
+      const v = entries.some((e) => e.isIntersecting);
+      if (v === this.visible) return;
+      this.visible = v;
+      this.dispatch('model-visibility', { visible: v && !!this.doc });
+      if (v) this.maybeLoad();
+      this.updateLoop();
+    });
+    this.screenObserver.observe(this);
     if (this.getAttribute('loading') === 'eager') this.maybeLoad(true);
     this.syncHotspots();
   }
@@ -240,6 +254,8 @@ export class FacecastViewerElement extends HTMLElement {
     this.player?.el.pause();
     this.resizeObserver?.disconnect();
     this.intersectionObserver?.disconnect();
+    this.screenObserver?.disconnect();
+    this.near = false;
     this.visible = false;
     this.updateLoop();
   }
@@ -601,7 +617,7 @@ export class FacecastViewerElement extends HTMLElement {
   private maybeLoad(force = false) {
     const src = this.getAttribute('src');
     if (!src || src === this.loadedSrc) return;
-    if (!force && !this.visible && this.getAttribute('loading') !== 'eager') return;
+    if (!force && !this.visible && !this.near && this.getAttribute('loading') !== 'eager') return;
     this.loadedSrc = src;
     void this.load(src);
   }
@@ -777,6 +793,9 @@ export class FacecastViewerElement extends HTMLElement {
       if (this.getAttribute('reveal') !== 'manual') this.dismissPoster();
       void this.updateAR();
       this.updateLoop();
+      // Loaded just outside the viewport: draw one frame now, so shaders are compiled and
+      // textures uploaded before it scrolls in instead of on its first visible frame.
+      if (!this.visible) this.renderFrame();
       this.dispatch('load', { url: src });
       this.dispatch('model-visibility', { visible: this.visible });
     } catch (e) {
@@ -1039,7 +1058,8 @@ export class FacecastViewerElement extends HTMLElement {
     if (run === this.started) return;
     this.started = run;
     this.lastTs = 0;
-    this.renderer?.setAnimationLoop(run ? (ts) => this.frame(ts) : null);
+    if (run) schedule(this);
+    else unschedule(this);
     if (!run) this.player?.el.pause();
   }
 
@@ -1073,12 +1093,21 @@ export class FacecastViewerElement extends HTMLElement {
     if (forceApply) this.dirty = false;
   }
 
-  private frame(ts: number) {
+  /** The user is moving the camera (or it is still settling, or turning by itself). */
+  get interactive(): boolean {
+    return this.interacting || !!this.goal || performance.now() - this.lastInteraction < 1000 || !!this.controls?.autoRotate;
+  }
+
+  /** For the page-wide scheduler: how far past its frame interval this viewer is. */
+  overdue(ts: number): number {
+    if (!this.lastTs) return Infinity;
     // Frame budget: playback at the project frame rate, 60 fps while the camera moves.
-    const moving = this.interacting || !!this.goal || performance.now() - this.lastInteraction < 1000 || !!this.controls?.autoRotate;
-    const cap = playerFpsCap({ playing: this.playing, interacting: moving, fps: this.doc?.timeline.fps ?? 30 });
-    // Skipped callbacks count into the next frame's time step.
-    if (this.lastTs && ts - this.lastTs < 1000 / cap - 2) return;
+    const cap = playerFpsCap({ playing: this.playing, interacting: this.interactive, fps: this.doc?.timeline.fps ?? 30 });
+    return ts - this.lastTs - (1000 / cap - 2);
+  }
+
+  frame(ts: number): boolean {
+    // Frames the scheduler skipped count into the next frame's time step.
     const dt = this.lastTs ? Math.min(0.1, (ts - this.lastTs) / 1000) : 0;
     this.lastTs = ts;
     const c = this.controls!;
@@ -1108,11 +1137,12 @@ export class FacecastViewerElement extends HTMLElement {
     this.promptEl.classList.toggle('show', promptOn && performance.now() - this.loadedAt > threshold);
     const pending = this.engine!.consumeFrame();
     this.syncSound();
-    if (!this.playing && !this.dirty && !pending && !this.goal && !c.autoRotate) return;
+    if (!this.playing && !this.dirty && !pending && !this.goal && !c.autoRotate) return false;
     this.dirty = false;
     this.advance(dt);
     this.postfx!.render(dt);
     this.updateHotspots();
+    return true;
   }
 
   private renderFrame() {

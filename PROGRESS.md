@@ -71,7 +71,8 @@
 - **Player performance:** HTML players keep objects shown later in the timeline (flipbooks); glass renders its see-through pass at half resolution on Balanced/Low; players cap playback at the project frame rate; `open_editor` reuses an open tab instead of opening more (facecast-mcp 0.6.1).
 - **Faster surface layers:** layers that can be are drawn straight onto the surface instead of through a scratch canvas (2 fewer full-surface passes each), with pixels checked against the old route on every sample. The laptop's screen surface went from 2.3 to 0.25 ms per update, its RGB keys from 2.0 to 0.7 ms.
 - **Cheaper moving parts:** the ground shadow is redrawn only when the pose actually changes: a glTF clip that holds still (the laptop's lid once open) no longer redraws it every frame. Balanced and Low draw it at 512² with a scaled blur (same softness, about an eighth of the work); High and exports keep 2048². The laptop redraws the shadow on 167 of 360 frames instead of all, and each redraw costs a fifth of what it did.
-- **Tests:** 130 unit tests and 35 Playwright tests.
+- **Pages with several viewers:** all `<facecast-viewer>` elements on a page share one animation loop that spreads their renders over display frames (at most half of them per frame, within a time budget, taking turns fairly; the one being dragged goes first) instead of all drawing on the same frame and dropping it. Viewers render only while on screen; within 200 px they load and draw one frame ahead, so they are ready when they scroll in.
+- **Tests:** 130 unit tests and 36 Playwright tests.
 
 ## Verified manually (headless Chromium, software WebGL)
 - MP4 (H.264) export decodes at the right size and duration; GIF has 45 frames; GLB and

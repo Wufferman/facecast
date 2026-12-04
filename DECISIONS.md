@@ -633,3 +633,13 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   samples scaled down with it, so the softness in world units is unchanged (renders compared
   pixel by pixel) at about an eighth of the blur work. High and exports keep 2048². The radius
   at sizes of 1024 and above is unchanged, so existing renders look the same.
+- Several `<facecast-viewer>` elements on one page (the examples page has nine, three or four
+  on screen at once) each ran their own requestAnimationFrame loop. At the same 30 fps cap they
+  all drew on the same display frame: that frame cost the sum and dropped, the next was idle,
+  so playback stuttered although each viewer alone (and the editor, with one) was smooth. They
+  now share one loop (src/element/scheduler.ts) that renders at most half of the running
+  viewers per display frame and stops early past a 10 ms CPU budget, least recently drawn
+  first; a viewer being dragged always draws. Viewers keep their own time steps, so waiting a
+  frame doesn't slow playback. Rendering also stops as soon as a viewer leaves the screen;
+  the 200 px margin now only loads it and draws one warm-up frame (shader compiles, texture
+  uploads) so scrolling it in doesn't hitch.
