@@ -625,3 +625,11 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   opaque, normal blend, and moved by at most a wipe or a shift. Fades, blend modes and
   scale/rotate on vector layers keep the scratch copy, because group opacity and shadows under
   scaling come out differently without it. An e2e test renders every sample surface both ways.
+- Moving parts cost little on the CPU (a few matrix updates); what they cost is the ground
+  shadow, a VSM map blurred with 20 samples in two passes, redrawn whenever anything moves.
+  Measured in software GL it tripled the frame. Two changes: the shadow is keyed on the pose a
+  glTF clip produces (a hash of the nodes it animates) instead of the clip time, so a clip that
+  holds still doesn't redraw it; and Balanced/Low use a 512² map with the blur radius and
+  samples scaled down with it, so the softness in world units is unchanged (renders compared
+  pixel by pixel) at about an eighth of the blur work. High and exports keep 2048². The radius
+  at sizes of 1024 and above is unchanged, so existing renders look the same.

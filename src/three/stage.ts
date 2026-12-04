@@ -67,7 +67,7 @@ void main() {
     this.key.position.set(1.5, 6, 2.5);
     this.key.castShadow = true;
     this.key.shadow.mapSize.set(2048, 2048);
-    this.key.shadow.radius = 10;
+    this.key.shadow.radius = this.softness;
     this.key.shadow.blurSamples = 20;
     this.key.shadow.bias = -0.0004;
     this.key.shadow.normalBias = 0.02;
@@ -117,12 +117,33 @@ void main() {
     this.renderer.shadowMap.needsUpdate = true;
   }
 
+  /** Shadow blur radius in texels of a 1024² map; smaller maps scale it so the softness stays the same. */
+  private softness = 10;
+
+  setShadowSoftness(radius: number) {
+    this.softness = radius;
+    this.applyShadowBlur();
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  /**
+   * Shadow map resolution. Below 1024 the blur radius and sample count shrink with it, so the
+   * (very soft) ground shadow looks the same while each redraw — every frame something moves —
+   * costs a fraction: 512² with half the samples is about an eighth of the blur work.
+   */
   setShadowMapSize(size: number) {
     if (this.key.shadow.mapSize.x === size) return;
     this.key.shadow.mapSize.set(size, size);
     this.key.shadow.map?.dispose();
     this.key.shadow.map = null;
+    this.applyShadowBlur();
     this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  private applyShadowBlur() {
+    const scale = Math.min(1, this.key.shadow.mapSize.x / 1024);
+    this.key.shadow.radius = this.softness * scale;
+    this.key.shadow.blurSamples = Math.max(6, Math.round(20 * scale));
   }
 
   /** Called when an asynchronously loaded environment is ready. */

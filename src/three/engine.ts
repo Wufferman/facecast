@@ -13,6 +13,9 @@ export interface AssetSource {
 
 const globalAssets: AssetSource = { blob: getAssetBlob, url: (id) => assetResolver.url(id) };
 import { SurfaceVisual, autoResolution } from './surfaceVisual';
+import { clipPoseKey } from './clipPose';
+
+const mix32 = (a: number, b: number) => (Math.imul(a, 31) + b) | 0;
 import { buildHighlightGeometry, buildSurfaceGeometry } from './overlay';
 import { loadModel } from './loaders';
 import { ObjectEntry, applyObjectTransform, disposeObject3D } from './sceneObject';
@@ -871,7 +874,7 @@ export class Engine {
     }
     // glTF animation: the selected clip plays on the object it belongs to.
     const selected = this.clipList().find((c) => c.name === doc.animation.clip);
-    let clipActive = false;
+    let clipPose = 0;
     for (const e of this.objects.values()) {
       if (!e.mixer) continue;
       // Only touch a mixer when its clip or time actually changes.
@@ -887,7 +890,9 @@ export class Engine {
         e.mixer.setTime(clipTime);
         e.lastClipTime = clipTime;
       }
-      if (clip) clipActive = true;
+      // setTime has posed the nodes: key the shadow on that pose, not on the time, so a clip
+      // that holds still (a lid that stays open) doesn't redraw the shadow every frame.
+      if (clip && e.model) clipPose = mix32(clipPose, clipPoseKey(e.model, clip));
     }
     // Physical button presses move parts of the model.
     this.press.apply(
@@ -895,7 +900,7 @@ export class Engine {
       t,
     );
     // The shadow map only needs re-rendering when the model moves.
-    const shadowKey = `${this.pivot.rotation.y}|${clipActive ? t : 0}|${this.modelVersion}|${this.press.key}|${objectKey}`;
+    const shadowKey = `${this.pivot.rotation.y}|${clipPose}|${this.modelVersion}|${this.press.key}|${objectKey}`;
     if (shadowKey !== this.shadowKey && this.gl) {
       this.shadowKey = shadowKey;
       this.gl.shadowMap.needsUpdate = true;

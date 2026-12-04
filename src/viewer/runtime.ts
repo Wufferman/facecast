@@ -20,6 +20,7 @@ import { autoProfile, playerFpsCap } from '../three/qualityProfiles';
 import { ensureFonts } from '../content/fonts';
 import { audioReader } from '../core/audio';
 import { SoundtrackPlayer, soundtrackSource } from '../audio/player';
+import { clipPoseKey } from '../three/clipPose';
 
 function base64ToBuffer(b64: string): ArrayBuffer {
   const bin = atob(b64.trim());
@@ -305,7 +306,7 @@ export async function mount(canvas: HTMLCanvasElement) {
       objectKey += `|${w}`;
     }
     if (pressEntries.length) press.apply(pressEntries, time);
-    const key = `${pivot.rotation.y}|${mixer && clip ? time : 0}|${press.key}|${objectKey}`;
+    const key = `${pivot.rotation.y}|${mixer && clip ? clipPoseKey(root, clip) : 0}|${press.key}|${objectKey}`;
     if (key !== shadowKey) {
       shadowKey = key;
       renderer.shadowMap.needsUpdate = true;

@@ -28,8 +28,8 @@ export interface QualityProfile {
 export const PROFILES: Record<'high' | 'balanced' | 'low', QualityProfile> = {
   high: { maxDpr: 2, interactionDpr: 1.25, msaa: 4, bloomScale: 1, shadowMapSize: 2048, surfaceRes: 2048, surfaceFps: 60, transmissionScale: 1 },
   // Desktop default: visually close to High at roughly half the pixels and texture traffic.
-  balanced: { maxDpr: 1.5, interactionDpr: 1, msaa: 2, bloomScale: 0.5, shadowMapSize: 1024, surfaceRes: 1024, surfaceFps: 30, transmissionScale: 0.5 },
-  low: { maxDpr: 1.25, interactionDpr: 0.85, msaa: 0, bloomScale: 0.5, shadowMapSize: 1024, surfaceRes: 512, surfaceFps: 30, transmissionScale: 0.5 },
+  balanced: { maxDpr: 1.5, interactionDpr: 1, msaa: 2, bloomScale: 0.5, shadowMapSize: 512, surfaceRes: 1024, surfaceFps: 30, transmissionScale: 0.5 },
+  low: { maxDpr: 1.25, interactionDpr: 0.85, msaa: 0, bloomScale: 0.5, shadowMapSize: 512, surfaceRes: 512, surfaceFps: 30, transmissionScale: 0.5 },
 };
 
 /**

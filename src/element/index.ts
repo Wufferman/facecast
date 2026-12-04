@@ -905,7 +905,7 @@ export class FacecastViewerElement extends HTMLElement {
     const intensity = this.getAttribute('shadow-intensity');
     if (intensity !== null) this.stage.ground.material.opacity = Math.min(1, 0.32 * parseNumber(intensity, 1));
     const softness = this.getAttribute('shadow-softness');
-    if (softness !== null) this.stage.key.shadow.radius = 2 + 18 * Math.min(1, Math.max(0, parseNumber(softness, 0.5)));
+    if (softness !== null) this.stage.setShadowSoftness(2 + 18 * Math.min(1, Math.max(0, parseNumber(softness, 0.5))));
     const tone = (this.getAttribute('tone-mapping') ?? 'aces').toLowerCase();
     this.postfx.setToneMode(tone === 'agx' ? ToneMappingMode.AGX : tone === 'neutral' || tone === 'commerce' ? ToneMappingMode.NEUTRAL : ToneMappingMode.ACES_FILMIC);
     if (this.engine.clipNames.length) this.doc!.animation.clip = this.getAttribute('animation-name') ?? this.doc!.animation.clip ?? this.engine.clipNames[0] ?? null;
