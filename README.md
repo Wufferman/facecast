@@ -7,6 +7,7 @@ Pick a display, a button or an LED, give it images, video or procedural animatio
   <a href="https://wufferman.github.io/facecast/"><b>▶ Open the live demo</b></a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#features">Features</a> ·
+  <a href="https://wufferman.github.io/facecast/embed.html">Examples</a> ·
   <a href="#export">Export</a> ·
   <a href="#architecture">Architecture</a>
 </p>
@@ -16,6 +17,13 @@ Pick a display, a button or an LED, give it images, video or procedural animatio
 </p>
 
 <p align="center"><sub>Rendered by facecast itself, from the built-in sample (the GIF exporter, 640×360).</sub></p>
+
+<p align="center">
+  <a href="https://wufferman.github.io/facecast/embed.html#example-laptop"><img src="docs/examples/laptop.gif" width="270" alt="A laptop opens its lid and wakes up; six expansion cards slide into its sides"></a>
+  <a href="https://wufferman.github.io/facecast/embed.html#example-macropad"><img src="docs/examples/macropad.gif" width="270" alt="A macro keypad assembles itself; its OLED shows a menu and the keys light up in a rainbow"></a>
+  <a href="https://wufferman.github.io/facecast/embed.html#example-keyboard"><img src="docs/examples/keyboard.gif" width="270" alt="A keyboard assembles from its case, plate and keycaps, then a rainbow wave runs across the keys"></a>
+</p>
+<p align="center"><sub>Made from real open-hardware CAD files: <a href="#real-cad-files-parts-that-fit-together">a laptop, a macro keypad and a keyboard</a>. Click one to play it live.</sub></p>
 
 ---
 
@@ -376,9 +384,9 @@ the project, lined up in the shared CAD coordinates and animated into place with
 
 | | |
 | --- | --- |
-| <a href="https://wufferman.github.io/facecast/embed.html#example-cad"><img src="docs/examples/laptop.gif" width="400" alt="A laptop opens its lid and wakes up; six expansion cards slide into its sides and light up a row of dots on the screen"></a> | **Framework Laptop 16.** The lid opens with a glTF clip inside the model. The screen wakes, the numpad runs a rainbow shader, and six expansion cards (a second model) slide into their bays. Each one turns a dot on the screen green and flashes the side LED. |
-| <a href="https://wufferman.github.io/facecast/embed.html#example-cad"><img src="docs/examples/macropad.gif" width="400" alt="A macro keypad assembles itself layer by layer; its OLED shows a menu and the keys light up in a rainbow"></a> | **Adafruit MacroPad RP2040.** Board, keyplate with switches, and keycaps drop onto the bottom plate. Then the OLED shows a menu with a volume bar, and the twelve keys light up. |
-| <a href="https://wufferman.github.io/facecast/embed.html#example-cad"><img src="docs/examples/keyboard.gif" width="400" alt="A 60 percent keyboard assembles from its case, plate and keycaps, then a rainbow wave and typing ripples run across the keys"></a> | **Open Source Sixty keyboard.** Plate with switches, top case and keycaps drop into the case, then an RGB wave with typing ripples runs across all 61 keys. |
+| <a href="https://wufferman.github.io/facecast/embed.html#example-laptop"><img src="docs/examples/laptop.gif" width="400" alt="A laptop opens its lid and wakes up; six expansion cards slide into its sides and light up a row of dots on the screen"></a> | **Framework Laptop 16.** The lid opens with a glTF clip inside the model. The screen wakes, the numpad runs a rainbow shader, and six expansion cards (a second model) slide into their bays. Each one turns a dot on the screen green and flashes the side LED. |
+| <a href="https://wufferman.github.io/facecast/embed.html#example-macropad"><img src="docs/examples/macropad.gif" width="400" alt="A macro keypad assembles itself layer by layer; its OLED shows a menu and the keys light up in a rainbow"></a> | **Adafruit MacroPad RP2040.** Board, keyplate with switches, and keycaps drop onto the bottom plate. Then the OLED shows a menu with a volume bar, and the twelve keys light up. |
+| <a href="https://wufferman.github.io/facecast/embed.html#example-keyboard"><img src="docs/examples/keyboard.gif" width="400" alt="A 60 percent keyboard assembles from its case, plate and keycaps, then a rainbow wave and typing ripples run across the keys"></a> | **Open Source Sixty keyboard.** Plate with switches, top case and keycaps drop into the case, then an RGB wave with typing ripples runs across all 61 keys. |
 
 The models were converted from STEP and simplified by [`scripts/examples/cad-models.mjs`](scripts/examples/cad-models.mjs),
 and the projects were built by [`laptop.mjs`](scripts/examples/laptop.mjs), [`macropad.mjs`](scripts/examples/macropad.mjs)

@@ -33,6 +33,15 @@
   .support img { border-radius: 8px; flex: none; }
   .support a { color: inherit; }
   #log { color: var(--muted); font-size: 13px; min-height: 1.5em; }
+  .demo + .demo { margin-top: 20px; }
+  .demo[id] { scroll-margin-top: 16px; }
+  .gallery { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 24px 0 8px; }
+  @media (max-width: 760px) { .gallery { grid-template-columns: 1fr; } }
+  .gallery a { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; color: #e6e9f0; text-decoration: none; }
+  .gallery a:hover { border-color: var(--accent); }
+  .gallery img { display: block; width: 100%; aspect-ratio: 480 / 326; object-fit: cover; }
+  .gallery span { display: block; padding: 8px 12px 10px; font-size: 13px; color: var(--muted); }
+  .gallery b { display: block; color: #e6e9f0; font-size: 14px; }
 </style>
 </head>
 <body>
@@ -41,6 +50,12 @@
   <p>A drop-in web component for showing a 3D model with <b>live, animated surfaces</b> — screens, LEDs, buttons — straight from a <code>.facecast</code> project made in the <a href="./">facecast editor</a>. It works like <code>&lt;model-viewer&gt;</code> and also plays plain <code>.glb</code> / <code>.gltf</code> files.</p>
   <pre>&lt;script src="https://wufferman.github.io/facecast/facecast-viewer.min.js"&gt;&lt;/script&gt;
 &lt;facecast-viewer src="my-device.facecast" camera-controls autoplay&gt;&lt;/facecast-viewer&gt;</pre>
+
+  <div class="gallery" aria-label="Examples made from real CAD files">
+    <a href="#example-laptop"><img src="./samples/previews/laptop.jpg" alt="Laptop with its lid open, a lock screen and six expansion cards in its sides" loading="lazy"><span><b>Laptop</b>The lid opens and expansion cards slide in</span></a>
+    <a href="#example-macropad"><img src="./samples/previews/macropad.jpg" alt="Macro keypad with twelve keys lit in rainbow colours" loading="lazy"><span><b>MacroPad</b>Assembles itself, then the OLED and RGB keys light up</span></a>
+    <a href="#example-keyboard"><img src="./samples/previews/keyboard.jpg" alt="60 percent keyboard with a rainbow wave across its keys" loading="lazy"><span><b>Keyboard</b>Case, plate and keycaps drop in, then an RGB wave</span></a>
+  </div>
 
   <h2 id="example-project">A facecast project, playing</h2>
   <div class="demo">
@@ -121,19 +136,19 @@
 
   <h2 id="example-cad">Real CAD files: parts that fit together</h2>
   <p>These three start from open-licensed STEP files of real hardware (see <a href="./samples/CREDITS.md">credits and licenses</a>). Each part is its own model in the project, lined up in the shared CAD coordinates and animated into place with the <b>insertion</b> helper. The scene buttons replay each stage.</p>
-  <div class="demo">
+  <div class="demo" id="example-laptop">
     <facecast-viewer id="laptop" src="./samples/laptop.facecast" autoplay scene-buttons camera-controls loading="lazy" interaction-prompt="none" alt="A laptop opens its lid and wakes up; six expansion cards slide into its sides and light up a row of dots on the screen"></facecast-viewer>
     <div>
       <p><b>Framework Laptop 16</b> (CC BY 4.0). The lid opens with a glTF animation clip inside the model. After the power button glows, the screen wakes and the numpad runs a rainbow shader. Six <b>expansion cards</b>, a second model, slide into their bays; as each one seats, a dot on the screen turns green and the side LED flashes.</p>
     </div>
   </div>
-  <div class="demo">
+  <div class="demo" id="example-macropad">
     <facecast-viewer id="macropad" src="./samples/macropad.facecast" autoplay scene-buttons camera-controls loading="lazy" interaction-prompt="none" alt="A macro keypad assembles itself layer by layer; its small OLED shows a menu and the twelve keys light up in a rainbow"></facecast-viewer>
     <div>
       <p><b>Adafruit MacroPad RP2040</b> (MIT). Board, keyplate with switches, and keycaps drop onto the bottom plate one by one. Then the OLED shows a menu with a volume bar, and the keys light up.</p>
     </div>
   </div>
-  <div class="demo">
+  <div class="demo" id="example-keyboard">
     <facecast-viewer id="keyboard" src="./samples/keyboard.facecast" autoplay scene-buttons camera-controls loading="lazy" interaction-prompt="none" alt="A 60 percent keyboard assembles from its case, plate and keycaps, then a rainbow wave and typing ripples run across the keys"></facecast-viewer>
     <div>
       <p><b>Open Source Sixty</b> keyboard (Apache 2.0). Plate with switches, top case and keycaps (generated to fit the plate) drop into the case. A shader layer runs an RGB wave with typing ripples across all 61 keys.</p>
