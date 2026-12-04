@@ -1,3 +1,4 @@
+import { nextFrame, nextTick } from './ticks';
 import * as THREE from 'three';
 import { engine } from '../three/engine';
 import { freezeView } from '../three/viewFreeze';
@@ -28,27 +29,7 @@ export class AbortedError extends Error {
   }
 }
 
-/** Yields to the event loop. A message, not setTimeout: background tabs delay timers to ~1 s. */
-const nextTick = () =>
-  new Promise<void>((r) => {
-    const ch = new MessageChannel();
-    ch.port1.onmessage = () => r();
-    ch.port2.postMessage(null);
-  });
-
-/**
- * The next animation frame, or a short timeout when there is none: browsers pause animation
- * frames in background tabs, which is where the editor is while an agent works in another app.
- */
-export function nextFrame(ms = 50): Promise<void> {
-  return new Promise((r) => {
-    const t = setTimeout(r, ms);
-    requestAnimationFrame(() => {
-      clearTimeout(t);
-      r();
-    });
-  });
-}
+export { nextFrame } from './ticks';
 
 /**
  * Deterministic offline rendering. Takes over the live renderer, resizes it to

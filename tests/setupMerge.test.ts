@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedPaths, diffSetup, mergeNamed, rebaseSetup } from '../src/core/setupMerge';
+import { changedPaths, diffSetup, mergeNamed, rebaseSetup, summarizePaths } from '../src/core/setupMerge';
 
 const layer = (name: string, extra: Record<string, unknown> = {}) => ({ name, kind: 'text', opacity: 1, params: { text: name }, ...extra });
 const setup = (layers: unknown[], extra: Record<string, unknown> = {}) => ({
@@ -49,5 +49,21 @@ describe('setup merging', () => {
     expect(layers[0].opacity).toBe(0.2);
     expect(r.conflicts.some((c) => c.includes('opacity'))).toBe(true);
     expect(r.conflicts.some((c) => c.includes('Glow'))).toBe(true);
+  });
+});
+
+describe('summarizePaths', () => {
+  it('keeps short lists as they are', () => {
+    expect(summarizePaths(['scene › color', 'timeline › duration'])).toEqual(['scene › color', 'timeline › duration']);
+  });
+  it('groups long lists by where the changes are, with counts', () => {
+    const paths = [
+      ...Array.from({ length: 10 }, (_, i) => `surfaces › Screen › layers › Clock › params › p${i}`),
+      ...Array.from({ length: 5 }, (_, i) => `objects › Card ${i} › position`),
+    ];
+    const out = summarizePaths(paths);
+    expect(out.length).toBeLessThanOrEqual(12);
+    expect(out).toContain('surfaces › Screen › layers › Clock (10 changes)');
+    expect(out.filter((p) => p.startsWith('objects'))).toHaveLength(5);
   });
 });

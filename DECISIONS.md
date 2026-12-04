@@ -645,3 +645,22 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   uploads) so scrolling it in doesn't hitch. Visibility follows the last IntersectionObserver
   entry of a batch, not any of them: on a slow load, "visible at the top" and "hidden after the
   jump to an #anchor" arrive together, and a viewer far off screen kept rendering.
+- Agent tokens: the expensive reads were get_scene (the full setup plus a parts table) and the
+  setup reference, not the transport (results were already compact JSON). get_scene now sends
+  a compact setup: fields equal to their defaults are left out (layer visible/opacity/blend/
+  fit/span, generator params, material, uv, object rotation/scale, "easeInOut" on keys).
+  Leaving a field out of a setup already meant its default (or the current value, which then
+  is the default), so applying the compact setup changes nothing; a test checks this on a
+  layered project. Because the agent's view is now compact, a whole setup it sends back is
+  rebased against the compact form of the current project, so default-valued fields don't
+  show up as edits by the user. Model parts round coordinates to 1/1000 and facing shares to
+  whole percent (slivers under 1 % left out). The reference lists parameters as
+  `key` range =default — meaning, with the notation explained once; fonts are listed once,
+  and icon names are not repeated. Images stay as they were: their token cost depends on
+  pixels, and smaller default renders would make checking work harder.
+- In a hidden tab, browsers run no animation frames and hold timers to about once a second.
+  nextFrame (used by every agent command to let the editor catch up) fell back to a 50 ms
+  timer, which there took ~1 s, twice per command. When the tab is hidden it now only yields
+  (a MessageChannel message, which isn't throttled); nothing is drawn to a hidden tab, and
+  renders for the agent are made explicitly.
+

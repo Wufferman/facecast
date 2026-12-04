@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applySetup, buildPrompt, docToSetup, parseSetupText, type ApplyContext, type ModelInfo } from '../src/core/setup';
+import { applySetup, buildPrompt, compactSetup, docToSetup, parseSetupText, type ApplyContext, type ModelInfo } from '../src/core/setup';
+import { rebaseSetup } from '../src/core/setupMerge';
 import { emptyDoc, migrateDoc } from '../src/core/docDefaults';
 import type { Doc } from '../src/types';
 import { defaultParams } from '../src/content/generators';
@@ -242,3 +243,58 @@ describe('audio links', () => {
     expect(docToSetup(r.doc).surfaces[0].layers[0].audio).toEqual(audio);
   });
 });
+
+describe('compact setup (what agents read)', () => {
+  // Layer and key ids are made fresh on every apply: compare everything else.
+  const noIds = (v: unknown): unknown =>
+    Array.isArray(v) ? v.map(noIds) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== 'id').map(([k, x]) => [k, noIds(x)])) : v;
+  function rich(): Doc {
+    const d = doc();
+    d.surfaces[0].layers.push(
+      { id: 'l3', name: 'Clock', kind: 'label', visible: true, opacity: 0.8, blend: 'screen', fit: 'fill', params: { ...defaultParams('label'), text: '9:41', size: 20 }, tracks: { opacity: [{ id: 'k3', t: 1, v: 0, ease: 'easeInOut' }, { id: 'k4', t: 2, v: 1, ease: 'easeOut' }] }, span: null, motion: [{ type: 'fade-in', duration: 0.4 }] } as never,
+      { id: 'l4', name: 'Dot', kind: 'shape', visible: false, opacity: 1, blend: 'normal', fit: 'fill', params: defaultParams('shape'), tracks: {}, span: null, motion: [] } as never,
+    );
+    d.surfaces[0].material = { ...d.surfaces[0].material, emissive: 2.5 };
+    return d;
+  }
+
+  it('applies to exactly the same project as the full setup, in far fewer characters', () => {
+    const d = rich();
+    const full = docToSetup(d);
+    const compact = compactSetup(full);
+    expect(JSON.stringify(compact).length).toBeLessThan(JSON.stringify(full).length * 0.75);
+    const a = applySetup(d, full, ctx);
+    const b = applySetup(d, compact, ctx);
+    expect(b.errors).toEqual([]);
+    expect(noIds(b.doc)).toEqual(noIds(a.doc));
+    // Defaults are left out; values that differ stay.
+    const layers = compact.surfaces[0].layers as unknown as Record<string, unknown>[];
+    const clock = layers.find((l) => l.name === 'Clock')!;
+    expect(clock).toMatchObject({ opacity: 0.8, blend: 'screen', params: { text: '9:41', size: 20 } });
+    expect(clock).not.toHaveProperty('visible');
+    expect(clock.params).not.toHaveProperty('color');
+    expect((clock.keyframes as Record<string, unknown[]>).opacity).toEqual([{ t: 1, v: 0 }, { t: 2, v: 1, ease: 'easeOut' }]);
+    expect(layers.find((l) => l.name === 'Dot')).toMatchObject({ visible: false });
+  });
+
+  it("rebasing an agent's whole setup on the compact view keeps the user's edits and the agent's", () => {
+    const d = rich();
+    const seen = compactSetup(docToSetup(d)) as unknown as Record<string, unknown>;
+    // The agent changes the clock text in what it read...
+    const theirs = structuredClone(seen) as never as { surfaces: { layers: { name: string; params: Record<string, unknown> }[] }[] };
+    theirs.surfaces[0].layers.find((l) => l.name === 'Clock')!.params.text = '10:00';
+    // ...while the user dims the UI layer in the editor.
+    const edited = structuredClone(d);
+    edited.surfaces[0].layers[0].opacity = 0.5;
+    const r = rebaseSetup(seen, theirs, compactSetup(docToSetup(edited)) as unknown as Record<string, unknown>);
+    expect(r.conflicts).toEqual([]);
+    expect(r.userChanges).toEqual(['surfaces › Display › layers › UI › opacity']);
+    const out = applySetup(edited, r.setup as never, ctx);
+    expect(out.errors).toEqual([]);
+    const layers = out.doc.surfaces[0].layers;
+    expect(layers.find((l) => l.name === 'Clock')!.params.text).toBe('10:00');
+    expect(layers.find((l) => l.name === 'UI')!.opacity).toBe(0.5);
+    expect(noIds(layers.find((l) => l.name === 'Dot'))).toEqual(noIds(applySetup(d, docToSetup(d), ctx).doc.surfaces[0].layers.find((l) => l.name === 'Dot')));
+  });
+});
+

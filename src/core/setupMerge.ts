@@ -155,3 +155,22 @@ function prune(patch: Obj, seen: Json, current: Json, path: string[], conflicts:
     } else if (isObj(seen) && isObj(current)) prune(v, seen[k], current[k], [...path, k], conflicts);
   }
 }
+
+/**
+ * A short list of changed paths: when there are more than `max`, paths are grouped by their
+ * first segments with a count ("surfaces › Screen › layers › Clock (4 changes)"), coarser
+ * until the list fits. An agent needs to know where things changed, not every field.
+ */
+export function summarizePaths(paths: string[], max = 12): string[] {
+  if (paths.length <= max) return paths;
+  for (const depth of [4, 2, 1]) {
+    const groups = new Map<string, number>();
+    for (const p of paths) {
+      const k = p.split(' › ').slice(0, depth).join(' › ');
+      groups.set(k, (groups.get(k) ?? 0) + 1);
+    }
+    if (groups.size <= max || depth === 1) return [...groups].slice(0, max).map(([k, n]) => (n > 1 ? `${k} (${n} changes)` : k));
+  }
+  return paths.slice(0, max);
+}
+

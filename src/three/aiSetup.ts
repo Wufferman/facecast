@@ -64,6 +64,8 @@ function triangleNormals(mesh: THREE.Mesh, each: (tri: number, n: THREE.Vector3,
   }
 }
 
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+
 export function modelInfo(engine: Engine, doc: Doc): ModelInfo {
   const names = meshNames(engine);
   const meshes: MeshInfo[] = atRest(engine, () =>
@@ -91,13 +93,20 @@ export function modelInfo(engine: Engine, doc: Doc): ModelInfo {
         area[best] = (area[best] ?? 0) + a;
         total += a;
       });
-      for (const k of Object.keys(area) as Facing[]) area[k] = (area[k] ?? 0) / (total || 1);
+      // Shares of the area by direction, largest first, to two decimals; slivers under 1 % are
+      // left out. Coordinates to 3 decimals (about 1/1000 of the model): full float precision
+      // only cost the agent tokens.
+      const facing: Partial<Record<Facing, number>> = {};
+      for (const [k, v] of (Object.entries(area) as [Facing, number][]).sort((a, b) => b[1] - a[1])) {
+        const share = Math.round((v / (total || 1)) * 100) / 100;
+        if (share >= 0.01) facing[k] = share;
+      }
       return {
         name: names[i],
         triangles: tris,
-        center: [center.x, center.y, center.z] as [number, number, number],
-        size: [size.x, size.y, size.z] as [number, number, number],
-        facing: area,
+        center: [r3(center.x), r3(center.y), r3(center.z)] as [number, number, number],
+        size: [r3(size.x), r3(size.y), r3(size.z)] as [number, number, number],
+        facing,
         internal: engine.hiddenMeshes.has(mesh) || undefined,
       };
     }),
@@ -107,7 +116,7 @@ export function modelInfo(engine: Engine, doc: Doc): ModelInfo {
     .map((a) => ({ name: a.name, kind: isFontAsset(a) ? 'font' : a.mime === 'image/gif' ? 'gif' : a.mime.startsWith('video/') ? 'video' : a.mime.startsWith('image/') ? 'image' : 'lottie' }));
   const label = (o: Doc['objects'][number]) => (o.source.kind === 'sample' ? `${o.name} (sample "${o.source.id}")` : `${o.name} (${o.source.name})`);
   const modelName = doc.objects.length ? doc.objects.map(label).join(', ') : 'none';
-  const surfaces = doc.surfaces.map((s) => ({ name: s.name, aspect: engine.surfaceVisual(s.id)?.aspect ?? 1 }));
+  const surfaces = doc.surfaces.map((s) => ({ name: s.name, aspect: r3(engine.surfaceVisual(s.id)?.aspect ?? 1) }));
   const objects = doc.objects.map((o) => ({ name: o.name, file: o.source.kind === 'sample' ? `sample ${o.source.id}` : o.source.name, parent: doc.objects.find((p) => p.id === o.parent)?.name ?? null }));
   const soundtrack = doc.audio ? { name: doc.audio.name, duration: doc.audio.duration, offset: doc.audio.offset } : null;
   return { name: modelName, meshes, surfaces, objects, clips: engine.clipNames, assets, soundtrack };

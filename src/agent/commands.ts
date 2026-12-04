@@ -12,7 +12,7 @@ import { objectTransformAt } from '../three/sceneObject';
 import type { SampleId } from '../types';
 import type { CameraMoveKind } from '../core/cameraMoves';
 import type { InsertDirection, InsertStyle } from '../core/insertion';
-import { changedPaths, diffSetup, mergeNamed, rebaseSetup } from '../core/setupMerge';
+import { changedPaths, diffSetup, mergeNamed, rebaseSetup, summarizePaths } from '../core/setupMerge';
 import type { Doc } from '../types';
 import { beginCommand, commandLabel, endCommand } from './activity';
 import { freezeView } from '../three/viewFreeze';
@@ -121,7 +121,7 @@ const toSetup = async (doc: Doc) => (await import('../core/setup')).docToSetup(d
 
 const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>> = {
   async get_scene(p) {
-    const { docToSetup } = await import('../core/setup');
+    const { docToSetup, compactSetup } = await import('../core/setup');
     const doc = useDoc.getState().doc;
     const ui = useUI.getState();
     const surface = doc.surfaces.find((s) => s.id === ui.selectedSurfaceId);
@@ -150,7 +150,8 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
         cameraKeys: doc.cameraKeys.length,
       };
     } else {
-      result.setup = docToSetup(doc);
+      // Values at their defaults are left out: about half the tokens on layered projects.
+      result.setup = compactSetup(docToSetup(doc));
       agentView = structuredClone(result.setup) as Record<string, unknown>;
       viewHandled = true;
     }
@@ -170,7 +171,7 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
   },
 
   async apply_setup(p) {
-    const [{ applySetup, docToSetup, parseSetupText, SETUP_FORMAT }, { targetResolver }] = await Promise.all([import('../core/setup'), import('../three/aiSetup')]);
+    const [{ applySetup, docToSetup, compactSetup, parseSetupText, SETUP_FORMAT }, { targetResolver }] = await Promise.all([import('../core/setup'), import('../three/aiSetup')]);
     let setup = p.setup as Record<string, unknown> | string;
     if (typeof setup === 'string') {
       const parsed = parseSetupText(setup);
@@ -187,7 +188,8 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     else if (agentView && p.replace !== true) {
       // A whole setup, based on what the agent saw: apply only what it changed, on top of the
       // project as it is now (with whatever the user did in the editor meanwhile).
-      const r = rebaseSetup(agentView, full, current);
+      // The agent saw the compact setup (defaults left out): compare like with like.
+      const r = rebaseSetup(agentView, full, compactSetup(current as never) as unknown as Record<string, unknown>);
       full = { ...r.setup, format: SETUP_FORMAT, version: 1 };
       kept = r.userChanges;
       conflicts = r.conflicts;
@@ -211,7 +213,7 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
         summary: r.summary,
         errors: r.errors,
         adjusted: r.warnings,
-        ...(kept.length ? { kept_user_changes: kept.slice(0, 40) } : {}),
+        ...(kept.length ? { kept_user_changes: summarizePaths(kept) } : {}),
         ...(conflicts.length ? { conflicts } : {}),
       },
       note: r.errors.length ? `${r.errors.length} errors` : r.summary.slice(0, 2).join('; ') };
@@ -535,7 +537,7 @@ export async function runAgentCommand(method: string, params: Params, progress?:
     if (userEdits.length && out.result && typeof out.result === 'object' && !Array.isArray(out.result)) {
       out.result = {
         ...(out.result as Record<string, unknown>),
-        user_edits_since_last_command: userEdits.slice(0, 40),
+        user_edits_since_last_command: summarizePaths(userEdits),
       };
     }
     return out;

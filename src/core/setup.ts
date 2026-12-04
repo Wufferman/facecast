@@ -251,22 +251,86 @@ export function docToSetup(doc: Doc): Setup {
   };
 }
 
+/**
+ * A setup without the values that are at their defaults: what an agent reads (get_scene).
+ * Leaving a field out of a setup means the same as its default (or keeps the current value,
+ * which then is the default), so applying the compact setup changes nothing, while a project
+ * with many layers reads in about half the tokens.
+ */
+export function compactSetup(setup: Setup): Setup {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const drop = <T extends Record<string, unknown>>(o: T, defaults: Record<string, unknown>): Partial<T> => {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(o)) if (v !== undefined && !(k in defaults && same(v, defaults[k]))) out[k] = v;
+    return out as Partial<T>;
+  };
+  const keys = (k: Record<string, SetupKey[]> | undefined) => {
+    if (!k || !Object.keys(k).length) return undefined;
+    const out: Record<string, SetupKey[]> = {};
+    for (const [track, list] of Object.entries(k)) out[track] = list.map((key) => (key.ease === 'easeInOut' ? { t: key.t, v: key.v } : key));
+    return out;
+  };
+  const fontLabel = (v: unknown) => FONT_OPTIONS.find((o) => o.value === v)?.label ?? v;
+  return {
+    ...setup,
+    objects: setup.objects?.map((o) => drop({ ...o, keyframes: keys(o.keyframes) }, { rotation: [0, 0, 0], scale: 1, visible: true, parent: null })) as Setup['objects'],
+    surfaces: setup.surfaces.map((s) => {
+      const material = drop(s.material ?? {}, DEFAULT_MATERIAL as unknown as Record<string, unknown>);
+      const uv = drop(s.uv ?? {}, DEFAULT_UV as unknown as Record<string, unknown>);
+      return drop(
+        {
+          ...s,
+          material: Object.keys(material).length ? material : undefined,
+          uv: Object.keys(uv).length ? uv : undefined,
+          keyframes: keys(s.keyframes),
+          layers: s.layers?.map((l) => {
+            const gen = l.kind && isGenerator(l.kind) ? defaultParams(l.kind) : { start: 0, speed: 1, trimIn: 0, trimOut: 0, loop: true };
+            if ('font' in gen) gen.font = fontLabel(gen.font) as string;
+            const params = drop(l.params ?? {}, gen);
+            return drop(
+              { ...l, params: Object.keys(params).length ? params : undefined, keyframes: keys(l.keyframes) },
+              { visible: true, opacity: 1, blend: 'normal', fit: l.kind === 'image' ? 'fit' : 'fill', span: null },
+            );
+          }),
+        },
+        { visible: true, target: 'existing' },
+      );
+    }) as Setup['surfaces'],
+  };
+}
+
 // ------------------------------------------------------------------ prompt
 
-function paramLine(p: ParamDef): string {
-  const parts: string[] = [`\`${p.key}\` (${p.type === 'textarea' || p.type === 'code' ? 'string' : p.type}`];
-  if (p.type === 'number' && (p.min !== undefined || p.max !== undefined)) parts.push(` ${p.min ?? '…'}–${p.max ?? '…'}`);
-  // Fonts by name (their values are long font lists); any other choice by value.
-  if (p.type === 'select') parts.push(`: ${p.options!.map((o) => `"${p.key === 'font' ? o.label : o.value}"`).join(' | ')}${p.key === 'font' ? ' | an uploaded font file name' : ''}`);
-  parts.push(`, default ${JSON.stringify(p.type === 'code' || p.type === 'textarea' ? String(p.default).slice(0, 60) + (String(p.default).length > 60 ? '…' : '') : p.default)}`);
-  if (isAnimatable(p)) parts.push(', animatable');
-  parts.push(')');
-  return `${parts.join('')} — ${p.label}${p.hint ? `. ${p.hint}` : ''}`;
+/**
+ * One parameter in the reference, compactly: `key` type-or-range =default — meaning. The legend
+ * above the list explains the notation once instead of every line spelling it out.
+ */
+function paramLine(p: ParamDef, description = ''): string {
+  const fontLabel = (v: unknown) => FONT_OPTIONS.find((o) => o.value === v)?.label ?? v;
+  let type: string;
+  if (p.type === 'number') type = p.min !== undefined || p.max !== undefined ? `${p.min ?? '…'}–${p.max ?? '…'}` : 'number';
+  else if (p.type === 'select' && p.key === 'font') type = 'font';
+  else if (p.type === 'select') {
+    const values = p.options!.map((o) => o.value);
+    // Font weights: a numbered run reads as a range.
+    if (values.length > 4 && values.every((v, i) => v === String(100 * (i + 1)))) type = `"100"…"${values[values.length - 1]}"`;
+    // Choices the generator's description already lists (icons) aren't repeated.
+    else if (values.length > 8 && values.every((v) => description.includes(v))) type = 'one of the names above';
+    else type = values.map((v) => `"${v}"`).join('|');
+  } else if (p.type === 'textarea' || p.type === 'code') type = 'string';
+  else type = p.type;
+  const raw = p.key === 'font' ? fontLabel(p.default) : p.type === 'code' || p.type === 'textarea' ? String(p.default).slice(0, 60) + (String(p.default).length > 60 ? '…' : '') : p.default;
+  const animatable = isAnimatable(p);
+  const flag = !animatable && (p.type === 'number' || p.type === 'color' || p.type === 'bool') ? ' static' : animatable && p.type !== 'number' && p.type !== 'color' && p.type !== 'bool' ? ' animatable' : '';
+  // The label adds nothing when it only repeats the key.
+  const label = p.label.toLowerCase() === p.key.toLowerCase() ? '' : p.label;
+  const meaning = [label, p.hint].filter(Boolean).join('. ');
+  return `\`${p.key}\` ${type} =${JSON.stringify(raw)}${flag}${meaning ? ` — ${meaning}` : ''}`;
 }
 
 /** Markdown reference of everything a setup can contain. */
 export function setupReference(): string {
-  const gens = GENERATOR_LIST.map((g) => `- **${g.kind}** — ${g.description}\n${g.params.map((p) => `  - ${paramLine(p)}`).join('\n')}`).join('\n');
+  const gens = GENERATOR_LIST.map((g) => `- **${g.kind}** — ${g.description}\n${g.params.map((p) => `  - ${paramLine(p, g.description)}`).join('\n')}`).join('\n');
   return `### Setup format reference
 
 Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "scene", "animation", "surfaces": [...], "scenes": [...], "camera" }\`.
@@ -299,7 +363,7 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 - \`keyframes\`: { "<track>": [ { "t": seconds, "v": value, "ease": "${EASES.join('" | "')}" } ] }. Tracks: "visible" (bool), "opacity" (0–1), "p.<param>" for animatable params (numbers, colours, booleans). Keys use timeline time; "ease" shapes the change towards the next key.
 - Media layers also take params \`start\`, \`speed\`, \`trimIn\`, \`trimOut\`, \`loop\`.
 
-**Generators** (\`kind\` and \`params\`):
+**Generators** (\`kind\` and \`params\`). Each param: \`key\` type or range =default — meaning. Numbers, colours and booleans are animatable (keyframe track "p.<key>") unless marked static. \`font\` takes one of: ${FONT_OPTIONS.map((o) => `"${o.label}"`).join(' | ')}, or an uploaded font file name.
 ${gens}
 
 **Scenes** — named timeline sections viewers can switch between with buttons: \`{ "name", "start", "end", "loop" (bool), "next" (name of the scene that follows when loop is false, or null to stop), "transition" }\`. Scenes may overlap; effects inside a scene come from the layer spans/keyframes at those times. Activating a scene plays its own animation from its start, wherever playback was, and blends into it from what is on screen (camera, object placement, surface content and glow): \`"transition": { "duration": 0.6, "ease": "easeInOut" }\` (the default when omitted; duration 0 cuts). Design each scene to stand on its own: a button can start it at any moment.

@@ -3,7 +3,7 @@
   "tools": [
     {
       "name": "get_scene",
-      "description": "The current project: its setup JSON (the facecast-setup format: surfaces and their layers, objects, scenes, camera, timeline), a table of the model parts (meshes with names, sizes, positions and facing), what the user has selected, the playhead, the soundtrack and the editor camera view. detail \"summary\" returns only names (objects, surfaces → layers, scenes): fast for checking state between edits. parts: false leaves out the parts table; a string keeps only parts whose name contains it.",
+      "description": "The current project: its setup JSON (the facecast-setup format: surfaces and their layers, objects, scenes, camera, timeline), a table of the model parts (meshes with names, sizes, positions and facing), what the user has selected, the playhead, the soundtrack and the editor camera view. Fields at their default values (see get_setup_reference) are left out of the setup, and keyframes without \"ease\" use easeInOut. detail \"summary\" returns only names (objects, surfaces → layers, scenes): fast for checking state between edits. parts: false leaves out the parts table; a string keeps only parts whose name contains it.",
       "inputSchema": {
         "type": "object",
         "properties": {
