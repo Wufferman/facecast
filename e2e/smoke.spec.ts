@@ -1572,6 +1572,7 @@ test('viewers on one page take turns: only those on screen render, spread over d
     return {
       running: vs.filter((v) => v.started).map((v) => v.id || v.getAttribute('src')),
       offScreenRunning: vs.filter((v) => v.started && !onScreen(v)).length,
+      offScreen: vs.filter((v) => v.started && !onScreen(v)).map((v) => ({ id: v.id, visible: v.visible, near: v.near, top: v.getBoundingClientRect().top, bottom: v.getBoundingClientRect().bottom, h: innerHeight, scrollY })),
       maxPerFrame: Math.max(...perFrame.values()),
       counts: Object.fromEntries(counts),
     };
