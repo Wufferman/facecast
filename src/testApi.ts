@@ -5,6 +5,7 @@ import { usePlayhead } from './state/playhead';
 import { applyPick } from './three/Viewer';
 import * as actions from './actions';
 import { projectBytes, loadProjectBytes } from './actions';
+import { SurfaceCompositor } from './content/compositor';
 
 /** Small hook for end-to-end tests and debugging from the console. */
 export function installTestApi() {
@@ -33,6 +34,8 @@ export function installTestApi() {
     agent: (method: string, params: Record<string, unknown> = {}) => import('./agent/commands').then((m) => m.runAgentCommand(method, params)),
     /** The project history (state/history). */
     history: () => import('./state/history'),
+    /** Turns the compositor's direct-draw fast path on or off, to compare its pixels. */
+    compositorDirect: (on: boolean) => void (SurfaceCompositor.direct = on),
     pick: (meshKey: number, face: number, op: 'replace' | 'add' | 'remove' = 'replace', object?: string) => applyPick({ object, meshKey }, face, op),
   };
 }

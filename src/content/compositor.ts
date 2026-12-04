@@ -4,9 +4,29 @@ import { rgba } from '../core/color';
 import { GENERATORS, isGenerator } from './generators';
 import type { LayerCache } from './types';
 import type { MediaRegistry } from './media';
-import { evaluateMotion, isIdentity, motionKey } from './motion';
+import { evaluateMotion, isIdentity, motionKey, type MotionState } from './motion';
 import type { AudioFrame } from './types';
 import { linkValue, type AudioReader } from '../core/audio';
+
+/** Clips to a motion's reveal and applies its translation, rotation and scale. */
+function applyMotion(target: CanvasRenderingContext2D, mo: MotionState, w: number, h: number) {
+  if (mo.reveal < 1) {
+    target.beginPath();
+    const rw = w * mo.reveal;
+    const rh = h * mo.reveal;
+    if (mo.revealFrom === 'left') target.rect(0, 0, rw, h);
+    else if (mo.revealFrom === 'right') target.rect(w - rw, 0, rw, h);
+    else if (mo.revealFrom === 'top') target.rect(0, 0, w, rh);
+    else target.rect(0, h - rh, w, rh);
+    target.clip();
+  }
+  const px = mo.px * w;
+  const py = mo.py * h;
+  target.translate(px + mo.tx * w, py + mo.ty * h);
+  if (mo.rot) target.rotate(mo.rot);
+  target.scale(mo.sx, mo.sy);
+  target.translate(-px, -py);
+}
 
 /** Audio frame for generators at timeline time t. */
 function audioFrame(reader: AudioReader | null, t: number): AudioFrame | undefined {
@@ -81,6 +101,9 @@ export class SurfaceCompositor {
   private scratch: HTMLCanvasElement;
   private sctx: CanvasRenderingContext2D;
   private caches = new Map<string, LayerCache>();
+
+  /** Draw layers straight onto the surface where that gives the same pixels. Off only to compare in tests. */
+  static direct = true;
 
   constructor(private media: MediaRegistry) {
     this.canvas = document.createElement('canvas');
@@ -171,6 +194,58 @@ export class SurfaceCompositor {
     return true;
   }
 
+  /**
+   * Fast path: draws a layer straight onto target, skipping the scratch canvas and its
+   * full-surface clear and copy. Only where the pixels come out the same: single-image layers
+   * (media, shaders) always; other generators when fully opaque, normal blend, and moved by at
+   * most a wipe or a shift (group opacity, and shadows under scaling, need the scratch copy).
+   * Returns false when the layer needs the scratch route.
+   */
+  private drawDirect(target: CanvasRenderingContext2D, layer: Layer, t: number, localT: number, localDuration: number, playing: boolean, paramMods: Record<string, number> | null, opacity: number, op: GlobalCompositeOperation, scale: number): boolean {
+    let mo = evaluateMotion(layer.motion, localT, localDuration);
+    if (scale !== 1) mo = { ...mo, sx: mo.sx * scale, sy: mo.sy * scale };
+    const alpha = opacity * mo.alpha;
+    const def = isGenerator(layer.kind) ? GENERATORS[layer.kind] : null;
+    if (def && !def.single && (alpha < 1 || op !== 'source-over' || mo.sx !== 1 || mo.sy !== 1 || mo.rot)) return false;
+    if (alpha <= 0 || mo.reveal <= 0) return true;
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    const src = def ? null : this.media.get(layer);
+    if (!def) {
+      if (!src) return true;
+      src.update(localT, playing, layer);
+      if (!src.drawable) return true;
+    }
+    target.save();
+    target.globalCompositeOperation = op;
+    target.globalAlpha = alpha;
+    if (!isIdentity(mo)) {
+      applyMotion(target, mo, w, h);
+      // The scratch canvas cut the layer at the surface edges before moving it.
+      target.beginPath();
+      target.rect(0, 0, w, h);
+      target.clip();
+    }
+    if (def) {
+      const params = evaluateParams(layer.params, layer.tracks, t);
+      if (paramMods) Object.assign(params, paramMods);
+      try {
+        def.draw(target, w, h, { t: localT, duration: localDuration, audio: audioFrame(this.media.audio, t) }, params, this.cache(layer.id));
+      } catch (e) {
+        console.warn('Generator failed', layer.kind, e);
+      }
+    } else {
+      const r = fitRect(src!.width, src!.height, w, h, layer.fit);
+      try {
+        target.drawImage(src!.drawable!, r.x, r.y, r.w, r.h);
+      } catch {
+        // Video frames can be unavailable briefly while seeking.
+      }
+    }
+    target.restore();
+    return true;
+  }
+
   /** Draws the scratch canvas onto target with the layer's opacity and motion. */
   private stamp(target: CanvasRenderingContext2D, layer: Layer, opacity: number, localT: number, localDuration: number, op: GlobalCompositeOperation, scale = 1) {
     const w = this.canvas.width;
@@ -184,22 +259,7 @@ export class SurfaceCompositor {
     } else if (mo.alpha > 0 && mo.reveal > 0) {
       target.save();
       target.globalAlpha = opacity * mo.alpha;
-      if (mo.reveal < 1) {
-        target.beginPath();
-        const rw = w * mo.reveal;
-        const rh = h * mo.reveal;
-        if (mo.revealFrom === 'left') target.rect(0, 0, rw, h);
-        else if (mo.revealFrom === 'right') target.rect(w - rw, 0, rw, h);
-        else if (mo.revealFrom === 'top') target.rect(0, 0, w, rh);
-        else target.rect(0, h - rh, w, rh);
-        target.clip();
-      }
-      const px = mo.px * w;
-      const py = mo.py * h;
-      target.translate(px + mo.tx * w, py + mo.ty * h);
-      if (mo.rot) target.rotate(mo.rot);
-      target.scale(mo.sx, mo.sy);
-      target.translate(-px, -py);
+      applyMotion(target, mo, w, h);
       target.drawImage(this.scratch, 0, 0);
       target.restore();
     }
@@ -229,7 +289,9 @@ export class SurfaceCompositor {
       if (!visible || opacity <= 0) return;
       const matte = i > 0 ? layer.matte : null;
       if (!matte) {
-        if (this.renderContent(layer, t, localT, localDuration, playing, mods.params)) this.stamp(ctx, layer, opacity, localT, localDuration, BLEND[layer.blend] ?? 'source-over', mods.scale);
+        const op = BLEND[layer.blend] ?? 'source-over';
+        if (SurfaceCompositor.direct && this.drawDirect(ctx, layer, t, localT, localDuration, playing, mods.params, opacity, op, mods.scale)) return;
+        if (this.renderContent(layer, t, localT, localDuration, playing, mods.params)) this.stamp(ctx, layer, opacity, localT, localDuration, op, mods.scale);
         return;
       }
       // Track matte: layer → A, matte → B, then keep A where B is (or isn't) opaque.

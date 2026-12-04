@@ -69,7 +69,8 @@
 - **Container image:** Dockerfile (static build served unprivileged on 8080) published to the repository's packages for amd64/arm64 on every change to main.
 - **One-click connect:** the editor finds facecast running on this computer (the installed extension or the helper) and connects without a link, then reconnects by itself on later visits; facecast-mcp 0.6.0. Top bar no longer squeezes controls in narrower windows.
 - **Player performance:** HTML players keep objects shown later in the timeline (flipbooks); glass renders its see-through pass at half resolution on Balanced/Low; players cap playback at the project frame rate; `open_editor` reuses an open tab instead of opening more (facecast-mcp 0.6.1).
-- **Tests:** 113 unit tests and 25 Playwright tests.
+- **Faster surface layers:** layers that can be are drawn straight onto the surface instead of through a scratch canvas (2 fewer full-surface passes each), with pixels checked against the old route on every sample. The laptop's screen surface went from 2.3 to 0.25 ms per update, its RGB keys from 2.0 to 0.7 ms.
+- **Tests:** 127 unit tests and 35 Playwright tests.
 
 ## Verified manually (headless Chromium, software WebGL)
 - MP4 (H.264) export decodes at the right size and duration; GIF has 45 frames; GLB and

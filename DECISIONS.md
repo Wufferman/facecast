@@ -617,3 +617,11 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
 - `open_editor` gives an open editor tab up to 8 s to reconnect before opening a new one, and a
   tab another tab took the connection from doesn't take it back by itself, so tabs don't pile
   up or fight over the connection.
+- Surface layers used to be drawn each into a scratch canvas (cleared first), then copied onto
+  the surface: three full-surface passes per layer per update, which dominated the CPU frame
+  time of busy surfaces (the laptop's screen, RGB keys). A layer now goes straight onto the
+  surface when that gives the same pixels: single-image layers (images, video, shaders, marked
+  `single` on their generator) with any opacity, blend or motion; other generators when fully
+  opaque, normal blend, and moved by at most a wipe or a shift. Fades, blend modes and
+  scale/rotate on vector layers keep the scratch copy, because group opacity and shadows under
+  scaling come out differently without it. An e2e test renders every sample surface both ways.

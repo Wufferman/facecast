@@ -48,6 +48,11 @@ export interface GeneratorDef {
    * Generators without it are redrawn every frame.
    */
   key?(f: FrameInfo, p: Params, w: number, h: number): string | number;
+  /**
+   * draw() paints a single image (no overlapping strokes), so the compositor may draw it
+   * straight onto the surface with the layer's opacity and blend mode, skipping a scratch copy.
+   */
+  single?: boolean;
 }
 
 export function isAnimatable(def: ParamDef): boolean {

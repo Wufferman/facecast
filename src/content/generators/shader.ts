@@ -112,6 +112,7 @@ export const shader: GeneratorDef = {
   category: 'Code',
   description: 'Custom fragment shader with iTime and iResolution (Shadertoy style).',
   params: [{ key: 'code', label: 'Fragment shader', type: 'code', default: DEFAULT_SHADER }],
+  single: true,
   draw(ctx, w, h, f, p, cache) {
     // Render at reduced resolution for speed; the compositor scales it up.
     const sw = Math.max(8, Math.round(w / 2));

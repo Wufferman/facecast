@@ -1489,3 +1489,44 @@ test('the HTML player keeps objects that are hidden at the start and shown later
   expect(await page.evaluate((oid) => (window as any).__facecast.engine.objects.get(oid).root.visible, id)).toBe(false);
   expect(errors).toEqual([]);
 });
+
+test('surface layers drawn straight onto the surface look the same as through the scratch canvas', async ({ page }) => {
+  test.setTimeout(240_000);
+  const errors = await openApp(page);
+  for (const file of ['laptop.facecast', 'keyboard.facecast', 'macropad.facecast', 'timed.facecast', 'dock.facecast']) {
+    await page.evaluate((f) => (window as any).__facecast.actions.openExampleProject(f), file);
+    await page.waitForFunction(() => (window as any).__facecast.engine.meshes.length > 0, null, { timeout: 60_000 });
+    await page.waitForTimeout(1500);
+    const worst = await page.evaluate(() => {
+      const api = (window as any).__facecast;
+      const doc = api.doc();
+      const dur = doc.timeline.duration;
+      let worst = { diff: 0, at: '' };
+      for (const s of doc.surfaces) {
+        const v = api.engine.surfaceVisual(s.id);
+        if (!v) continue;
+        const c = v.compositor;
+        for (let i = 0; i < 12; i++) {
+          // Shaders and other generators that depend on wall time are drawn at the same t both ways.
+          const t = (dur * i) / 12;
+          const px = (direct: boolean) => {
+            api.compositorDirect(direct);
+            c.render(s, t, dur, false);
+            return c.canvas.getContext('2d').getImageData(0, 0, c.canvas.width, c.canvas.height).data as Uint8ClampedArray;
+          };
+          const a = px(true);
+          const b = px(false);
+          let sum = 0;
+          for (let k = 0; k < a.length; k++) sum += Math.abs(a[k] - b[k]);
+          const diff = sum / a.length;
+          if (diff > worst.diff) worst = { diff, at: `${s.name} @ ${t.toFixed(2)}s` };
+        }
+      }
+      api.compositorDirect(true);
+      return worst;
+    });
+    // Mean per-channel difference out of 255: only antialiasing and float rounding may differ.
+    expect(worst.diff, `${file}: ${worst.at}`).toBeLessThan(0.5);
+  }
+  expect(errors).toEqual([]);
+});
