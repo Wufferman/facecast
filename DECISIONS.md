@@ -711,3 +711,7 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   reference is split on demand: most of it describes generators a task doesn't use. Open
   question: newer MCP clients receive JSON results twice (text and structuredContent);
   whether an agent app passes both to the model is up to the app.
+- No structuredContent: results are sent as JSON text only. The protocol's structured copy is
+  the same data for programs (validating against an output schema, which these tools don't
+  declare); for a model it adds nothing, and an app passing both to the model would double
+  the cost of every result. Text is what every client supports.

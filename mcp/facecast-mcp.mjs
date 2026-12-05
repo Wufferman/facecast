@@ -29,7 +29,7 @@ import dgram from 'node:dgram';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
-const VERSION = '0.8.0';
+const VERSION = '0.8.1';
 /** What this server can do beyond the basic bridge; the editor says what it can do in /hello. */
 const FEATURES = ['blobs', 'progress', 'catalog', 'share'];
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -971,11 +971,12 @@ async function shareRoute(url, req, res, origin) {
 
 // ---------------------------------------------------------------- tools
 let protocol = PROTOCOLS[PROTOCOLS.length - 1];
-/** Text for every client; JSON objects also as structuredContent for clients that read it. */
-const text = (t) =>
-  typeof t === 'string'
-    ? { content: [{ type: 'text', text: t }] }
-    : { content: [{ type: 'text', text: JSON.stringify(t) }], ...(protocol >= '2025-06-18' && t && typeof t === 'object' && !Array.isArray(t) ? { structuredContent: t } : {}) };
+/**
+ * Results as text only. JSON objects are not also sent as structuredContent: that is the same
+ * data again, useful to programs validating against an output schema (none here), and an agent
+ * app that showed the model both would pay for every result twice.
+ */
+const text = (t) => ({ content: [{ type: 'text', text: typeof t === 'string' ? t : JSON.stringify(t) }] });
 const num = { type: 'number' };
 const vec3 = { type: 'array', items: num, minItems: 3, maxItems: 3 };
 const EASES = ['linear', 'easeIn', 'easeOut', 'easeInOut', 'step'];

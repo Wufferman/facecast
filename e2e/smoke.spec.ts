@@ -979,9 +979,9 @@ test('the agent connection survives a server restart, reports progress and sends
     await expect(page.getByTestId('agent-open')).toContainText('Agent connected');
     await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
 
-    // Structured results for clients that read them, compact JSON text for the rest.
+    // Results as compact JSON text only: no structuredContent copy of the same data.
     const scene = await mcp.tool('get_scene', { detail: 'summary' });
-    expect(scene.structuredContent.summary.objects).toEqual(['Handheld']);
+    expect(scene.structuredContent).toBeUndefined();
     expect(JSON.parse(scene.content[0].text).summary.objects).toEqual(['Handheld']);
 
     // Progress notifications while a video renders; the video arrives as raw bytes.
@@ -1008,7 +1008,7 @@ test('the agent connection survives a server restart, reports progress and sends
     await expect(page.getByTestId('agent-open')).toContainText('Agent connected', { timeout: 20_000 });
     const again = await mcp.tool('get_scene', { detail: 'summary' });
     expect(again.isError).toBeFalsy();
-    expect(again.structuredContent.summary.objects).toEqual(['Handheld']);
+    expect(JSON.parse(again.content[0].text).summary.objects).toEqual(['Handheld']);
     expect(errors).toEqual([]);
   } finally {
     await mcp.stop();
@@ -1037,7 +1037,7 @@ test("edits made in the editor between an agent's calls are kept", async ({ page
     // …and the agent answers with a whole setup, based on what it read: a new look for the background.
     const theirs = structuredClone(seen);
     theirs.scene.color = '#224466';
-    const applied = (await mcp.tool('apply_setup', { setup: theirs })).structuredContent;
+    const applied = JSON.parse((await mcp.tool('apply_setup', { setup: theirs })).content[0].text);
     expect(applied.applied).toBe(true);
     expect(applied.kept_user_changes.join('\n')).toContain('timeline › duration');
     const doc = await page.evaluate(() => (window as any).__facecast.doc());
@@ -1047,11 +1047,11 @@ test("edits made in the editor between an agent's calls are kept", async ({ page
 
     // The next command tells the agent what the user changed in the meantime.
     await page.evaluate(() => (window as any).__facecast.store.getState().mutate((d: any) => void (d.surfaces[0].name = 'Big screen')));
-    const next = (await mcp.tool('get_scene', { detail: 'summary' })).structuredContent;
+    const next = JSON.parse((await mcp.tool('get_scene', { detail: 'summary' })).content[0].text);
     expect(next.user_edits_since_last_command.join('\n')).toContain('Big screen');
 
     // replace: true applies a setup exactly.
-    const exact = (await mcp.tool('apply_setup', { setup: { timeline: { duration: 5 } }, replace: true })).structuredContent;
+    const exact = JSON.parse((await mcp.tool('apply_setup', { setup: { timeline: { duration: 5 } }, replace: true })).content[0].text);
     expect(exact.applied).toBe(true);
     expect(await page.evaluate(() => (window as any).__facecast.doc().timeline.duration)).toBe(5);
     expect(errors).toEqual([]);
