@@ -42,6 +42,12 @@
   .gallery img { display: block; width: 100%; aspect-ratio: 480 / 326; object-fit: cover; }
   .gallery span { display: block; padding: 8px 12px 10px; font-size: 13px; color: var(--muted); }
   .gallery b { display: block; color: #e6e9f0; font-size: 14px; }
+  .teaser { display: grid; grid-template-columns: 220px 1fr; gap: 16px; align-items: center; margin: 24px 0 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; color: var(--muted); text-decoration: none; font-size: 14px; }
+  .teaser:hover { border-color: var(--accent); }
+  .teaser img { display: block; width: 100%; aspect-ratio: 480 / 326; object-fit: cover; }
+  .teaser b { display: block; color: #e6e9f0; font-size: 15px; margin-bottom: 4px; }
+  .teaser span { padding: 10px 16px 10px 0; }
+  @media (max-width: 760px) { .teaser { grid-template-columns: 1fr; } .teaser span { padding: 0 14px 12px; } }
 </style>
 </head>
 <body>
@@ -50,6 +56,8 @@
   <p>A drop-in web component for showing a 3D model with <b>live, animated surfaces</b> — screens, LEDs, buttons — straight from a <code>.facecast</code> project made in the <a href="./">facecast editor</a>. It works like <code>&lt;model-viewer&gt;</code> and also plays plain <code>.glb</code> / <code>.gltf</code> files.</p>
   <pre>&lt;script src="https://wufferman.github.io/facecast/facecast-viewer.min.js"&gt;&lt;/script&gt;
 &lt;facecast-viewer src="my-device.facecast" camera-controls autoplay&gt;&lt;/facecast-viewer&gt;</pre>
+
+  <a class="teaser" href="./teaser.html"><img src="./samples/previews/teaser.jpg" alt="A made-up phone apart in seven layers, with a glowing circuit board and charging coil" loading="lazy"><span><b>Aster One: a product teaser and its launch page</b>A made-up phone comes apart, the camera flies through it, and it rebuilds itself. A scroll-driven page plays its scenes in one viewer.</span></a>
 
   <div class="gallery" aria-label="Examples made from real CAD files">
     <a href="#example-laptop"><img src="./samples/previews/laptop.jpg" alt="Laptop with its lid open, a lock screen and six expansion cards in its sides" loading="lazy"><span><b>Laptop</b>The lid opens and expansion cards slide in</span></a>

@@ -9,7 +9,7 @@ import { DropZone, HelpDialog, Toasts, ViewportHUD, useShortcuts } from './ui/Ov
 import { useEngineSync } from './three/useEngineSync';
 import { useUI } from './state/ui';
 import { startAutosave, restoreAutosave } from './state/autosave';
-import { loadSample } from './actions';
+import { EXAMPLE_PROJECTS, loadSample, openExampleProject } from './actions';
 import { installTestApi } from './testApi';
 import { startEditorAudio } from './audio/editorAudio';
 import { Dockable } from './ui/popout';
@@ -40,6 +40,13 @@ export function App() {
       // The history of the restored project, if it was saved with it.
       else await restoreHistory(useDoc.getState().doc);
       stop = startAutosave();
+      // ?example=<file> opens one of the shipped example projects (links from the example pages).
+      const example = EXAMPLE_PROJECTS.find((e) => e.file === params.get('example'));
+      if (example) {
+        await openExampleProject(example.file);
+        params.delete('example');
+        history.replaceState(null, '', `${location.pathname}${params.size ? `?${params}` : ''}${location.hash}`);
+      }
       // Not when an agent opened the editor: the person is working through the agent.
       if (!fresh && useAgent.getState().status === 'off' && !localStorage.getItem('facecast.onboarded')) {
         useUI.getState().set({ helpOpen: true });

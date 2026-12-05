@@ -23,6 +23,7 @@ Pick a display, a button or an LED, give it images, video or procedural animatio
   <a href="https://wufferman.github.io/facecast/embed.html#example-macropad"><img src="docs/examples/macropad.gif" width="270" alt="A macro keypad assembles itself; its OLED shows a menu and the keys light up in a rainbow"></a>
   <a href="https://wufferman.github.io/facecast/embed.html#example-keyboard"><img src="docs/examples/keyboard.gif" width="270" alt="A keyboard assembles from its case, plate and keycaps, then a rainbow wave runs across the keys"></a>
 </p>
+<p align="center"><a href="https://wufferman.github.io/facecast/teaser.html"><b>▶ See the Aster One teaser and launch page</b></a> (or <a href="docs/examples/teaser.mp4">watch the film with sound</a>): a made-up phone that comes apart, with a camera fly-through, all from one project.</p>
 <p align="center"><sub>Made from real open-hardware CAD files: <a href="#real-cad-files-parts-that-fit-together">a laptop, a macro keypad and a keyboard</a>. Click one to play it live.</sub></p>
 
 ---
@@ -393,6 +394,35 @@ and the projects were built by [`laptop.mjs`](scripts/examples/laptop.mjs), [`ma
 and [`keyboard.mjs`](scripts/examples/keyboard.mjs). The models keep their own licenses
 (CC BY 4.0, MIT and Apache 2.0): see [`public/samples/CREDITS.md`](public/samples/CREDITS.md). The examples
 are demonstrations, not endorsed by or affiliated with the products' makers.
+
+#### A product teaser and its launch page
+
+<a href="https://wufferman.github.io/facecast/teaser.html"><img src="docs/examples/teaser.gif" width="480" alt="A made-up phone: its camera halo lights up, it turns to show its screen, comes apart into seven layers, the camera flies between the display and the circuit board, the phone rebuilds itself, runs its apps and camera, and ends on a title card"></a>
+
+**Aster One** is a made-up phone, built to show everything at once in a 34-second teaser:
+
+- **Awaken.** The camera halo draws itself, and the power button presses in to wake the screen behind a circular mask.
+- **Inside.** The phone comes apart into seven layers (the insertion helper in reverse), and the camera flies up the gap between the display and the glowing circuit board. Then the parts slide back in.
+- **Display.** A Lottie unlock, icons that pop in, finger taps and a swipe, a camera app with a masked video viewfinder, live widgets and a notification.
+- **Camera.** The action button fires a double flash while the halo spins.
+- **Finale.** A title card in an uploaded font.
+
+The charging coil, the speaker and the lens coatings follow a synthesized soundtrack.
+Watch the [full film with sound](docs/examples/teaser.mp4) (720p MP4, 34 s), exported from the editor with `export_media`.
+
+The [launch page](https://wufferman.github.io/facecast/teaser.html) ([`public/teaser.html`](public/teaser.html)) plays the same
+file in one `<facecast-viewer>`: scrolling plays its five scenes, and hotspots follow the buttons and the halo.
+The parts come from [`scripts/examples/phone-models.mjs`](scripts/examples/phone-models.mjs) and the project from
+[`scripts/examples/teaser.mjs`](scripts/examples/teaser.mjs).
+
+```html
+<facecast-viewer id="phone" src="teaser.facecast" scene="Awaken" autoplay ar></facecast-viewer>
+<script>
+  // Each chapter of the page plays its scene when it scrolls into the middle of the screen.
+  new IntersectionObserver((entries) => entries.forEach((e) => e.isIntersecting && phone.playScene(e.target.dataset.scene)),
+    { rootMargin: '-45% 0px -45% 0px' }).observe(document.querySelector('[data-scene="Inside"]'));
+</script>
+```
 
 #### Staging: auto-rotate on a transparent background
 

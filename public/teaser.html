@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aster One — a product teaser made with facecast</title>
+<meta name="description" content="A scroll-driven product launch page for Aster One, a made-up phone, built from one facecast project: live screens, an exploded view, a fly-through and a soundtrack.">
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<script src="./facecast-viewer.min.js"></script>
+<style>
+  :root { color-scheme: dark; --ink: #f5f6fa; --muted: #9aa3b8; --accent: #8fb4ff; --line: #ffffff1f; }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: #020203; color: var(--ink); font: 17px/1.55 "Inter", system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+  a { color: var(--accent); }
+
+  /* Top bar */
+  nav { position: fixed; inset: 0 0 auto 0; z-index: 10; display: flex; align-items: center; gap: 24px; padding: 14px 28px; backdrop-filter: blur(14px) saturate(1.4); background: #02020399; border-bottom: 1px solid var(--line); font-size: 14px; }
+  nav .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: .02em; color: var(--ink); text-decoration: none; }
+  nav .links { display: flex; gap: 20px; margin-left: auto; }
+  nav .links a { color: #c9cfdd; text-decoration: none; transition: color .2s; }
+  nav .links a[aria-current] { color: #fff; }
+  nav .made { margin-left: 12px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); text-decoration: none; font-size: 12px; }
+  @media (max-width: 720px) { nav .links { display: none; } nav .made { margin-left: auto; } }
+
+  /* The stage: one viewer stays on screen while the chapters scroll over it. */
+  .stage { position: sticky; top: 0; height: 100vh; height: 100svh; margin-bottom: -100vh; margin-bottom: -100svh; }
+  facecast-viewer { width: 100%; height: 100%; display: block; --poster-color: #020203; --progress-bar-color: var(--accent); }
+  .stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(120% 80% at 50% 50%, transparent 55%, #020203cc 100%); }
+
+  /* Chapters */
+  .chapter { position: relative; min-height: 160vh; display: flex; align-items: center; padding: 0 6vw; pointer-events: none; }
+  .chapter .card { max-width: 400px; pointer-events: auto; padding: 28px 30px; border-radius: 22px; background: linear-gradient(160deg, #0b0e18e6, #05060ad9); border: 1px solid var(--line); backdrop-filter: blur(10px); opacity: 0; transform: translateY(40px); transition: opacity .8s ease, transform .8s cubic-bezier(.2, .7, .2, 1); }
+  .chapter.in .card { opacity: 1; transform: none; }
+  .chapter.right { justify-content: flex-end; }
+  .eyebrow { font-size: 13px; letter-spacing: .18em; text-transform: uppercase; color: var(--accent); font-weight: 600; }
+  h1, h2 { font-weight: 600; letter-spacing: -.02em; margin: 10px 0 12px; line-height: 1.05; }
+  h2 { font-size: clamp(30px, 4.4vw, 52px); background: linear-gradient(180deg, #fff, #b9c6e8); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .card p { color: #c3c9d6; margin: 0 0 12px; }
+  .specs { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 18px; }
+  .specs div { border-top: 1px solid var(--line); padding-top: 10px; }
+  .specs b { display: block; font-size: 24px; font-weight: 600; }
+  .specs span { color: var(--muted); font-size: 13px; }
+  @media (max-width: 720px) {
+    .chapter, .chapter.right { align-items: flex-end; justify-content: center; padding: 0 14px 10vh; min-height: 150vh; }
+    .chapter .card { max-width: none; width: 100%; padding: 20px 22px; }
+  }
+
+  /* Hero */
+  .hero { min-height: 100vh; min-height: 100svh; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; text-align: center; padding: 0 16px 9vh; pointer-events: none; position: relative; }
+  .hero h1 { font-size: clamp(56px, 11vw, 148px); margin: 0; background: linear-gradient(180deg, #fff 30%, #8fa6dd); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .hero p { margin: 6px 0 26px; color: #c9cfdd; font-size: clamp(18px, 2vw, 22px); }
+  .hero .actions { pointer-events: auto; }
+  .actions { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+  .btn { appearance: none; border: 0; cursor: pointer; font: inherit; font-size: 15px; font-weight: 600; padding: 12px 22px; border-radius: 99px; text-decoration: none; display: inline-flex; align-items: center; gap: 8px; }
+  .btn.primary { background: #f5f6fa; color: #05060a; }
+  .btn.ghost { background: #ffffff14; color: #fff; border: 1px solid #ffffff2e; }
+  .btn:hover { filter: brightness(1.1); }
+  .scroll-hint { margin-top: 28px; font-size: 12px; letter-spacing: .2em; text-transform: uppercase; color: var(--muted); animation: hint 2.4s ease-in-out infinite; }
+  @keyframes hint { 50% { transform: translateY(6px); opacity: .6; } }
+
+  /* Chapter progress, right edge */
+  .dots { position: fixed; right: 18px; top: 50%; transform: translateY(-50%); z-index: 5; display: flex; flex-direction: column; gap: 10px; }
+  .dots a { width: 8px; height: 8px; border-radius: 50%; background: #ffffff40; transition: all .3s; }
+  .dots a[aria-current] { background: var(--accent); height: 24px; border-radius: 4px; }
+  @media (max-width: 720px) { .dots { display: none; } }
+
+  /* Hotspots */
+  .hs { pointer-events: auto; transform: translate(-50%, -50%); background: none; border: 0; padding: 0; cursor: default; opacity: 0; transition: opacity .5s; }
+  .hs[data-visible][data-chapter-on] { opacity: 1; }
+  .hs i { display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px #8fb4ff40, 0 0 18px #8fb4ff; }
+  .hs span { position: absolute; left: 22px; top: 50%; transform: translateY(-50%); white-space: nowrap; font: 600 12px/1 system-ui, sans-serif; color: #fff; background: #0b0e18d9; border: 1px solid var(--line); padding: 7px 10px; border-radius: 8px; }
+  .hs.left span { left: auto; right: 22px; }
+
+  /* After the film: how it was made */
+  .made-with { position: relative; z-index: 2; background: #020203; padding: 110px 6vw 60px; border-top: 1px solid var(--line); }
+  .made-with .inner { max-width: 1080px; margin: 0 auto; }
+  .made-with h2 { font-size: clamp(28px, 3.6vw, 44px); }
+  .lede { color: #c3c9d6; max-width: 720px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin: 34px 0; }
+  .grid div { padding: 18px 20px; border-radius: 16px; background: #0b0e18; border: 1px solid var(--line); }
+  .grid h3 { margin: 0 0 6px; font-size: 16px; }
+  .grid p { margin: 0; color: var(--muted); font-size: 14px; }
+  .grid code { color: #c9d6ff; font-size: 13px; }
+  footer { color: var(--muted); font-size: 13px; margin-top: 50px; border-top: 1px solid var(--line); padding-top: 20px; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .chapter .card { transition: none; } .scroll-hint { animation: none; } }
+</style>
+</head>
+<body>
+<nav>
+  <a class="brand" href="#top" aria-label="Aster One">
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M12 1C12.9 7.6 16.4 11.1 23 12C16.4 12.9 12.9 16.4 12 23C11.1 16.4 7.6 12.9 1 12C7.6 11.1 11.1 7.6 12 1Z"/></svg>
+    Aster One
+  </a>
+  <div class="links">
+    <a href="#inside" data-for="Inside">Inside</a>
+    <a href="#display" data-for="Display">Display</a>
+    <a href="#camera" data-for="Camera">Camera</a>
+  </div>
+  <a class="made" href="#made-with">Made with facecast</a>
+</nav>
+
+<div class="stage" id="top">
+  <facecast-viewer id="phone" src="./samples/teaser.facecast" scene="Awaken" autoplay ar loading="eager" interaction-prompt="none" alt="Aster One, a made-up phone: its camera halo lights up, it turns to show its screen, comes apart layer by layer and back together, shows its apps and camera, and ends on a title card">
+    <button class="hs" slot="hotspot-halo" data-chapter="Awaken Camera" data-position="0.017 0.125 -0.0075" data-normal="0 0 -1" tabindex="-1"><i></i><span>Halo light ring</span></button>
+    <button class="hs left" slot="hotspot-power" data-chapter="Awaken Finale" data-position="0.0365 0.104 0" data-normal="1 0 0" tabindex="-1"><i></i><span>Power button</span></button>
+    <button class="hs" slot="hotspot-action" data-chapter="Camera" data-position="-0.0365 0.127 0" data-normal="-1 0 0" tabindex="-1"><i></i><span>Action button: one press, one photo</span></button>
+    <button class="hs" slot="hotspot-volume" data-chapter="Display" data-position="-0.0365 0.112 0" data-normal="-1 0 0" tabindex="-1"><i></i><span>Volume</span></button>
+  </facecast-viewer>
+</div>
+
+<div class="dots" aria-hidden="true">
+  <a href="#top" data-for="Awaken"></a><a href="#inside" data-for="Inside"></a><a href="#display" data-for="Display"></a><a href="#camera" data-for="Camera"></a><a href="#finale" data-for="Finale"></a>
+</div>
+
+<main>
+  <section class="hero chapter-trigger" data-scene="Awaken">
+    <h1>Aster One</h1>
+    <p>Every layer, reconsidered.</p>
+    <div class="actions">
+      <button class="btn primary" id="film" type="button">▶ Watch the film</button>
+      <button class="btn ghost" id="ar" type="button" hidden>View in your room</button>
+    </div>
+    <div class="scroll-hint">Scroll to explore</div>
+  </section>
+
+  <section class="chapter chapter-trigger" id="inside" data-scene="Inside">
+    <div class="card">
+      <div class="eyebrow">Inside</div>
+      <h2>Take it apart. Then fly through it.</h2>
+      <p>Seven layers, from the cover glass to the camera. The X1 processor, a 5,200 mAh battery and the charging coil sit packed between them.</p>
+      <div class="specs">
+        <div><b>X1</b><span>Processor</span></div>
+        <div><b>2 days</b><span>Battery life</span></div>
+        <div><b>7</b><span>Layers</span></div>
+        <div><b>8.2 mm</b><span>Thin</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="chapter right chapter-trigger" id="display" data-scene="Display">
+    <div class="card">
+      <div class="eyebrow">Display</div>
+      <h2>A screen that feels alive.</h2>
+      <p>Unlock with a glance. Tap the camera, take the shot, swipe home. A widget follows your day while a notification drops in.</p>
+      <div class="specs">
+        <div><b>6.4″</b><span>OLED, edge to edge</span></div>
+        <div><b>120 Hz</b><span>Adaptive</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="chapter chapter-trigger" id="camera" data-scene="Camera">
+    <div class="card">
+      <div class="eyebrow">Camera</div>
+      <h2>Three lenses. One halo.</h2>
+      <p>Press the action button and the flash fires twice while the halo spins: you can see from across the room that a photo is being taken.</p>
+      <div class="specs">
+        <div><b>3</b><span>Lenses</span></div>
+        <div><b>1 press</b><span>To shoot</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="hero chapter-trigger" id="finale" data-scene="Finale">
+    <h1 style="font-size: clamp(40px, 7vw, 96px)">Coming soon.</h1>
+    <p>Aster One. Every layer, reconsidered.</p>
+    <div class="actions">
+      <button class="btn primary" id="again" type="button">▶ Watch again</button>
+      <a class="btn ghost" href="#made-with">How this page was made</a>
+    </div>
+  </section>
+</main>
+
+<section class="made-with" id="made-with">
+  <div class="inner">
+    <div class="eyebrow">Made with facecast</div>
+    <h2>One project file. No video editor, no 3D package.</h2>
+    <p class="lede">Aster One isn't real: it was invented to show what <a href="./">facecast</a> can do. Everything above plays live in your browser from a single 1 MB <code>.facecast</code> file, inside one <code>&lt;facecast-viewer&gt;</code> element. Scrolling plays the project's scenes. The same file exports a 1080p film, and you can open it in the editor and change any part of it.</p>
+    <div class="grid">
+      <div><h3>Exploded view</h3><p>Each part is its own object attached to the frame. The <b>insertion helper</b> pulls the parts out along the phone's axis, then puts them back in.</p></div>
+      <div><h3>Fly-through</h3><p>The camera enters the gap between the display and the board from the side and flies up past the processor. It is a path of <b>camera shots</b> between ready-made <b>camera moves</b>: push, reveal, orbit, close-up, crane.</p></div>
+      <div><h3>A live screen</h3><p>Shapes, labels and icons with <b>motion presets</b>. A <b>Touch</b> layer for taps and swipes, a <b>video</b> showing through a rounded <b>mask</b>, a <b>Lottie</b> unlock animation, live widgets from a <b>UI mock</b>, and a <b>GLSL</b> wallpaper.</p></div>
+      <div><h3>Buttons that move</h3><p><b>Physical presses</b> push the power, volume and action buttons into the frame. Each press is timed with what happens on screen, such as the screen waking.</p></div>
+      <div><h3>Light that follows the sound</h3><p>The charging coil, the speaker, the lens coatings and the logo pulse with the <b>soundtrack</b>, through <b>audio reactions</b>. Glowing parts get <b>selective bloom</b>.</p></div>
+      <div><h3>Type and scenes</h3><p>An <b>uploaded font</b> (Inter Display) travels inside the file. Five <b>scenes</b> with <b>blend-in transitions</b> are what this page switches between while you scroll.</p></div>
+    </div>
+    <div class="actions" style="justify-content: flex-start">
+      <a class="btn primary" href="./?example=teaser.facecast">Open it in the editor</a>
+      <a class="btn ghost" href="./samples/teaser.facecast" download>Download the project</a>
+      <a class="btn ghost" href="./embed.html">More examples</a>
+    </div>
+    <footer>
+      Aster One is a fictional product, made to demonstrate facecast. Its parts are generated by
+      <a href="https://github.com/Wufferman/facecast/blob/main/scripts/examples/phone-models.mjs">phone-models.mjs</a> and the project by
+      <a href="https://github.com/Wufferman/facecast/blob/main/scripts/examples/teaser.mjs">teaser.mjs</a>.
+      Inter Display © The Inter Project Authors, SIL Open Font License 1.1.
+    </footer>
+  </div>
+</section>
+
+<script>
+  const phone = document.getElementById('phone');
+  const triggers = [...document.querySelectorAll('.chapter-trigger')];
+  // The chapter that should be playing (null while the whole film plays).
+  let pinned = 'Awaken';
+  let filmMode = false;
+
+  function show(scene) {
+    for (const a of document.querySelectorAll('[data-for]')) a.toggleAttribute('aria-current', a.dataset.for === scene);
+    for (const h of phone.querySelectorAll('.hs')) h.toggleAttribute('data-chapter-on', !!scene && h.dataset.chapter.split(' ').includes(scene));
+  }
+
+  function play(scene) {
+    if (scene === pinned && !filmMode) return;
+    filmMode = false;
+    pinned = scene;
+    phone.playScene(scene);
+    show(scene);
+  }
+
+  // Whichever chapter crosses the middle of the screen plays its scene.
+  const io = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (e.target.classList.contains('chapter')) e.target.classList.toggle('in', e.isIntersecting);
+      if (e.isIntersecting) play(e.target.dataset.scene);
+    }
+  }, { rootMargin: '-45% 0px -45% 0px' });
+  triggers.forEach((t) => io.observe(t));
+
+  // A scene hands over to the next one when it ends; while reading a chapter, play that chapter again instead.
+  phone.addEventListener('scene-change', (e) => {
+    if (filmMode) return show(e.detail.scene);
+    if (pinned && e.detail.scene !== pinned) phone.playScene(pinned);
+  });
+
+  // "Watch the film": the whole timeline from the start, with sound if the browser allows it.
+  function film() {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    filmMode = true;
+    pinned = null;
+    phone.playScene('Awaken');
+    phone.muted = false;
+    show('Awaken');
+  }
+  document.getElementById('film').addEventListener('click', film);
+  document.getElementById('again').addEventListener('click', film);
+
+  // AR, where the device supports it.
+  const ar = document.getElementById('ar');
+  phone.addEventListener('load', () => {
+    if (phone.canActivateAR) ar.hidden = false;
+  });
+  ar.addEventListener('click', () => phone.activateAR());
+  show('Awaken');
+</script>
+</body>
+</html>
