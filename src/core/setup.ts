@@ -17,6 +17,11 @@ import type {
   LayerKind,
   MaterialPart,
   PartMaterial,
+  Rig,
+  RigMotion,
+  RigMotionType,
+  Axis,
+  Vec3,
   Motion,
   MotionType,
   LayerSpan,
@@ -40,6 +45,7 @@ import { uid } from './ids';
 import { MOTION_INFO, MOTION_TYPES } from '../content/motion';
 import { fontAssetOf, fontFamilyValue, isFontAsset } from '../content/fonts';
 import { FONT_OPTIONS } from '../content/typography';
+import { AXES, RIG_MOTIONS, RIG_MOTION_TYPES, axisIndex } from './rigs';
 import { DEFAULT_PART_MATERIAL, MATERIAL_PRESETS, presetById, type MaterialValues } from './materials';
 
 export const SETUP_FORMAT = 'facecast-setup';
@@ -151,6 +157,28 @@ export interface SetupMaterial {
   keyframes?: Record<string, SetupKey[]>;
 }
 
+/** Parts that move or stretch over time (see Rig). */
+export interface SetupRig {
+  name: string;
+  kind?: 'move' | 'stretch';
+  /** Mesh names, mesh targets (with `facing`: only those faces, to measure a stretch zone) or "existing". */
+  parts?: MaterialTarget[] | 'existing';
+  /** stretch: the object to stretch (default: the object of the parts). */
+  object?: string;
+  axis?: Axis;
+  /** move: the point it turns and scales around: "center", "start", "end" (of the parts along the axis) or [x, y, z]. */
+  pivot?: 'center' | 'start' | 'end' | Vec3;
+  /** stretch: the stretching section along the axis (default: the parts' extent). */
+  zone?: [number, number];
+  anchor?: Rig['anchor'];
+  offset?: Vec3;
+  rotation?: Vec3;
+  stretch?: number;
+  motion?: Partial<RigMotion>[];
+  /** Tracks: px, py, pz, rx, ry, rz, stretch. */
+  keyframes?: Record<string, SetupKey[]>;
+}
+
 export interface SetupCamera {
   shots?: { name: string; position: [number, number, number]; target: [number, number, number]; fov?: number }[];
   keys?: { t: number; shot: string; ease?: EaseName }[];
@@ -167,6 +195,8 @@ export interface Setup {
   objects?: SetupObject[];
   /** Materials of the model's own parts (leave out to keep them as they are). */
   materials?: SetupMaterial[];
+  /** Parts that move or stretch over time (leave out to keep them as they are). */
+  rigs?: SetupRig[];
   surfaces: SetupSurface[];
   scenes?: SetupScene[];
   camera?: SetupCamera;
@@ -257,6 +287,19 @@ export function docToSetup(doc: Doc): Setup {
       transmission: r3(m.transmission),
       opacity: r3(m.opacity),
       keyframes: keysOut(m.tracks),
+    })),
+    rigs: (doc.rigs ?? []).map((r) => ({
+      name: r.name,
+      kind: r.kind,
+      parts: 'existing' as const,
+      ...(r.object && r.kind === 'stretch' ? { object: (doc.objects ?? []).find((o) => o.id === r.object)?.name ?? r.object } : {}),
+      axis: r.axis,
+      ...(r.kind === 'move' ? { pivot: r.pivot.map(r3) as Vec3 } : { zone: r.zone.map(r3) as [number, number], anchor: r.anchor }),
+      offset: r.offset.map(r3) as Vec3,
+      rotation: r.rotation.map(r3) as Vec3,
+      stretch: r3(r.stretch),
+      motion: structuredClone(r.motion),
+      keyframes: keysOut(r.tracks),
     })),
     surfaces: doc.surfaces.map((s) => ({
       name: s.name,
@@ -352,6 +395,11 @@ export function compactMaterial(m: Loose): Loose {
   return dropDefaults({ ...m, keyframes: compactKeys(m.keyframes) }, { parts: 'existing', color, metalness, roughness, clearcoat, transmission, opacity });
 }
 
+/** A setup rig without its default values. */
+export function compactRig(r: Loose): Loose {
+  return dropDefaults({ ...r, keyframes: compactKeys(r.keyframes) }, { parts: 'existing', anchor: 'start', offset: [0, 0, 0], rotation: [0, 0, 0], stretch: 1, motion: [] });
+}
+
 /**
  * A setup without the values that are at their defaults: what an agent reads (get_scene).
  * Leaving a field out of a setup means the same as its default (or keeps the current value,
@@ -363,6 +411,7 @@ export function compactSetup(setup: Setup): Setup {
     ...setup,
     objects: setup.objects?.map((o) => compactObject(o as unknown as Loose)) as unknown as Setup['objects'],
     ...(setup.materials ? { materials: setup.materials.map((m) => compactMaterial(m as unknown as Loose)) as unknown as Setup['materials'] } : {}),
+    ...(setup.rigs ? { rigs: setup.rigs.map((r) => compactRig(r as unknown as Loose)) as unknown as Setup['rigs'] } : {}),
     surfaces: setup.surfaces.map((s) => compactSurface(s as unknown as Loose)) as unknown as Setup['surfaces'],
   };
 }
@@ -383,6 +432,7 @@ export function compactPatch(patch: Loose, base: Setup): Loose {
   };
   if (out.objects) out.objects = each(out.objects, (name, item) => (isNew(base.objects, name) ? compactObject(item) : item));
   if (out.materials) out.materials = each(out.materials, (name, item) => (isNew(base.materials, name) ? compactMaterial(item) : item));
+  if (out.rigs) out.rigs = each(out.rigs, (name, item) => (isNew(base.rigs, name) ? compactRig(item) : item));
   if (out.surfaces)
     out.surfaces = each(out.surfaces, (name, item) => {
       if (isNew(base.surfaces, name)) return compactSurface(item);
@@ -426,7 +476,7 @@ function referenceParts() {
   const gen = (g: (typeof GENERATOR_LIST)[number]) => `- **${g.kind}** — ${g.description}\n${g.params.map((p) => `  - ${paramLine(p, g.description)}`).join('\n')}`;
   const head = `### Setup format reference
 
-Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "scene", "animation", "objects": [...], "materials": [...], "surfaces": [...], "scenes": [...], "camera" }\`.
+Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "scene", "animation", "objects": [...], "materials": [...], "rigs": [...], "surfaces": [...], "scenes": [...], "camera" }\`.
 
 - **timeline**: \`duration\` (seconds), \`fps\` (24/25/30/50/60), \`loop\` (bool).
 - **scene**: \`background\` ("gradient" | "solid" | "transparent"), \`color\`, \`color2\` (hex), \`envIntensity\` (0–3), \`exposure\` (0.2–3), \`shadow\` (bool), \`upAxis\` ("y" | "z"), \`bloom\`: { \`enabled\`, \`strength\` 0–4, \`threshold\` 0–2 (only pixels brighter than this glow), \`radius\` 0–1 }.
@@ -437,9 +487,7 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 - Animate objects together: e.g. a phone sliding onto a charger (\`px\` keys), a lid opening (\`rx\`), a device dropping in (\`py\` from 2 to 0, ease "easeOut"), earbuds attached to their case (\`parent\`). The turntable spins everything.
 - Inserting one object into another (a card into a slot, a plug into a socket, a watch onto a dock): give the inserted object its final, seated \`position\`/\`rotation\` as the last keys, and start it outside along the insertion axis (e.g. 1–1.5 × its size above for a top slot). For a natural move, add a key where it is lined up just outside the opening (same rotation as seated), hold it ~0.1 s, then push straight in with "easeInOut"; the first key may come from the side, tilted 15–25°. Attaching it to the receiving object (\`parent\`) makes the axes follow that object.
 
-**Materials** — what the model's own parts are made of (CAD files usually arrive flat grey). Each: \`name\` (unique), \`preset\` (a finish: ${MATERIAL_PRESETS.map((p) => `"${p.id}"`).join(', ')}), then any of \`color\` (hex), \`metalness\` 0–1, \`roughness\` 0–1 (0 = mirror), \`clearcoat\` 0–1 (lacquer), \`transmission\` 0–1 (glass; costs an extra render pass, use only on glass), \`opacity\` 0–1, \`keyframes\` (tracks \`color\`, \`metalness\`, \`roughness\`, \`opacity\`; e.g. a colour change). Fields given override the preset.
-- \`parts\`: a list of mesh names (\`"Body"\`), mesh targets as for Surfaces (\`{ "mesh": "Shell", "facing": "top" }\` covers only those faces), \`{ "color": "#hex" }\` (every part with that colour in the file: the parts table shows it), and \`"existing"\` (what it covers now, to add to it). Leave out to keep. A part in several materials takes the last one. The parts table shows each part's material.
-- Example: \`"materials": [{ "name": "Body", "preset": "space-grey", "parts": ["Case", "Lid"] }, { "name": "Keys", "preset": "plastic-black", "parts": [{ "color": "#1a1a1a" }] }]\`.
+**Materials** (what the model's own parts are made of: aluminium, plastic, glass… CAD files arrive grey) and **Rigs** (parts that move or stretch over time: lids, dials, bellows, idle motion): \`"materials": [...]\`, \`"rigs": [...]\`. Ask for their fields with topics "materials" / "rigs" before using them.
 
 **Surface** — an area of the model showing content:
 - \`name\` (unique), \`target\`: \`"existing"\` (keep the faces of the existing Surface with this name) or \`{ "mesh": "<mesh name>" }\` (whole mesh) or \`{ "mesh": "<mesh name>", "facing": "front" | "back" | "left" | "right" | "top" | "bottom", "tolerance": 25 }\` (only the faces of that mesh pointing that way; front = towards the default camera, +z). With several objects, mesh names read "Object › Mesh" (or add \`"object": "<name>"\`).
@@ -514,17 +562,31 @@ ${MOTION_TYPES.map((t) => `  - \`${t}\` (${MOTION_INFO[t].group.toLowerCase()}):
 - Screens: kind "uimock" (its \`template\` param is a JSON string with \`theme\` and \`rows\`: types title, text, value, bar, chart, button, status, divider, spacer; values may be \`{ "from", "to", "decimals", "mode": "ramp" | "noise" }\` and text may use {time} and {battery}), or "text", "gradient", "bars", "linechart", "progress".
 - Glow comes from emissive × bright content; it only blooms above the bloom threshold.
 `;
-  return { gen, head, tail, composing, touch, tips };
+  const materials = `### Materials
+**Materials** — what the model's own parts are made of (CAD files usually arrive flat grey). Each: \`name\` (unique), \`preset\` (a finish: ${MATERIAL_PRESETS.map((p) => `"${p.id}"`).join(', ')}), then any of \`color\` (hex), \`metalness\` 0–1, \`roughness\` 0–1 (0 = mirror), \`clearcoat\` 0–1 (lacquer), \`transmission\` 0–1 (glass; costs an extra render pass, use only on glass), \`opacity\` 0–1, \`keyframes\` (tracks \`color\`, \`metalness\`, \`roughness\`, \`opacity\`; e.g. a colour change). Fields given override the preset.
+- \`parts\`: a list of mesh names (\`"Body"\`), mesh targets as for Surfaces (\`{ "mesh": "Shell", "facing": "top" }\` covers only those faces), \`{ "color": "#hex" }\` (every part with that colour in the file: the parts table shows it), and \`"existing"\` (what it covers now, to add to it). Leave out to keep. A part in several materials takes the last one. The parts table shows each part's material.
+- Example: \`"materials": [{ "name": "Body", "preset": "space-grey", "parts": ["Case", "Lid"] }, { "name": "Keys", "preset": "plastic-black", "parts": [{ "color": "#1a1a1a" }] }]\`.
+
+`;
+  const rigs = `### Rigs
+**Rigs** — parts of a model that move or stretch over time, without separate files (makes scenes feel alive). Coordinates are in the object's own space (radius-1 units, floor at y = 0, before the object's placement; the parts table's centres and sizes, for a single unmoved object). Each: \`name\`, \`kind\`, \`parts\` (mesh names, or mesh targets with \`facing\`; "existing" keeps them), \`axis\` ("x" | "y" | "z"), \`offset\` [x, y, z], \`rotation\` [x, y, z] degrees, \`stretch\` (1 = as modelled), \`motion\`, \`keyframes\` (tracks \`px\` \`py\` \`pz\` \`rx\` \`ry\` \`rz\` \`stretch\`).
+- \`"kind": "move"\` (default): the parts move, turn and stretch along \`axis\` around \`pivot\` ("center" | "start" | "end" of the parts along the axis, or [x, y, z]; default their centre). A lid on a hinge: pivot "start" or the hinge point, keys on \`rx\`. A dial: \`rz\`. A part that is its own bellows: \`stretch\` with pivot at its fixed end.
+- \`"kind": "stretch"\`: the section the \`parts\` cover (or \`zone\` [start, end] along \`axis\`; default the parts' extent, axis their longest side) stretches by \`stretch\`, and everything of the object beyond it moves along rigidly; \`anchor\` ("start" | "center" | "end") stays put. Works on one-mesh models too (pick the faces with \`facing\`, or give \`zone\`). For bellows, an accordion, a telescoping antenna, a spring, a slide-out drawer.
+- \`motion\`: looping, no keyframes needed: ${RIG_MOTION_TYPES.map((t) => `\`${t}\` (${RIG_MOTIONS[t].hint} \`amount\` = ${RIG_MOTIONS[t].amount.label}, default ${RIG_MOTIONS[t].amount.default}; \`speed\` default ${RIG_MOTIONS[t].speed})`).join(', ')}. Fields \`type\`, \`amount\`, \`speed\` (cycles/s), \`delay\` (s). They act along/around \`axis\` and add to the keyframes.
+- Example: \`"rigs": [{ "name": "Bellows", "kind": "stretch", "parts": ["Bellows"], "motion": [{ "type": "breathe", "amount": 0.4, "speed": 0.5 }] }, { "name": "Lid", "parts": ["Lid"], "axis": "x", "pivot": "start", "keyframes": { "rx": [{ "t": 0, "v": 0 }, { "t": 1.5, "v": -100 }] } }]\`.
+
+`;
+  return { gen, head, tail, composing, touch, tips, materials, rigs };
 }
 
 /** Markdown reference of everything a setup can contain. */
 export function setupReference(): string {
   const r = referenceParts();
-  return `${r.head}${GENERATOR_LIST.map(r.gen).join('\n')}\n${r.tail}${r.composing}${r.touch}${r.tips}`;
+  return `${r.head}${GENERATOR_LIST.map(r.gen).join('\n')}\n${r.tail}${r.materials}${r.rigs}${r.composing}${r.touch}${r.tips}`;
 }
 
 /** Topics of the reference besides the generator kinds. */
-export const REFERENCE_TOPICS = ['composing', 'touch', 'tips', 'all'] as const;
+export const REFERENCE_TOPICS = ['materials', 'rigs', 'composing', 'touch', 'tips', 'all'] as const;
 
 /**
  * The reference for an agent: without topics the format and a one-line index of the generators
@@ -544,6 +606,8 @@ export function setupReferenceFor(topics: string[] = []): { text: string; unknow
     picked.map(r.gen).join('\n'),
     index ? `${picked.length ? '\nOther generators (ask for their parameters with topics):\n' : ''}${index}` : '',
     `\n${r.tail}`,
+    want.has('materials') ? r.materials : '',
+    want.has('rigs') ? r.rigs : '',
     want.has('composing') ? r.composing : '',
     want.has('touch') ? r.touch : '',
     want.has('tips') ? r.tips : '',
@@ -658,6 +722,8 @@ export interface ApplyContext {
   resolveTarget(target: Exclude<SetupTarget, 'existing'>): SurfacePart[] | string;
   /** Every mesh whose colour in the 3D file is `color` (hex), optionally in one object. */
   resolveColor?(color: string, object?: string): MaterialPart[] | string;
+  /** Bounds of parts at rest in their object's space (rigs default their pivot and zone to it). */
+  measure?(parts: MaterialPart[]): { min: Vec3; max: Vec3 } | null;
 }
 
 export interface ApplyResult {
@@ -679,7 +745,8 @@ const clamp = (n: unknown, lo: number, hi: number, fallback: number) => {
 };
 
 /** Validates a setup against the project and builds the resulting document. Never throws. */
-const TOP_FIELDS = ['format', 'version', 'name', 'timeline', 'scene', 'animation', 'objects', 'materials', 'surfaces', 'scenes', 'camera'] as const;
+const TOP_FIELDS = ['format', 'version', 'name', 'timeline', 'scene', 'animation', 'objects', 'materials', 'rigs', 'surfaces', 'scenes', 'camera'] as const;
+const RIG_FIELDS = ['name', 'kind', 'parts', 'object', 'axis', 'pivot', 'zone', 'anchor', 'offset', 'rotation', 'stretch', 'motion', 'keyframes'] as const;
 const MATERIAL_FIELDS = ['name', 'preset', 'parts', 'color', 'metalness', 'roughness', 'clearcoat', 'transmission', 'opacity', 'keyframes'] as const;
 const VALUE_FIELDS = ['color', 'metalness', 'roughness', 'clearcoat', 'transmission', 'opacity'] as const;
 const SURFACE_FIELDS = ['name', 'target', 'visible', 'resolution', 'material', 'uv', 'layers', 'keyframes', 'pressDepth'] as const;
@@ -918,6 +985,148 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
     }
     for (const m of doc.materials ?? []) if (!seen.has(m.name.toLowerCase())) summary.push(`Material "${m.name}" removed`);
     out.materials = materials;
+  }
+
+  if (Array.isArray(setup.rigs)) {
+    const rigs: Rig[] = [];
+    const seen = new Set<string>();
+    const v3 = (v: unknown, fb: Vec3, lo: number, hi: number): Vec3 => (Array.isArray(v) && v.length === 3 ? [clamp(v[0], lo, hi, fb[0]), clamp(v[1], lo, hi, fb[1]), clamp(v[2], lo, hi, fb[2])] : fb);
+    const r3v = (v: Vec3) => v.map((x) => Math.round(x * 1000) / 1000) as Vec3;
+    for (const [ri, sr] of setup.rigs.entries()) {
+      const name = String(sr?.name ?? `Motion ${ri + 1}`).trim() || `Motion ${ri + 1}`;
+      const where = `Rig "${name}"`;
+      if (seen.has(name.toLowerCase())) {
+        errors.push(`Two rigs are named "${name}"; names must be unique.`);
+        continue;
+      }
+      seen.add(name.toLowerCase());
+      unknownFields(where, sr, RIG_FIELDS);
+      const existing = (doc.rigs ?? []).find((r) => r.name.toLowerCase() === name.toLowerCase());
+      const kind: Rig['kind'] = sr.kind === 'move' || sr.kind === 'stretch' ? sr.kind : existing?.kind ?? 'move';
+      if (sr.kind !== undefined && sr.kind !== 'move' && sr.kind !== 'stretch') warnings.push(`${where}: kind ${JSON.stringify(sr.kind)} must be "move" or "stretch"; ${kind} used.`);
+      // Parts.
+      let parts: MaterialPart[] = [];
+      let partsChanged = false;
+      const raw = sr.parts === undefined || sr.parts === 'existing' ? ['existing' as const] : Array.isArray(sr.parts) ? sr.parts : null;
+      if (!raw) {
+        errors.push(`${where}: "parts" must be a list of mesh names (or { "mesh": … }, "existing").`);
+        continue;
+      }
+      let failed = false;
+      for (const t of raw) {
+        if (t === 'existing') {
+          if (existing) parts.push(...existing.parts);
+          continue;
+        }
+        partsChanged = true;
+        const target = typeof t === 'string' ? { mesh: t } : t;
+        if (!target || typeof target !== 'object' || typeof (target as { mesh?: unknown }).mesh !== 'string') {
+          errors.push(`${where}: part ${JSON.stringify(t)} is not a mesh name, { "mesh": … } or "existing".`);
+          failed = true;
+          continue;
+        }
+        const mt = target as Exclude<SetupTarget, 'existing'>;
+        const res = ctx.resolveTarget(mt);
+        if (typeof res === 'string') {
+          errors.push(`${where}: ${res}`);
+          failed = true;
+          continue;
+        }
+        for (const x of res) parts.push({ ...(x.object ? { object: x.object } : {}), meshKey: x.meshKey, ...(mt.facing ? { triangles: x.triangles } : {}) });
+      }
+      if (failed) continue;
+      const pk = new Set<string>();
+      parts = parts.filter((p) => {
+        const k = `${p.object ?? ''}|${p.meshKey}|${p.triangles?.length ?? 'all'}`;
+        return !pk.has(k) && !!pk.add(k);
+      });
+      if (!parts.length && !existing) {
+        errors.push(`${where} needs "parts": the mesh names that move (or, for a stretch, the section that stretches).`);
+        continue;
+      }
+      const bounds = partsChanged || !existing ? ctx.measure?.(parts) ?? null : null;
+      // Axis: given, kept, or for a new stretch the parts' longest side.
+      let axis: Axis = AXES.includes(sr.axis as Axis) ? (sr.axis as Axis) : existing?.axis ?? 'y';
+      if (sr.axis !== undefined && !AXES.includes(sr.axis as Axis)) warnings.push(`${where}: axis ${JSON.stringify(sr.axis)} must be "x", "y" or "z"; ${axis} used.`);
+      if (sr.axis === undefined && !existing && kind === 'stretch' && bounds) {
+        const size = bounds.max.map((x, i) => x - bounds.min[i]);
+        axis = AXES[size.indexOf(Math.max(...size))];
+      }
+      const k = axisIndex(axis);
+      // Object (stretch).
+      let object = existing?.object;
+      if (sr.object !== undefined) {
+        const o = out.objects.find((x) => x.name.toLowerCase() === String(sr.object).toLowerCase() || x.id === sr.object);
+        if (o) object = o.id;
+        else warnings.push(`${where}: object ${JSON.stringify(sr.object)} does not exist${didYouMean(String(sr.object), out.objects.map((x) => x.name))}; kept.`);
+      } else if (partsChanged && parts[0]?.object) object = parts[0].object;
+      // Pivot: keyword, vector, or (new parts and unchanged pivot) the parts' centre.
+      const centre = (b: NonNullable<typeof bounds>): Vec3 => r3v(b.min.map((x, i) => (x + b.max[i]) / 2) as Vec3);
+      let pivot: Vec3 = existing?.pivot ?? [0, 0, 0];
+      const pivotGiven = sr.pivot !== undefined && !(existing && sameJson(sr.pivot, r3v(existing.pivot)));
+      if (typeof sr.pivot === 'string') {
+        const b = ctx.measure?.(parts) ?? null;
+        if (!['center', 'start', 'end'].includes(sr.pivot)) warnings.push(`${where}: pivot ${JSON.stringify(sr.pivot)} must be "center", "start", "end" or [x, y, z]; kept.`);
+        else if (!b) warnings.push(`${where}: can't measure the parts for pivot "${sr.pivot}"; kept.`);
+        else {
+          pivot = centre(b);
+          if (sr.pivot === 'start') pivot[k] = r3v(b.min)[k];
+          if (sr.pivot === 'end') pivot[k] = r3v(b.max)[k];
+        }
+      } else if (pivotGiven) pivot = v3(sr.pivot, pivot, -100, 100);
+      else if (bounds) pivot = centre(bounds);
+      // Zone: given, or (new parts and unchanged zone) the parts' extent along the axis.
+      let zone: [number, number] = existing?.zone ?? [0, 0];
+      const zoneGiven = Array.isArray(sr.zone) && sr.zone.length === 2 && !(existing && sameJson(sr.zone, existing.zone.map((x) => Math.round(x * 1000) / 1000)));
+      if (zoneGiven) {
+        const a = clamp(sr.zone![0], -100, 100, 0);
+        const b = clamp(sr.zone![1], -100, 100, 0);
+        zone = [Math.min(a, b), Math.max(a, b)];
+      } else if (bounds && (partsChanged || !existing || sr.axis !== undefined)) zone = [bounds.min[k], bounds.max[k]];
+      else if (sr.axis !== undefined && sr.axis !== existing?.axis) {
+        const b = ctx.measure?.(parts) ?? null;
+        if (b) zone = [b.min[k], b.max[k]];
+      }
+      if (kind === 'stretch' && zone[1] - zone[0] <= 1e-6) warnings.push(`${where}: the stretch zone is empty; give "zone": [start, end] along the ${axis} axis or parts that have some length along it.`);
+      const anchor: Rig['anchor'] = sr.anchor === 'start' || sr.anchor === 'center' || sr.anchor === 'end' ? sr.anchor : existing?.anchor ?? 'start';
+      const stretch = clamp(sr.stretch, 0.01, 20, existing?.stretch ?? 1);
+      const motion: RigMotion[] = [];
+      if (sr.motion !== undefined && !Array.isArray(sr.motion)) warnings.push(`${where}: "motion" must be a list; kept.`);
+      for (const m of Array.isArray(sr.motion) ? sr.motion : existing?.motion ?? []) {
+        const info = m && RIG_MOTIONS[m.type as RigMotionType];
+        if (!info) {
+          warnings.push(`${where}: unknown motion ${JSON.stringify(m?.type)} skipped${typeof m?.type === 'string' ? didYouMean(m.type, RIG_MOTION_TYPES) : ''}. Use one of: ${RIG_MOTION_TYPES.join(', ')}.`);
+          continue;
+        }
+        motion.push({ type: m.type as RigMotionType, amount: clamp(m.amount, info.amount.min, info.amount.max, info.amount.default), speed: clamp(m.speed, 0, 60, info.speed), delay: clamp(m.delay, 0, 600, 0) });
+      }
+      const num = (key: string, lo: number, hi: number, d: number) => ({ key, label: key, type: 'number' as const, default: d, min: lo, max: hi });
+      const tracks =
+        sr.keyframes !== undefined
+          ? keysIn(where, sr.keyframes, (track) => (['px', 'py', 'pz'].includes(track) ? num(track, -100, 100, 0) : ['rx', 'ry', 'rz'].includes(track) ? num(track, -3600, 3600, 0) : track === 'stretch' ? num(track, 0.01, 20, 1) : null), ['px', 'py', 'pz', 'rx', 'ry', 'rz', 'stretch'])
+          : (existing?.tracks ?? {});
+      const r: Rig = {
+        id: existing?.id ?? uid('r'),
+        name,
+        kind,
+        parts,
+        ...(object ? { object } : {}),
+        axis,
+        pivot,
+        zone,
+        anchor,
+        offset: v3(sr.offset, existing?.offset ?? [0, 0, 0], -100, 100),
+        rotation: v3(sr.rotation, existing?.rotation ?? [0, 0, 0], -3600, 3600),
+        stretch,
+        motion,
+        tracks,
+      };
+      rigs.push(r);
+      if (!existing) summary.push(`New ${kind === 'stretch' ? 'stretch' : 'moving part'} "${name}"${motion.length ? ` (${motion.map((m) => m.type).join(', ')})` : ''}`);
+      else if (!sameJson({ ...existing, id: 0, tracks: plainTracks(existing.tracks) }, { ...r, id: 0, tracks: plainTracks(r.tracks) })) summary.push(`Rig "${name}" updated`);
+    }
+    for (const r of doc.rigs ?? []) if (!seen.has(r.name.toLowerCase())) summary.push(`Rig "${r.name}" removed`);
+    out.rigs = rigs;
   }
 
   const surfaces: Surface[] = [];

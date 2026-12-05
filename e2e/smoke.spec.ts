@@ -1777,3 +1777,83 @@ test('part materials: an agent dresses the model, viewers and the HTML player ke
   expect(back.tagged).toBe(false);
   expect(errors).toEqual([]);
 });
+
+test('motion rigs: an agent stretches a section and swings a part; overlays build at rest; the HTML player plays them', async ({ page, context }, testInfo) => {
+  const errors = await openApp(page);
+  const names: string[] = await page.evaluate(() => (window as any).__facecast.engine.meshes.map((m: any) => m.name));
+  const r = await page.evaluate(
+    ([a, b]) =>
+      (window as any).__facecast.agent('apply_setup', {
+        setup: {
+          rigs: {
+            Bellows: { kind: 'stretch', parts: [a], stretch: 1.5 },
+            Lid: { parts: [b], axis: 'x', pivot: 'start', keyframes: { rx: [{ t: 0, v: 0 }, { t: 2, v: 40 }] } },
+          },
+        },
+      }),
+    [names[0], names[1]],
+  );
+  expect(r.result.errors ?? []).toEqual([]);
+  const size = () =>
+    page.evaluate(() => {
+      const fc = (window as any).__facecast;
+      const m = fc.engine.meshes[0];
+      m.updateWorldMatrix(true, false);
+      const geo = m.geometry;
+      geo.computeBoundingBox();
+      const s = geo.boundingBox.getSize(new m.position.constructor());
+      return Math.max(s.x, s.y, s.z);
+    });
+  await page.evaluate(async () => {
+    (window as any).__facecast.playhead.getState().setTime(2);
+    await new Promise((res) => setTimeout(res, 400));
+  });
+  const posed = await page.evaluate(() => {
+    const fc = (window as any).__facecast;
+    const rig = fc.doc().rigs[0];
+    return { tagged: fc.engine.meshes[1].userData.rigIds?.length ?? 0, auto: fc.engine.meshes[1].matrixAutoUpdate, zone: rig.zone, axis: rig.axis, active: fc.engine.rigs.active };
+  });
+  expect(posed).toMatchObject({ tagged: 1, auto: false, active: true });
+  expect(posed.zone[1]).toBeGreaterThan(posed.zone[0]);
+  const stretched = await size();
+  // Toggling a Surface rebuild goes through rest and back: the pose survives.
+  await page.evaluate(async () => {
+    const fc = (window as any).__facecast;
+    fc.engine.rigs.toRest();
+    fc.engine.rigs.reapply();
+    await new Promise((res) => setTimeout(res, 200));
+  });
+  expect(await size()).toBeCloseTo(stretched, 4);
+  // The HTML player gets the rigs and the mesh tags.
+  const html: string = (await page.evaluate(() => (window as any).__facecast.agent('export_html', {}))).result.html;
+  const b64 = /id="facecast-model">([A-Za-z0-9+/=\s]+)</.exec(html)![1];
+  const glb = Buffer.from(b64, 'base64');
+  const json = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString('utf8'));
+  expect(json.nodes.some((n: any) => n.extras?.rigIds?.length)).toBe(true);
+  const payload = JSON.parse(/<script type="application\/json" id="facecast-data">([\s\S]*?)<\/script>/.exec(html)![1]);
+  expect(payload.doc.rigs.map((x: any) => x.name)).toEqual(['Bellows', 'Lid']);
+  expect(payload.doc.rigs[0].parts).toEqual([]);
+  // The exported model is at rest (the player poses it), and the editor is posed again after export.
+  expect(await size()).toBeCloseTo(stretched, 4);
+  // Removing the rigs gives the parts back as modelled.
+  await page.evaluate(() => (window as any).__facecast.agent('apply_setup', { setup: { rigs: { Bellows: null, Lid: null } } }));
+  await page.waitForTimeout(300);
+  const back = await page.evaluate(() => {
+    const fc = (window as any).__facecast;
+    return { tagged: fc.engine.meshes.filter((m: any) => m.userData.rigIds).length, active: fc.engine.rigs.active };
+  });
+  expect(back).toEqual({ tagged: 0, active: false });
+  expect(await size()).toBeLessThan(stretched);
+  expect(errors).toEqual([]);
+  // The player runs it.
+  const htmlPath = testInfo.outputPath('rigs.html');
+  writeFileSync(htmlPath, html);
+  await page.close();
+  const viewer = await context.newPage();
+  const playerErrors: string[] = [];
+  viewer.on('pageerror', (e) => playerErrors.push(e.message));
+  await viewer.goto(pathToFileURL(htmlPath).href, { waitUntil: 'domcontentloaded' });
+  await expect(viewer.locator('.fc-bar button')).toBeVisible({ timeout: 120_000 });
+  await viewer.waitForTimeout(1500);
+  expect(playerErrors).toEqual([]);
+});

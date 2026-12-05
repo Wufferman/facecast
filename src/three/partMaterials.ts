@@ -52,6 +52,8 @@ export class PartMaterialDriver {
   private lastList: PartMaterial[] | undefined = undefined;
   private lastVersion = -1;
   private animatedList: PartMaterial[] = [];
+  /** Called before overlays are built from mesh geometry (puts stretched meshes at rest). */
+  beforeBuild: (() => void) | null = null;
 
   /** Makes the meshes match the list. Returns true when it did any work. */
   sync(list: PartMaterial[] | undefined, modelVersion: number, meshOf: (p: MaterialPart) => THREE.Mesh | undefined, meshes: () => THREE.Mesh[]): boolean {
@@ -153,6 +155,7 @@ export class PartMaterialDriver {
         existing.overlay.name = `facecast-material_${w.name}`;
         continue;
       }
+      this.beforeBuild?.();
       const overlay = new THREE.Mesh(buildHighlightGeometry(w.mesh, w.triangles, 1), e.regionMat);
       overlay.name = `facecast-material_${w.name}`;
       overlay.userData.facecastOverlay = true;

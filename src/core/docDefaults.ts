@@ -1,6 +1,7 @@
 import type { AnimationSettings, Doc, Layer, ModelSource, SceneObject, SceneSettings, Soundtrack, Surface, SurfaceMaterial, TimelineSettings } from '../types';
 import { DEFAULT_UV } from './uv';
 import { fillPartMaterial } from './materials';
+import { fillRig } from './rigs';
 
 export const DEFAULT_SCENE: SceneSettings = {
   background: 'gradient',
@@ -40,6 +41,7 @@ export function emptyDoc(): Doc {
     objects: [],
     surfaces: [],
     materials: [],
+    rigs: [],
     timeline: { ...DEFAULT_TIMELINE },
     shots: [],
     cameraKeys: [],
@@ -137,6 +139,7 @@ export function migrateDoc(input: Partial<Doc>): Doc {
     model: objects[0]?.source ?? null,
     surfaces: (input.surfaces ?? []).map(fillSurface),
     materials: (input.materials ?? []).map(fillPartMaterial),
+    rigs: (input.rigs ?? []).map(fillRig),
     timeline: { ...base.timeline, ...(input.timeline ?? {}) },
     animation: {
       ...base.animation,

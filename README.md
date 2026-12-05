@@ -67,6 +67,13 @@ Everything runs locally in the browser. Nothing is uploaded.
 - Materials are saved in the project and carried into every export: movies and stills, GLB, the HTML player (keyframes included) and `<facecast-viewer>`. Removing one gives the parts their own look back. The AI setup and local agents can set them too (`materials` in the setup format).
 - No extra cost while drawing: parts share one material per finish instead of each having its own, so there are no extra draw calls. Face regions add one draw call each, like a Surface. Only keyframed materials do any work per frame. Transmission (glass) adds a render pass while it is in view, as glass on Surfaces already does.
 
+**Motion: parts that move and stretch**
+- In **Motion**, select parts and press **Move parts**: they move, turn and stretch as one piece around a pivot (its start, centre or end: a hinge for a lid). Move and Turn can be keyframed.
+- **Stretch section** stretches the selected section along its longest side, like a bellows or an antenna; what lies beyond it moves along, and the rest stays put. **Stays put** picks which end of the zone doesn't move. It works on models that are one mesh (most STL files), because it stretches a zone of the model, not a part.
+- Looping motions that need no keyframes: **breathe** (stretch in and out), **float**, **bounce**, **wiggle**, **spin** and **shake**, each with an amount, speed and delay. They add to keyframes.
+- Surfaces, part materials and selections on a stretched part stretch with it. Rigs are saved in the project and carried into movies and stills, GLB (posed at the current time), the HTML player (it plays them) and `<facecast-viewer>`. Removing one puts the parts back as modelled. The AI setup and local agents can set them too (`rigs` in the setup format).
+- Cost: moving a part only changes its transform, so it is free. A stretch rewrites the vertices of the meshes that reach into its zone, only on frames where the stretch changes (about 0.6 ms per frame for a 77k-vertex laptop on a laptop CPU).
+
 **Content.** Each Surface holds a stack of layers with blend modes and opacity.
 - Media: **PNG / JPG / SVG**, **MP4 / WebM video** (loop, trim, speed, start offset), **animated GIF**, **Lottie JSON**.
 - Generators, each with live parameters:

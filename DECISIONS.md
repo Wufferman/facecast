@@ -751,3 +751,33 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   alone switches finish. The parts table gets *file colour* and *material* columns only when a part has one, so models
   without them read no longer for agents.
 
+## Motion rigs
+- **Two kinds, both on top of the file.** `doc.rigs` lists rigs. A *move* rig takes parts (like part materials) and
+  moves, turns and stretches them around a pivot in object space. A *stretch* rig takes a zone along one object axis
+  (measured from the selected parts, so the user never types coordinates): inside the zone the model stretches,
+  beyond it everything shifts along, and the anchor end stays put. The file is never changed; removing a rig gives the
+  meshes their own transforms and geometry back.
+- **Looping motions instead of keyframes.** "Make it feel alive" mostly means a breathing bellows, a floating
+  device, a wiggling antenna. Six presets (breathe, float, bounce, wiggle, spin, shake) with amount, speed and delay
+  add to the keyframed values, so agents and users get motion in one line and can still keyframe on top.
+- **Moves are matrices.** The driver composes `mesh.matrix = P⁻¹·X·P·L` (L the mesh's own transform, P its parent
+  chain up to the object root, X the rigs in object space) with `matrixAutoUpdate` off. A press offset is added after
+  the rig so a pressed button on a swinging lid still presses along the lid. No geometry work, so moves are free.
+- **A stretch only touches what reaches into its zone.** Meshes entirely beyond the zone get a rigid shift (a matrix).
+  Meshes that overlap get a copy of their geometry whose vertices are rewritten from the rest positions only when the
+  stretch value changes, with normals corrected by the inverse transpose of the stretch
+  (`n' = n − ((s−1)/s)·r·(d·n)`), so lighting stays right. Overlays on them (Surfaces, material regions, the
+  selection) are stretched the same way.
+- **Triangles are cut at the zone ends.** The stretch bends the model exactly at the two zone planes. Moving only the
+  corners of a big triangle that spans a plane keeps it flat and pulls it away from its neighbours (on the handheld
+  sample, a body tilted 7° off the axis let the screen poke through). So the copy cuts those triangles at the planes
+  once per zone (shared edge vertices, attributes interpolated): the result is exact. Triangle *i* of the file stays
+  triangle *i*; extra pieces are appended with a map back to their source, and the copy's BVH is built `indirect`, so
+  clicks on a stretched part select the file's triangles.
+- **Everything built from meshes is built at rest.** `toRest()` puts the file's geometry and transforms back before
+  Surface overlays, selection highlights, region overlays and the parts measurements are built, and before a GLB is
+  exported for the HTML player (which poses it itself with the same driver). The pose returns on the next frame.
+- **Cost.** Laptop example (77k vertices in the stretched object, software WebGL): a breathing stretch across the body
+  adds about 0.6 ms of CPU per changed frame and 3% vertices from the cuts, and one draw call (stretched meshes skip
+  frustum culling, since their bounds change). A wiggling move rig costs nothing measurable. Paused, nothing runs.
+

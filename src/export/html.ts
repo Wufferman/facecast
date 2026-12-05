@@ -58,6 +58,8 @@ export async function exportHtmlViewer(opts: ViewerPayload['options']): Promise<
   for (const s of doc.surfaces) s.parts = s.parts.map((p) => ({ meshKey: p.meshKey, triangles: [] }));
   // Part materials are in the GLB too; the player only needs their values and keys.
   if (doc.materials) doc.materials = doc.materials.map((m) => ({ ...m, parts: [] }));
+  // Rigs find their meshes in the GLB (extras.rigIds, object roots).
+  if (doc.rigs) doc.rigs = doc.rigs.map((r) => ({ ...r, parts: [] }));
   doc.assets = doc.assets.filter((a) => usedAssets.has(a.id));
   // The GLB already contains every object; don't ship model files twice.
   if (doc.model?.kind === 'file') doc.model = { ...doc.model, assetId: '' };

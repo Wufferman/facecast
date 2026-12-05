@@ -24,6 +24,11 @@ export async function withBakedSurfaces<T>(engine: Engine, doc: Doc, t: number, 
     engine.setHighlightVisible(false);
     restore.push(() => engine.setHighlightVisible(true));
     // Exported files keep every part, including the ones hidden from the preview.
+    // Players pose rigged parts themselves: they get the file at rest. Stills keep the pose.
+    if (!bake && engine.rigs.active) {
+      engine.rigs.toRest();
+      restore.push(() => void engine.rigs.reapply());
+    }
     const hid = engine.hideInternal;
     engine.setInternalHidden(false);
     restore.push(() => engine.setInternalHidden(hid));

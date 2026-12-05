@@ -22,6 +22,7 @@ import { audioReader } from '../core/audio';
 import { SoundtrackPlayer, soundtrackSource } from '../audio/player';
 import { clipPoseKey } from '../three/clipPose';
 import { isAnimated, materialAt } from '../core/materials';
+import { RigDriver } from '../three/rigDriver';
 
 function base64ToBuffer(b64: string): ArrayBuffer {
   const bin = atob(b64.trim());
@@ -270,6 +271,29 @@ export async function mount(canvas: HTMLCanvasElement) {
     });
     return { m, mats: [...mats] };
   }).filter((x) => x.mats.length);
+  // Moving and stretching parts: moved meshes carry their rig ids, object roots their object id.
+  const rigs = new RigDriver();
+  if (doc.rigs?.length) {
+    const rootOf = (o: THREE.Object3D) => {
+      for (let n: THREE.Object3D | null = o; n; n = n.parent) if (n.userData?.objectId) return n;
+      return null;
+    };
+    const meshesUnder = (root: THREE.Object3D | undefined) => {
+      const out: THREE.Mesh[] = [];
+      root?.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh && !m.userData?.facecastOverlay) out.push(m);
+      });
+      return out;
+    };
+    const all = meshesUnder(root);
+    rigs.sync(doc.rigs, 0, {
+      meshesOf: (r) => all.filter((m) => (m.userData?.rigIds as string[] | undefined)?.includes(r.id)),
+      objectMeshes: (r) => meshesUnder(objectRoots.get(r.object ?? doc.objects[0]?.id ?? '')),
+      rootOf,
+      basePosition: (m) => press.baseOf(m),
+    });
+  }
   const timer = new THREE.Timer();
   // Orbiting (and the damping after it) renders at 60 fps; playback at the project frame rate.
   let interactingUntil = 0;
@@ -325,7 +349,8 @@ export async function mount(canvas: HTMLCanvasElement) {
         mat.opacity = v.opacity;
       }
     }
-    const key = `${pivot.rotation.y}|${mixer && clip ? clipPoseKey(root, clip) : 0}|${press.key}|${objectKey}`;
+    const rigKey = rigs.active ? rigs.apply(time, false) : '';
+    const key = `${pivot.rotation.y}|${mixer && clip ? clipPoseKey(root, clip) : 0}|${press.key}|${objectKey}|${rigKey}`;
     if (key !== shadowKey) {
       shadowKey = key;
       renderer.shadowMap.needsUpdate = true;

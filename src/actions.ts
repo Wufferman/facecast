@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import type { Doc, LayerKind, MaterialPart, SampleId } from './types';
 import { MATERIAL_PRESETS, nextMaterialName, presetById } from './core/materials';
 import { insertionKeys, type InsertOptions } from './core/insertion';
@@ -681,4 +682,103 @@ export async function addSameColourParts(id: string): Promise<number> {
   if (parts.length) useDoc.getState().mutate((d) => assignParts(d, id, parts));
   toast(parts.length ? `Added ${parts.length} part${parts.length === 1 ? '' : 's'} of the same colour.` : 'No other parts have that colour.', parts.length ? 'success' : 'info');
   return parts.length;
+}
+
+// ---------------------------------------------------------------- rigs (moving and stretching parts)
+
+/** Bounds of the selection at rest in its object's space, and that object. */
+async function selectionBounds(withFaces: boolean) {
+  const { restBounds } = await import('./three/rigDriver');
+  const sel = useUI.getState().selection.filter((p) => p.triangles.length);
+  const box = new THREE.Box3();
+  for (const p of sel) {
+    const mesh = engine.meshOf(p);
+    const root = engine.entryOf(p)?.root;
+    if (!mesh || !root) continue;
+    // A whole mesh selected: its box. Part of one (an STL): only those faces.
+    const tris = (mesh.geometry.getIndex()?.count ?? mesh.geometry.getAttribute('position').count) / 3;
+    restBounds(mesh, root, withFaces && p.triangles.length < tris ? p.triangles : undefined, box);
+  }
+  return { sel, box, object: sel[0]?.object ?? engine.main?.id };
+}
+
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+
+/**
+ * A rig from the selection. 'move': the selected parts move as one, around their centre.
+ * 'stretch': the selected section stretches along its longest side and the rest of the object
+ * beyond it follows; it starts breathing so the effect shows at once.
+ */
+export async function createRigFromSelection(kind: 'move' | 'stretch'): Promise<string | null> {
+  const { sel, box, object } = await selectionBounds(kind === 'stretch');
+  if (!sel.length || box.isEmpty()) {
+    toast('Click a part of the model first.', 'error');
+    return null;
+  }
+  const { fillRig, nextRigName, AXES } = await import('./core/rigs');
+  const size = box.getSize(new THREE.Vector3()).toArray();
+  const k = size.indexOf(Math.max(...size));
+  const axis = kind === 'stretch' ? AXES[k] : 'y';
+  const centre = box.getCenter(new THREE.Vector3()).toArray().map(r3) as [number, number, number];
+  const id = uid('r');
+  const parts: MaterialPart[] = sel.map((p) => {
+    const mesh = engine.meshOf(p);
+    const tris = mesh ? (mesh.geometry.getIndex()?.count ?? mesh.geometry.getAttribute('position').count) / 3 : 0;
+    return { ...(p.object ? { object: p.object } : {}), meshKey: p.meshKey, ...(kind === 'stretch' && p.triangles.length < tris ? { triangles: [...p.triangles] } : {}) };
+  });
+  const firstName = (engine.meshOf(sel[0])?.name || '').trim();
+  useDoc.getState().mutate((d) => {
+    d.rigs ??= [];
+    const base = kind === 'stretch' ? 'Stretch' : firstName || 'Moving part';
+    d.rigs.push(
+      fillRig({
+        id,
+        name: nextRigName(d.rigs, base),
+        kind,
+        parts,
+        ...(kind === 'stretch' && object ? { object } : {}),
+        axis,
+        pivot: centre,
+        zone: [r3(box.min.getComponent(k)), r3(box.max.getComponent(k))],
+        motion: kind === 'stretch' ? [{ type: 'breathe', amount: 0.3, speed: 0.5, delay: 0 }] : [],
+      }),
+    );
+  });
+  useUI.getState().set({ selection: [], selectedRigId: id });
+  return id;
+}
+
+/** Puts a move rig's pivot at the centre, start or end of its parts along its axis. */
+export async function setRigPivot(id: string, where: 'center' | 'start' | 'end') {
+  const { restBounds } = await import('./three/rigDriver');
+  const rig = useDoc.getState().doc.rigs?.find((r) => r.id === id);
+  if (!rig) return;
+  const box = new THREE.Box3();
+  for (const p of rig.parts) {
+    const mesh = engine.meshOf(p);
+    const root = engine.entryOf(p)?.root;
+    if (mesh && root) restBounds(mesh, root, p.triangles, box);
+  }
+  if (box.isEmpty()) return;
+  const k = rig.axis === 'x' ? 0 : rig.axis === 'y' ? 1 : 2;
+  const pivot = box.getCenter(new THREE.Vector3()).toArray().map(r3) as [number, number, number];
+  if (where === 'start') pivot[k] = r3(box.min.getComponent(k));
+  if (where === 'end') pivot[k] = r3(box.max.getComponent(k));
+  useDoc.getState().mutate((d) => void (d.rigs!.find((r) => r.id === id)!.pivot = pivot));
+}
+
+/** Measures a stretch rig's zone again from its parts along its (new) axis. */
+export async function remeasureRigZone(id: string) {
+  const { restBounds } = await import('./three/rigDriver');
+  const rig = useDoc.getState().doc.rigs?.find((r) => r.id === id);
+  if (!rig) return;
+  const box = new THREE.Box3();
+  for (const p of rig.parts) {
+    const mesh = engine.meshOf(p);
+    const root = engine.entryOf(p)?.root;
+    if (mesh && root) restBounds(mesh, root, p.triangles, box);
+  }
+  if (box.isEmpty()) return;
+  const k = rig.axis === 'x' ? 0 : rig.axis === 'y' ? 1 : 2;
+  useDoc.getState().mutate((d) => void (d.rigs!.find((r) => r.id === id)!.zone = [r3(box.min.getComponent(k)), r3(box.max.getComponent(k))]));
 }

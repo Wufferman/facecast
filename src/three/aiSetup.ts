@@ -3,6 +3,7 @@ import { isFontAsset } from '../content/fonts';
 import type { Engine } from './engine';
 import type { Doc, MaterialPart, SurfacePart } from '../types';
 import { originalMaterials } from './sceneObject';
+import { restBounds } from './rigDriver';
 import { facingVector, type ApplyContext, type Facing, type MeshInfo, type ModelInfo, type SetupTarget } from '../core/setup';
 
 const FACINGS: [Facing, THREE.Vector3][] = [
@@ -142,6 +143,15 @@ export function modelInfo(engine: Engine, doc: Doc): ModelInfo {
 export function targetResolver(engine: Engine): ApplyContext {
   const names = meshNames(engine);
   return {
+    measure(parts: MaterialPart[]) {
+      const box = new THREE.Box3();
+      for (const p of parts) {
+        const mesh = engine.meshOf(p);
+        const root = engine.entryOf(p)?.root;
+        if (mesh && root) restBounds(mesh, root, p.triangles, box);
+      }
+      return box.isEmpty() ? null : { min: box.min.toArray() as [number, number, number], max: box.max.toArray() as [number, number, number] };
+    },
     resolveColor(color: string, object?: string): MaterialPart[] | string {
       const want = color.toLowerCase();
       const obj = object?.trim().toLowerCase();

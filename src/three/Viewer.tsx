@@ -16,6 +16,7 @@ import type { Doc, SurfacePart } from '../types';
 import { useQuality } from './quality';
 import { setObjectTransform } from '../actions';
 import { objectTransformAt } from './sceneObject';
+import { originalFace } from './splitZone';
 
 /** Creates the stage + post-processing for this renderer and keeps them in sync with the document. */
 function SceneSetup() {
@@ -266,7 +267,8 @@ function ModelPrimitive() {
     const ref = engine.refOf(e.object);
     if (!ref || e.faceIndex == null) return;
     const op = e.shiftKey ? 'add' : e.altKey || e.ctrlKey || e.metaKey ? 'remove' : 'replace';
-    applyPick(ref, e.faceIndex, op);
+    // A stretched part may have its triangles cut at the zone: pick the file's triangle.
+    applyPick(ref, originalFace(e.object, e.faceIndex), op);
   };
   // Hover info costs a raycast on every pointer move (also during orbit drags), so it is only
   // computed while the pointer rests: 150 ms after the last move.

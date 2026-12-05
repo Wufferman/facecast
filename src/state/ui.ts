@@ -28,6 +28,8 @@ interface UIState {
   selectedObjectId: string | null;
   /** Part material open in the Materials panel. */
   selectedMaterialId: string | null;
+  /** Rig open in the Motion panel. */
+  selectedRigId: string | null;
   /** Handle shown on the selected object in the viewport. */
   gizmoMode: 'translate' | 'rotate' | 'scale';
   /** Floor grid in the viewport (with several objects). */
@@ -66,6 +68,7 @@ export const useUI = create<UIState>((set, get) => ({
   selectedScene: null,
   selectedObjectId: null,
   selectedMaterialId: null,
+  selectedRigId: null,
   gizmoMode: 'translate',
   showGrid: true,
   snap: false,
