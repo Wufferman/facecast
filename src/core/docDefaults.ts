@@ -114,6 +114,8 @@ export function makeObject(source: ModelSource, init: Partial<SceneObject> = {})
     visible: init.visible ?? true,
     upAxis: init.upAxis ?? 'y',
     tracks: init.tracks ?? {},
+    ...(init.ground ? { ground: true } : {}),
+    ...(init.materials && Object.keys(init.materials).length ? { materials: init.materials } : {}),
   };
 }
 

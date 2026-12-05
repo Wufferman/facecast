@@ -40,6 +40,18 @@ export interface SceneObject {
   tracks: Tracks;
   /** A floor, backdrop or stage set: checks don't report it sinking below the floor or overlapping. */
   ground?: boolean;
+  /** Look changes by mesh or material name (mesh names win). */
+  materials?: Record<string, MaterialOverride>;
+}
+
+/** Replaces parts of a model material; what is left out stays as the file has it. */
+export interface MaterialOverride {
+  color?: string;
+  roughness?: number;
+  metalness?: number;
+  opacity?: number;
+  emissive?: string;
+  emissiveIntensity?: number;
 }
 
 export type Projection = 'planar' | 'box' | 'cylindrical';

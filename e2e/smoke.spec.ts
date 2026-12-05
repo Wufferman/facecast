@@ -1930,7 +1930,7 @@ test('quick agent helpers: canvas aspect after uv changes, frame compare, stills
   }
 });
 
-test('screen surfaces: captions over the frame in exact colours, per frame shape, following objects', async ({ page, baseURL }) => {
+test('screen surfaces and material overrides: captions over the frame in exact colours, per frame shape, following objects; recoloured parts', async ({ page, baseURL }) => {
   const errors = await openApp(page);
   const mcp = startMcp(baseURL!, undefined, undefined, 47630);
   const text = (r: any) => r.content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n');
@@ -2004,6 +2004,19 @@ test('screen surfaces: captions over the frame in exact colours, per frame shape
     expect(Math.abs(range(tagLine, 'x') - range(objLine, 'x'))).toBeLessThan(3);
     expect(Math.abs(range(tagLine, 'y') - (range(objLine, 'y') - 10))).toBeLessThan(3);
     expect(tagLine).toContain('over the picture');
+
+    // Parts of the model take another colour; a name that matches nothing is reported.
+    const colour = () =>
+      page.evaluate(() => {
+        const m = (window as any).__facecast.engine.main.meshes.find((x: any) => x.name === 'Body');
+        return [`#${m.material.color.getHexString('srgb')}`, m.material.roughness];
+      });
+    const original = await colour();
+    const styled = JSON.parse(text(await mcp.tool('apply_setup', { setup: { objects: { [object]: { materials: { Body: { color: '#1e3a8a', roughness: 0.2 }, Bodyy: { color: '#fff' } } } } } })));
+    expect(styled.adjusted.join('\n')).toContain('no mesh or material named "Bodyy"');
+    expect(await colour()).toEqual(['#1e3a8a', 0.2]);
+    await mcp.tool('apply_setup', { setup: { objects: { [object]: { materials: null } } } });
+    expect(await colour()).toEqual(original);
 
     // Removing the object keeps the captions.
     await page.evaluate(() => (window as any).__facecast.actions.removeObject((window as any).__facecast.doc().objects[0].id));

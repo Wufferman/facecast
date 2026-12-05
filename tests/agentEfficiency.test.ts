@@ -245,3 +245,16 @@ describe('screen surfaces', () => {
   });
 
 });
+
+describe('material overrides', () => {
+  it('are checked, kept through setups, merged by name in patches and removed with null', () => {
+    const r = applyPatch(doc(), { objects: { Phone: { materials: { Body: { color: 'red', roughness: 3, sheen: 1 }, Glass: { opacity: 0.4 } } } } });
+    expect(r.doc.objects[0].materials).toEqual({ Body: { color: '#ff0000', roughness: 1 }, Glass: { opacity: 0.4 } });
+    expect(r.warnings.join('\n')).toMatch(/material "Body": unknown field "sheen"/);
+    expect(r.summary).toContain('Object "Phone": materials Body, Glass');
+    expect(docToSetup(r.doc).objects![0].materials).toEqual(r.doc.objects[0].materials);
+    const next = applyPatch(r.doc, { objects: { Phone: { materials: { Glass: null, Logo: { emissive: '#00ff88' } } } } });
+    expect(Object.keys(next.doc.objects[0].materials!)).toEqual(['Body', 'Logo']);
+    expect(applyPatch(next.doc, { objects: { Phone: { materials: null } } }).doc.objects[0].materials).toBeUndefined();
+  });
+});

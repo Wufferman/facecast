@@ -551,6 +551,10 @@ export class Engine {
 
   syncSurfaces(doc: Doc) {
     this.invalidate();
+    for (const o of doc.objects ?? []) {
+      const e = this.objects.get(o.id);
+      if (e?.model) e.looks.apply(e.meshes, o.materials);
+    }
     const reader = audioReader(doc);
     if (reader !== this.media.audio) {
       this.media.audio = reader;
