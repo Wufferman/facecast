@@ -13,6 +13,7 @@ export const BUNDLE_TOOLS: { name: string; description: string }[] = [
   { name: 'get_scene', description: 'Read the project (full or a quick summary), its model parts and the selection' },
   { name: 'get_setup_reference', description: 'Reference for the facecast-setup format' },
   { name: 'apply_setup', description: 'Change surfaces, layers, scenes, timeline and look (whole setup or a patch by name)' },
+  { name: 'inspect', description: 'Measure the layout as text: framing, facing, hidden or cut-off parts, layer boxes, text size and contrast, over time' },
   { name: 'render_frame', description: 'Render a frame, or a contact sheet of several, as an image' },
   { name: 'set_playhead', description: 'Move the playhead, play or pause' },
   { name: 'set_object', description: 'Place or keyframe a 3D object' },

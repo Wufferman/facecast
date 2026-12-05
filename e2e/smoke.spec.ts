@@ -994,8 +994,10 @@ test('the agent connection survives a server restart, reports progress and sends
     expect(progress.at(-1).params.progress).toBe(progress.at(-1).params.total);
 
     // A batch can end with a preview.
-    const batch = await mcp.tool('batch', { steps: [{ tool: 'set_playhead', arguments: { time: 1 } }], render: { width: 160, height: 90 } });
+    const batch = await mcp.tool('batch', { steps: [{ tool: 'set_playhead', arguments: { time: 1 } }], render: { width: 160, height: 90 }, inspect: true });
     expect(batch.content.some((c: any) => c.type === 'image')).toBe(true);
+    // ...and with measurements, as text through the server.
+    expect(batch.content.find((c: any) => c.type === 'text' && c.text.startsWith('[inspect] '))?.text).toMatch(/surface "Main display": x \d+/);
 
     // The agent app restarts the server: same pairing, and the open tab reconnects by itself.
     const stateDir = mcp.stateDir;
@@ -1620,5 +1622,58 @@ test('agents read only what changed since their last read, and edit with patches
   expect(r.afterUser.changes).toEqual({ scene: { color: '#112233' }, surfaces: { [r.surface]: { layers: { [r.layer]: { visible: false } } } } });
   expect(r.stale.setup).toBeTruthy();
   expect(r.stale.since_unknown).toContain('not your latest read');
+  expect(errors).toEqual([]);
+});
+
+test('inspect tells an agent where things are and what is wrong, as text', async ({ page }) => {
+  const errors = await openApp(page);
+  const r = await page.evaluate(async () => {
+    const api = (window as any).__facecast;
+    const agent = async (m: string, p: Record<string, unknown> = {}) => (await api.agent(m, p)).result;
+    await agent('apply_setup', {
+      setup: {
+        surfaces: {
+          'Main display': {
+            layers: {
+              'App UI': null,
+              Headline: { kind: 'label', params: { text: 'A rather long headline that does not fit at all', y: 20, size: 14 } },
+              'Fine print': { kind: 'label', params: { text: 'fine print', y: 85, size: 1.5 } },
+              Ghost: { kind: 'label', params: { text: 'Grey on grey', y: 40, size: 8, color: '#2a2a2a' } },
+              Panel: { kind: 'shape', params: { shape: 'rect', x: 50, y: 60, w: 60, h: 10, fill: '#1a1a1a' } },
+              Hidden: { kind: 'label', params: { text: 'Behind the bar', y: 95, size: 4 } },
+              Bar: { kind: 'shape', params: { shape: 'rect', x: 50, y: 95, w: 100, h: 12, fill: '#333333' } },
+              'Slide in': { kind: 'label', params: { text: 'Hi', x: 50, y: 60, size: 6 }, motion: [{ type: 'slide-in', direction: 'right', duration: 1 }] },
+            },
+          },
+        },
+      },
+    });
+    const one = (await agent('inspect', { time: 2, surfaces: ['Main display'] })).message as string;
+    const motion = (await agent('inspect', { times: [0, 0.3, 2], surfaces: ['Main display'] })).message as string;
+    let unknown = '';
+    await agent('inspect', { surfaces: ['Nope'] }).catch((e: Error) => (unknown = e.message));
+    return { one, motion, unknown };
+  });
+  const { one, motion } = r;
+  // Placement in the frame and on the Surface.
+  expect(one).toMatch(/object "Handheld": x \d+–\d+% y \d+–\d+% \(\d+%\)/);
+  expect(one).toMatch(/surface "Main display": x \d+–\d+% y \d+–\d+% · \d+° · \d+ px/);
+  expect(one).toMatch(/"Panel" shape: x 20–80% y 5\d–6\d%/);
+  // Problems an agent would otherwise have to spot in screenshots.
+  const problems = one.slice(one.indexOf('Problems:'));
+  expect(problems).toMatch(/"Headline".*reaches the left and right edge/);
+  expect(problems).toMatch(/"Fine print".*only ~\d px tall/);
+  expect(problems).toMatch(/"Ghost".*low contrast/);
+  expect(problems).toMatch(/"Hidden" on "Main display" is hidden under the layers above it/);
+  expect(problems).not.toMatch(/"Panel"|"Bar"|"Slide in"/);
+  // Motion as a log: the label slides in from the left, later moments list only changes.
+  const at = (t: string) => motion.slice(motion.indexOf(`t = ${t}`));
+  const x0 = (s: string) => Number(/"Slide in" label "Hi": (?:[^\n]*?)x (-?\d+)/.exec(s)?.[1]);
+  expect(at('0.3 s')).toContain('(changes only)');
+  expect(x0(at('0.3 s'))).toBeLessThan(x0(at('2 s')));
+  expect(at('2 s')).not.toContain('object "Handheld"');
+  expect(r.unknown).toContain('No surface named "Nope"');
+  // Far smaller than an image, and every number is exact.
+  expect(one.length).toBeLessThan(3000);
   expect(errors).toEqual([]);
 });

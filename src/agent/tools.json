@@ -95,8 +95,55 @@
       }
     },
     {
+      "name": "inspect",
+      "description": "Measures what a render would show, as text — use it instead of screenshots to check layout and motion. Per time: the camera; each object's place in the frame (% of the frame), scene box, and whether it is cut off, out of frame, below the floor or overlapping another; each Surface's place on screen, angle to the camera, size in px at 1080p and what hides it; each layer's box on its Surface (%), opacity, how much the layers above cover it, and for text its size on screen, contrast and whether it runs off an edge; layers not showing and why. Then a list of problems. times: up to 16 moments — later ones list only what changed, so motion reads as a short log. surfaces: only these Surfaces' layers. Render a frame afterwards only to judge looks (colours, style).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "time": {
+            "type": "number"
+          },
+          "times": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 16
+          },
+          "surfaces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Surface names to detail (default: all in view)"
+          },
+          "aspect": {
+            "type": "number",
+            "description": "Frame width / height (default 16/9)"
+          },
+          "camera": {
+            "type": "string",
+            "enum": [
+              "timeline",
+              "view"
+            ]
+          }
+        }
+      },
+      "annotations": {
+        "title": "Inspect the layout",
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "relay": {
+        "command": "inspect",
+        "timeout": 180000
+      }
+    },
+    {
       "name": "render_frame",
-      "description": "Renders the scene exactly as an export would (after waiting for models, fonts and media) and returns the image, so you can check your work. Default 960×540 JPEG at the playhead. times: up to 16 times rendered into one labelled contact sheet (cells default 480×270) — the fastest way to check an animation. camera \"view\" renders from the editor's current view instead of the timeline camera. format \"png\" for lossless; transparent implies png.",
+      "description": "Renders the scene exactly as an export would (after waiting for models, fonts and media) and returns the image, so you can judge how it looks. For positions, sizes, overlaps, cut-off or hidden content and motion, inspect is cheaper and more exact. Default 960×540 JPEG at the playhead. times: up to 16 times rendered into one labelled contact sheet (cells default 480×270) — the fastest way to check an animation. camera \"view\" renders from the editor's current view instead of the timeline camera. format \"png\" for lossless; transparent implies png.",
       "inputSchema": {
         "type": "object",
         "properties": {

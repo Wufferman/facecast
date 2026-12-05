@@ -1,0 +1,560 @@
+/**
+ * What a picture would show an agent, as measured text: where each object sits in the frame,
+ * which way each Surface faces and whether something hides it, where every layer of a Surface
+ * is drawn, what covers what, whether text is cut off, too small or low in contrast, and how
+ * all of that changes over time. Agents used to take screenshot after screenshot to find this
+ * out; a few hundred characters of measurements are cheaper and more exact than an image.
+ *
+ * Must run while the engine is posed at time t (inside renderFrames' frame callback), so the
+ * camera, objects, clips and press animations are exactly what the render shows.
+ */
+import * as THREE from 'three';
+import type { Doc, Layer, Surface } from '../types';
+import { engine } from '../three/engine';
+import { BLEND, SurfaceCompositor, layerState } from '../content/compositor';
+import { evaluateParams } from '../core/timeline';
+import { rgba } from '../core/color';
+import { r2, type Line, type Moment } from './inspectFormat';
+
+export { formatInspection } from './inspectFormat';
+
+/** Long side of the canvas layers are measured on (percent precision needs no more). */
+const MEASURE = 200;
+/** Alpha (0–255) above which a pixel counts as drawn, and as fully covering. */
+const DRAWN = 24;
+const OPAQUE = 230;
+/** Text smaller than this many pixels on a 1080p frame is hard to read. */
+const MIN_TEXT_PX = 9;
+
+export interface InspectOptions {
+  /** Only report these Surfaces' layers (names, case-insensitive). Empty: all in view. */
+  surfaces?: string[];
+  /** Frame aspect (width / height) the camera renders at. */
+  aspect: number;
+}
+
+
+const pct = (v: number) => Math.round(v * 100);
+const range = (a: number, b: number) => `${pct(a)}–${pct(b)}%`;
+const q = (s: string) => `"${s.length > 40 ? `${s.slice(0, 39)}…` : s}"`;
+
+function luminance(r: number, g: number, b: number) {
+  const c = (v: number) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * c(r) + 0.7152 * c(g) + 0.0722 * c(b);
+}
+
+const median = (a: number[]) => {
+  if (!a.length) return NaN;
+  const s = [...a].sort((x, y) => x - y);
+  return s[s.length >> 1];
+};
+
+// ------------------------------------------------------------------ projection helpers
+
+const v3 = new THREE.Vector3();
+
+/** Projects a world point to frame fractions (0..1, top-left origin); null behind the camera. */
+function toFrame(p: THREE.Vector3, cam: THREE.PerspectiveCamera): [number, number] | null {
+  v3.copy(p).applyMatrix4(cam.matrixWorldInverse);
+  if (v3.z > -cam.near) return null;
+  v3.applyMatrix4(cam.projectionMatrix);
+  return [(v3.x + 1) / 2, (1 - v3.y) / 2];
+}
+
+class Rect {
+  x0 = Infinity;
+  y0 = Infinity;
+  x1 = -Infinity;
+  y1 = -Infinity;
+  add(x: number, y: number) {
+    this.x0 = Math.min(this.x0, x);
+    this.y0 = Math.min(this.y0, y);
+    this.x1 = Math.max(this.x1, x);
+    this.y1 = Math.max(this.y1, y);
+  }
+  get empty() {
+    return this.x0 > this.x1;
+  }
+  /** Part inside the 0..1 frame (area fraction of the frame). */
+  visibleArea() {
+    const w = Math.max(0, Math.min(1, this.x1) - Math.max(0, this.x0));
+    const h = Math.max(0, Math.min(1, this.y1) - Math.max(0, this.y0));
+    return w * h;
+  }
+  /** Frame edges this rectangle crosses. */
+  cut(): string[] {
+    const out: string[] = [];
+    const m = 0.002;
+    if (this.x0 < -m) out.push('left');
+    if (this.x1 > 1 + m) out.push('right');
+    if (this.y0 < -m) out.push('top');
+    if (this.y1 > 1 + m) out.push('bottom');
+    return out;
+  }
+  text() {
+    const c = (v: number) => Math.max(-0.5, Math.min(1.5, v));
+    return `x ${range(c(this.x0), c(this.x1))} y ${range(c(this.y0), c(this.y1))}`;
+  }
+}
+
+function isShown(o: THREE.Object3D | null): boolean {
+  for (let n = o; n; n = n.parent) if (!n.visible) return false;
+  return true;
+}
+
+const CORNERS = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => new THREE.Vector3(i & 1, (i >> 1) & 1, (i >> 2) & 1));
+
+/** Screen rectangle and world box of an object's visible meshes. */
+function objectExtent(model: THREE.Object3D, cam: THREE.PerspectiveCamera, hidden: Set<THREE.Mesh>) {
+  const rect = new Rect();
+  const world = new THREE.Box3();
+  let behind = false;
+  const p = new THREE.Vector3();
+  const b = new THREE.Box3();
+  model.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || hidden.has(m) || !isShown(m)) return;
+    const g = m.geometry;
+    if (!g.boundingBox) g.computeBoundingBox();
+    b.copy(g.boundingBox!);
+    const size = b.getSize(new THREE.Vector3());
+    for (const c of CORNERS) {
+      p.set(b.min.x + c.x * size.x, b.min.y + c.y * size.y, b.min.z + c.z * size.z).applyMatrix4(m.matrixWorld);
+      world.expandByPoint(p);
+      const f = toFrame(p, cam);
+      if (f) rect.add(f[0], f[1]);
+      else behind = true;
+    }
+  });
+  return { rect, world, behind };
+}
+
+// ------------------------------------------------------------------ surfaces in 3D
+
+interface Tri {
+  /** Corners and centre, local space. */
+  pts: THREE.Vector3[];
+  center: THREE.Vector3;
+  /** Front-side unit normal (local) and area. */
+  normal: THREE.Vector3;
+  area: number;
+}
+
+const shapeCache = new WeakMap<THREE.BufferGeometry, Tri[]>();
+
+/** Up to ~600 triangles spread over an overlay, with their front-side normals. */
+function overlayShape(g: THREE.BufferGeometry): Tri[] {
+  let out = shapeCache.get(g);
+  if (out) return out;
+  const pos = g.getAttribute('position');
+  const nrm = g.getAttribute('normal') as THREE.BufferAttribute | undefined;
+  const nn = new THREE.Vector3();
+  const index = g.getIndex();
+  const tri = (index ? index.count : pos.count) / 3;
+  const vi = (k: number) => (index ? index.getX(k) : k);
+  out = [];
+  const step = Math.max(1, Math.floor(tri / 600));
+  for (let i = 0; i < tri; i += step) {
+    const a = new THREE.Vector3().fromBufferAttribute(pos, vi(i * 3));
+    const b = new THREE.Vector3().fromBufferAttribute(pos, vi(i * 3 + 1));
+    const c = new THREE.Vector3().fromBufferAttribute(pos, vi(i * 3 + 2));
+    const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+    const area = n.length() / 2;
+    if (area <= 0) continue;
+    n.normalize();
+    // Shading normals say which side is the front; winding is unreliable in exported models.
+    if (nrm) {
+      const sn = new THREE.Vector3().fromBufferAttribute(nrm, vi(i * 3)).add(nn.fromBufferAttribute(nrm, vi(i * 3 + 1))).add(nn.fromBufferAttribute(nrm, vi(i * 3 + 2)));
+      if (sn.dot(n) < 0) n.negate();
+    }
+    out.push({ pts: [a, b, c], center: a.clone().add(b).add(c).divideScalar(3), normal: n, area });
+  }
+  shapeCache.set(g, out);
+  return out;
+}
+
+const raycaster = new THREE.Raycaster();
+
+interface SurfaceView {
+  inView: boolean;
+  rect: Rect;
+  /** Angle between the Surface's normal and the direction to the camera (0 = straight on). */
+  angle: number;
+  /** Sample points hidden behind something else, and what hides them. */
+  blocked: number;
+  samples: number;
+  blockers: Map<string, number>;
+  /** Short side of the Surface on a 1080p frame, in pixels. */
+  shortPx: number;
+}
+
+function meshLabel(mesh: THREE.Object3D): string {
+  const ref = engine.refOf(mesh);
+  const obj = ref ? engine.objectName(ref.object) : '';
+  const name = mesh.name && !/^mesh_?\d*$/i.test(mesh.name) ? mesh.name : '';
+  return [obj, name].filter(Boolean).join(' / ') || 'another part';
+}
+
+function surfaceView(surface: Surface, cam: THREE.PerspectiveCamera, aspect: number): SurfaceView {
+  const rect = new Rect();
+  const overlays = engine.surfaceOverlays(surface.id).filter((o) => isShown(o));
+  // Per triangle: does it face the camera, and at what angle? (A Surface may wrap around a
+  // part or cover both sides of a thin panel, so one average normal says little.)
+  const facing: { c: THREE.Vector3; pts: THREE.Vector3[] }[] = [];
+  const all: THREE.Vector3[] = [];
+  let total = 0;
+  let front = 0;
+  let angleFront = 0;
+  let angleAll = 0;
+  const toCam = new THREE.Vector3();
+  const wn = new THREE.Vector3();
+  for (const o of overlays) {
+    o.updateWorldMatrix(true, false);
+    for (const t of overlayShape(o.geometry)) {
+      const c = t.center.clone().applyMatrix4(o.matrixWorld);
+      const pts = t.pts.map((p) => p.clone().applyMatrix4(o.matrixWorld));
+      all.push(...pts);
+      wn.copy(t.normal).transformDirection(o.matrixWorld);
+      toCam.copy(cam.position).sub(c).normalize();
+      const deg = (Math.acos(Math.max(-1, Math.min(1, wn.dot(toCam)))) * 180) / Math.PI;
+      total += t.area;
+      angleAll += deg * t.area;
+      if (deg < 90) {
+        front += t.area;
+        angleFront += deg * t.area;
+        facing.push({ c, pts });
+      }
+    }
+  }
+  const away = front <= total * 0.03;
+  const angle = away ? angleAll / Math.max(1e-12, total) : angleFront / front;
+  let behind = 0;
+  const shown = away ? all : facing.flatMap((f) => f.pts);
+  for (const p of shown) {
+    const f = toFrame(p, cam);
+    if (f) rect.add(f[0], f[1]);
+    else behind++;
+  }
+  // Is something in front? Cast rays from the camera to points spread over the Surface.
+  const blockers = new Map<string, number>();
+  let blocked = 0;
+  let samples = 0;
+  const candidates = away ? [] : facing.map((f) => f.c);
+  const step = Math.max(1, Math.floor(candidates.length / 24));
+  // Its own part can't hide it (hits there are the Surface itself, at grazing angles too).
+  const own = new Set(surface.parts.map((p) => engine.meshOf(p)));
+  const targets = engine.meshes.filter((m) => isShown(m) && !engine.hiddenMeshes.has(m) && !own.has(m));
+  const dir = new THREE.Vector3();
+  for (let i = 0; i < candidates.length; i += step) {
+    const p = candidates[i];
+    const f = toFrame(p, cam);
+    if (!f || f[0] < 0 || f[0] > 1 || f[1] < 0 || f[1] > 1) continue;
+    samples++;
+    dir.copy(p).sub(cam.position);
+    const dist = dir.length();
+    raycaster.set(cam.position, dir.divideScalar(dist));
+    raycaster.far = dist;
+    const hit = raycaster.intersectObjects(targets, false)[0];
+    // The Surface lies on its own part: hits within a hair of the point are the Surface itself.
+    if (hit && hit.distance < dist - Math.max(0.004, dist * 0.004)) {
+      blocked++;
+      const who = meshLabel(hit.object);
+      blockers.set(who, (blockers.get(who) ?? 0) + 1);
+    }
+  }
+  const inView = !rect.empty && rect.visibleArea() > 0 && behind < shown.length;
+  const shortPx = Math.min((Math.min(1, rect.x1) - Math.max(0, rect.x0)) * 1080 * aspect, (Math.min(1, rect.y1) - Math.max(0, rect.y0)) * 1080);
+  return { inView, rect, angle, blocked, samples, blockers, shortPx: Math.max(0, shortPx) };
+}
+
+// ------------------------------------------------------------------ layers on a surface
+
+const measurers = new Map<string, SurfaceCompositor>();
+let layerCanvas: CanvasRenderingContext2D | null = null;
+let stackCanvas: CanvasRenderingContext2D | null = null;
+
+function ctx2d(c: CanvasRenderingContext2D | null, w: number, h: number) {
+  const ctx = c ?? document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+  if (ctx.canvas.width !== w || ctx.canvas.height !== h) {
+    ctx.canvas.width = w;
+    ctx.canvas.height = h;
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.clearRect(0, 0, w, h);
+  return ctx;
+}
+
+const TEXT_KINDS = new Set(['label', 'text']);
+
+function whyInactive(layer: Layer, t: number, duration: number): string {
+  const s = layer.span;
+  if (s && t < s.start) return `starts ${r2(s.start)} s`;
+  if (s && t >= Math.min(s.end, duration)) return `ended ${r2(s.end)} s`;
+  return layerState(layer, t, duration).visible ? 'opacity 0' : 'hidden';
+}
+
+interface LayerReport {
+  lines: Line[];
+  warnings: string[];
+  /** Layers drawing something now. */
+  showing: number;
+}
+
+function surfaceLayers(surface: Surface, doc: Doc, t: number, aspect: number, shortPx: number): LayerReport {
+  const duration = doc.timeline.duration;
+  const w = aspect >= 1 ? MEASURE : Math.max(8, Math.round(MEASURE * aspect));
+  const h = aspect >= 1 ? Math.max(8, Math.round(MEASURE / aspect)) : MEASURE;
+  let comp = measurers.get(surface.id);
+  if (!comp) measurers.set(surface.id, (comp = new SurfaceCompositor(engine.media)));
+  comp.resize(w, h);
+  const stack = (stackCanvas = ctx2d(stackCanvas, w, h));
+  const m = surface.material;
+  if (m.baseOpacity > 0) {
+    stack.fillStyle = rgba(m.baseColor, m.baseOpacity);
+    stack.fillRect(0, 0, w, h);
+  }
+  const warnings: string[] = [];
+  const inactive: string[] = [];
+  const masks: (Uint8ClampedArray | null)[] = [];
+  const layers = surface.layers;
+  const lines = new Map<Layer, Line>();
+  /** Readability problems, reported only if the layer isn't buried under others anyway. */
+  const pending = new Map<Layer, string[]>();
+  const later = (layer: Layer, msg: string) => pending.set(layer, [...(pending.get(layer) ?? []), msg]);
+  let showing = 0;
+  const where = `on ${q(surface.name)}`;
+  layers.forEach((layer, i) => {
+    masks.push(null);
+    if (layers[i + 1]?.matte) return;
+    const st = layerState(layer, t, duration);
+    if (!st.visible || st.opacity <= 0) {
+      inactive.push(`${layer.name} (${whyInactive(layer, t, duration)})`);
+      return;
+    }
+    const below = TEXT_KINDS.has(layer.kind) ? stack.getImageData(0, 0, w, h).data : null;
+    const lc = (layerCanvas = ctx2d(layerCanvas, w, h));
+    comp!.drawLayer(lc, layers, i, t, duration, false);
+    const px = lc.getImageData(0, 0, w, h).data;
+    stack.globalCompositeOperation = BLEND[layer.blend] ?? 'source-over';
+    stack.drawImage(lc.canvas, 0, 0);
+    stack.globalCompositeOperation = 'source-over';
+    const mask = new Uint8ClampedArray(w * h);
+    const r = new Rect();
+    let drawn = 0;
+    for (let k = 0; k < w * h; k++) {
+      const a = px[k * 4 + 3];
+      mask[k] = a;
+      if (a > DRAWN) {
+        drawn++;
+        r.add((k % w) / w, Math.floor(k / w) / h);
+      }
+    }
+    masks[i] = mask;
+    const kind = layer.assetId ? 'media' : layer.kind;
+    const params = evaluateParams(layer.params, layer.tracks, t);
+    const txt = typeof params.text === 'string' ? params.text : '';
+    const label = `${q(layer.name)} ${kind}${txt && layer.name !== txt ? ` ${q(txt)}` : ''}`;
+    const line: Line = { key: `L:${surface.id}:${layer.id}`, head: label, fields: [], indent: true, parent: `S:${surface.id}` };
+    lines.set(layer, line);
+    if (!drawn) {
+      // Blinking or pulsing lights are dark at some moments: check around t before calling it a problem.
+      const lit = [0.13, 0.29, 0.47, 0.71].some((dt) => {
+        const c = ctx2d(lc, w, h);
+        comp!.drawLayer(c, layers, i, Math.min(duration, t + dt), duration, false);
+        const d = c.getImageData(0, 0, w, h).data;
+        for (let k = 3; k < d.length; k += 4) if (d[k] > DRAWN) return true;
+        return false;
+      });
+      const why = lit ? 'dark now (lights up around it)' : layer.assetId ? 'draws nothing (media not loaded?)' : 'draws nothing (off the Surface or empty)';
+      line.fields.push(['box', why]);
+      if (!lit) warnings.push(`${label} ${where} is active but draws nothing visible`);
+      return;
+    }
+    showing++;
+    r.x1 += 1 / w;
+    r.y1 += 1 / h;
+    const full = r.x0 <= 0.01 && r.y0 <= 0.01 && r.x1 >= 0.99 && r.y1 >= 0.99;
+    line.fields.push(['box', full ? 'full' : r.text()]);
+    if (st.opacity < 0.99) line.fields.push(['opacity', `opacity ${r2(st.opacity)}`]);
+    if (TEXT_KINDS.has(layer.kind)) {
+      // Readability: size on screen and contrast with what is behind it.
+      const size = typeof params.size === 'number' ? params.size / 100 : 0;
+      // Labels size to the Surface's short side, text blocks to its height.
+      const heightPx = aspect >= 1 ? shortPx : shortPx / aspect;
+      const tall = Math.round(size ? size * (layer.kind === 'label' ? shortPx : heightPx) : (r.y1 - r.y0) * heightPx);
+      if (shortPx > 0) {
+        line.fields.push(['px', `${tall} px text`]);
+        if (tall < MIN_TEXT_PX) later(layer, `text ${label} ${where} is only ~${tall} px tall on a 1080p frame (hard to read)`);
+      }
+      // Text as it lands (faded text over what is below), against what is below.
+      let peak = 0;
+      for (let k = 3; k < px.length; k += 4) peak = Math.max(peak, px[k]);
+      const fg: number[] = [];
+      const bg: number[] = [];
+      let seeThrough = 0;
+      for (let k = 0; k < w * h; k++) {
+        const a = px[k * 4 + 3];
+        if (a < peak * 0.8) continue;
+        const ba = below![k * 4 + 3];
+        if (ba < 128) {
+          seeThrough++;
+          continue;
+        }
+        const f = a / 255;
+        const mixc = (j: number) => below![k * 4 + j] * (1 - f) + px[k * 4 + j] * f;
+        fg.push(luminance(mixc(0), mixc(1), mixc(2)));
+        bg.push(luminance(below![k * 4], below![k * 4 + 1], below![k * 4 + 2]));
+      }
+      if (seeThrough > fg.length) line.fields.push(['contrast', 'over the bare model']);
+      else if (fg.length && bg.length) {
+        const a = median(fg);
+        const b = median(bg);
+        const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        line.fields.push(['contrast', `contrast ${ratio.toFixed(1)}`]);
+        if (ratio < 3 && peak >= 230) later(layer, `text ${label} ${where} has low contrast (${ratio.toFixed(1)}:1) against what is behind it`);
+      }
+      const ex = 2 / w;
+      const ey = 2 / h;
+      const edges = [r.x0 <= ex && 'left', r.x1 >= 1 - ex && 'right', r.y0 <= ey && 'top', r.y1 >= 1 - ey && 'bottom'].filter(Boolean) as string[];
+      if (edges.length && !full) {
+        line.fields.push(['edge', `touches ${edges.join('+')} edge`]);
+        later(layer, `text ${label} ${where} reaches the ${edges.join(' and ')} edge: probably cut off`);
+      }
+    }
+  });
+  // Coverage: how much of each layer is hidden under opaque layers above it (normal blend).
+  const cover = new Uint8ClampedArray(w * h);
+  for (let i = layers.length - 1; i >= 0; i--) {
+    const mask = masks[i];
+    if (!mask) continue;
+    let hid = 0;
+    let drawn = 0;
+    for (let k = 0; k < mask.length; k++) {
+      if (mask[k] <= DRAWN) continue;
+      drawn++;
+      if (cover[k] >= OPAQUE) hid++;
+    }
+    const c = drawn ? hid / drawn : 0;
+    const line = lines.get(layers[i]);
+    if (line && c >= 0.02) line.fields.push(['covered', `${pct(c)}% under layers above`]);
+    if (line && c >= 0.95) warnings.push(`${q(layers[i].name)} ${where} is hidden under the layers above it`);
+    else warnings.push(...(pending.get(layers[i]) ?? []));
+    if ((layers[i].blend ?? 'normal') === 'normal') for (let k = 0; k < mask.length; k++) if (mask[k] > cover[k]) cover[k] = mask[k];
+  }
+  const out = [...lines.values()];
+  if (inactive.length) out.push({ key: `I:${surface.id}`, head: 'not showing', fields: [['list', inactive.join(', ')]], indent: true, parent: `S:${surface.id}` });
+  return { lines: out, warnings, showing };
+}
+
+// ------------------------------------------------------------------ one moment
+
+/** Everything measurable at the engine's current pose (time t). */
+export function inspectMoment(doc: Doc, t: number, opts: InspectOptions): Moment {
+  const cam = engine.camera;
+  if (!cam) throw new Error('Renderer not ready');
+  cam.updateMatrixWorld();
+  engine.pivot.updateMatrixWorld(true);
+  const lines: Line[] = [];
+  const warnings: string[] = [];
+  const pose = engine.currentPose();
+  const v = (a: number[]) => `(${a.map(r2).join(', ')})`;
+  lines.push({ key: 'cam', head: 'camera', fields: [['pos', v(pose.position)], ['target', `→ ${v(pose.target)}`], ['fov', `fov ${Math.round(pose.fov)}`]] });
+
+  // Objects: where they are in the frame and in the scene.
+  const boxes: { name: string; box: THREE.Box3 }[] = [];
+  const hidden = engine.hiddenMeshes;
+  for (const o of doc.objects) {
+    const e = engine.objects.get(o.id);
+    const line: Line = { key: `O:${o.id}`, head: `object ${q(o.name)}`, fields: [] };
+    lines.push(line);
+    if (!e?.model) {
+      line.fields.push(['state', 'not loaded']);
+      continue;
+    }
+    if (!isShown(e.root)) {
+      line.fields.push(['state', 'hidden']);
+      continue;
+    }
+    const { rect, world, behind } = objectExtent(e.model, cam, hidden);
+    if (world.isEmpty()) continue;
+    boxes.push({ name: o.name, box: world });
+    const area = rect.empty ? 0 : rect.visibleArea();
+    if (!area) line.fields.push(['frame', 'out of frame']);
+    else {
+      line.fields.push(['frame', `${rect.text()} (${Math.max(1, pct(area))}%)`]);
+      const cut = rect.cut();
+      // Close-ups cut objects off on purpose: reported, not a problem.
+      if (cut.length || behind) line.fields.push(['cut', `cut off ${behind ? 'by the camera' : cut.join('+')}`]);
+    }
+    line.fields.push(['box', `box x ${r2(world.min.x)}…${r2(world.max.x)} y ${r2(world.min.y)}…${r2(world.max.y)} z ${r2(world.min.z)}…${r2(world.max.z)}`]);
+    const size = world.getSize(new THREE.Vector3());
+    const tol = Math.max(0.005, size.y * 0.01);
+    if (world.min.y < -tol) {
+      line.fields.push(['floor', `${r2(-world.min.y)} below the floor`]);
+      warnings.push(`object ${q(o.name)} sinks ${r2(-world.min.y)} below the floor`);
+    }
+  }
+  // Boxes that overlap (fine for a card in its slot; a hint when things collide).
+  for (let i = 0; i < boxes.length; i++)
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i].box;
+      const b = boxes[j].box;
+      if (!a.intersectsBox(b)) continue;
+      const vol = (x: THREE.Box3) => {
+        const s = x.getSize(v3);
+        return Math.max(1e-9, s.x * s.y * s.z);
+      };
+      const share = vol(a.clone().intersect(b)) / Math.min(vol(a), vol(b));
+      if (share < 0.01) continue;
+      lines.push({ key: `X:${boxes[i].name}:${boxes[j].name}`, head: `boxes of ${q(boxes[i].name)} and ${q(boxes[j].name)} overlap`, fields: [['share', `${pct(share)}% of the smaller`]] });
+    }
+
+  // Surfaces: placement on screen, facing, obstruction, then their layers.
+  const only = (opts.surfaces ?? []).map((s) => s.toLowerCase());
+  for (const s of doc.surfaces) {
+    if (only.length && !only.includes(s.name.toLowerCase())) continue;
+    const on = engine.objectName(s.parts[0]?.object ?? engine.main?.id ?? '');
+    const name = `surface ${q(s.name)}${doc.objects.length > 1 && on ? ` on ${q(on)}` : ''}`;
+    const line: Line = { key: `S:${s.id}`, head: name, fields: [] };
+    lines.push(line);
+    if (!s.visible) {
+      line.fields.push(['frame', 'hidden']);
+      continue;
+    }
+    const view = surfaceView(s, cam, opts.aspect);
+    if (!view.inView) {
+      line.fields.push(['frame', 'out of frame']);
+      if (only.length) warnings.push(`${name} is out of frame`);
+      continue;
+    }
+    line.fields.push(['frame', view.rect.text()]);
+    const angle = Math.round(view.angle);
+    const away = angle > 92;
+    if (away) {
+      line.fields.push(['angle', `faces away (${angle}°)`]);
+      if (only.length) warnings.push(`${name} faces away from the camera`);
+    } else {
+      line.fields.push(['angle', `${angle}°${angle > 70 ? ' (steep)' : ''}`]);
+      line.fields.push(['px', `${Math.round(view.shortPx)} px`]);
+    }
+    const cut = view.rect.cut();
+    if (cut.length) line.fields.push(['cut', `cut off ${cut.join('+')}`]);
+    const share = view.samples ? view.blocked / view.samples : 0;
+    const who = [...view.blockers.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([n]) => q(n)).join(', ');
+    if (!away && share > 0) line.fields.push(['hidden', `${pct(share)}% hidden by ${who}`]);
+    if (away) continue;
+    const vis = engine.surfaceVisual(s.id);
+    const aspect = vis ? vis.compositor.canvas.width / Math.max(1, vis.compositor.canvas.height) : 1;
+    const rep = surfaceLayers(s, doc, t, aspect || 1, view.shortPx);
+    // Hidden is only a problem while it shows something.
+    if (share >= 0.25 && rep.showing) warnings.push(`${name} is ${pct(share)}% hidden behind ${who} while it shows content`);
+    lines.push(...rep.lines);
+    warnings.push(...rep.warnings);
+  }
+  return { t, lines, warnings };
+}

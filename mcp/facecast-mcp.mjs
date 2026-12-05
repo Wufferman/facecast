@@ -29,7 +29,7 @@ import dgram from 'node:dgram';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
-const VERSION = '0.6.2';
+const VERSION = '0.7.0';
 /** What this server can do beyond the basic bridge; the editor says what it can do in /hello. */
 const FEATURES = ['blobs', 'progress', 'catalog', 'share'];
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -1077,8 +1077,55 @@ const DEFAULT_TOOLS = [
     }
   },
   {
+    "name": "inspect",
+    "description": "Measures what a render would show, as text — use it instead of screenshots to check layout and motion. Per time: the camera; each object's place in the frame (% of the frame), scene box, and whether it is cut off, out of frame, below the floor or overlapping another; each Surface's place on screen, angle to the camera, size in px at 1080p and what hides it; each layer's box on its Surface (%), opacity, how much the layers above cover it, and for text its size on screen, contrast and whether it runs off an edge; layers not showing and why. Then a list of problems. times: up to 16 moments — later ones list only what changed, so motion reads as a short log. surfaces: only these Surfaces' layers. Render a frame afterwards only to judge looks (colours, style).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "time": {
+          "type": "number"
+        },
+        "times": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 16
+        },
+        "surfaces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Surface names to detail (default: all in view)"
+        },
+        "aspect": {
+          "type": "number",
+          "description": "Frame width / height (default 16/9)"
+        },
+        "camera": {
+          "type": "string",
+          "enum": [
+            "timeline",
+            "view"
+          ]
+        }
+      }
+    },
+    "annotations": {
+      "title": "Inspect the layout",
+      "readOnlyHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "relay": {
+      "command": "inspect",
+      "timeout": 180000
+    }
+  },
+  {
     "name": "render_frame",
-    "description": "Renders the scene exactly as an export would (after waiting for models, fonts and media) and returns the image, so you can check your work. Default 960×540 JPEG at the playhead. times: up to 16 times rendered into one labelled contact sheet (cells default 480×270) — the fastest way to check an animation. camera \"view\" renders from the editor's current view instead of the timeline camera. format \"png\" for lossless; transparent implies png.",
+    "description": "Renders the scene exactly as an export would (after waiting for models, fonts and media) and returns the image, so you can judge how it looks. For positions, sizes, overlaps, cut-off or hidden content and motion, inspect is cheaper and more exact. Default 960×540 JPEG at the playhead. times: up to 16 times rendered into one labelled contact sheet (cells default 480×270) — the fastest way to check an animation. camera \"view\" renders from the editor's current view instead of the timeline camera. format \"png\" for lossless; transparent implies png.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1770,7 +1817,7 @@ const OPEN_EDITOR = {
 const BATCH = {
   name: 'batch',
   description:
-    'Runs several tools in one call, in order, and returns all their results (images included): e.g. apply_setup with patch, set_object, camera_move, then render_frame with times. Stops at the first error unless continue_on_error. Saves a round trip per step. render: true (or render_frame arguments, e.g. {"times": [0, 2, 4]}) adds a preview of the result at the end.',
+    'Runs several tools in one call, in order, and returns all their results (images included): e.g. apply_setup with patch, set_object, camera_move, then render_frame with times. Stops at the first error unless continue_on_error. Saves a round trip per step. inspect: true (or inspect arguments, e.g. {"times": [0, 2, 4]}) adds measurements of the result at the end (text: placement, what is cut off, hidden or hard to read); render: true (or render_frame arguments) adds a preview image.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -1779,11 +1826,12 @@ const BATCH = {
         items: { type: 'object', properties: { tool: { type: 'string' }, arguments: { type: 'object' } }, required: ['tool'] },
       },
       continue_on_error: { type: 'boolean' },
+      inspect: { description: 'true, or inspect arguments: measurements after the steps', anyOf: [{ type: 'boolean' }, { type: 'object' }] },
       render: { description: 'true, or render_frame arguments: a preview after the steps', anyOf: [{ type: 'boolean' }, { type: 'object' }] },
     },
     required: ['steps'],
   },
-  run: async ({ steps, continue_on_error, render }) => {
+  run: async ({ steps, continue_on_error, render, inspect }) => {
     const content = [];
     let failed = 0;
     for (const [i, step] of (steps ?? []).entries()) {
@@ -1800,6 +1848,16 @@ const BATCH = {
           content.push({ type: 'text', text: `Stopped; ${steps.length - i - 1} step(s) not run.` });
           break;
         }
+      }
+    }
+    // Measurements first (text), then the picture.
+    const inspector = allTools().find((t) => t.name === 'inspect');
+    if (inspect && inspector && (!failed || continue_on_error)) {
+      try {
+        const r = await inspector.run(typeof inspect === 'object' ? inspect : {});
+        for (const c of r.content) content.push(c.type === 'text' ? { type: 'text', text: `[inspect] ${c.text}` } : c);
+      } catch (e) {
+        content.push({ type: 'text', text: `[inspect] failed: ${e instanceof Error ? e.message : String(e)}` });
       }
     }
     if (render && (!failed || continue_on_error)) {
@@ -1846,8 +1904,8 @@ function outdatedNote() {
 }
 
 const INSTRUCTIONS = `facecast puts live visuals on the faces of 3D models (screens, LEDs, light rings) and animates objects and the camera.
-Workflow: open_editor (if not connected) → get_scene → get_setup_reference → apply_setup / set_object / animate_insertion / camera_move → render_frame to check → save_project, export_html or export_video.
-Work fast and lean: read the whole project once, then call get_scene with since: <the version it returned> to get only what changed. Edit with apply_setup patches (only the changes, lists keyed by name), never by resending the whole setup. Check motion with one render_frame using times (a contact sheet), and chain steps with batch.
+Workflow: open_editor (if not connected) → get_scene → get_setup_reference → apply_setup / set_object / animate_insertion / camera_move → inspect to check → save_project, export_html or export_video.
+Work fast and lean: read the whole project once, then call get_scene with since: <the version it returned> to get only what changed. Edit with apply_setup patches (only the changes, lists keyed by name), never by resending the whole setup. Check placement and motion with inspect (text: where everything is in the frame and on its Surface, what is cut off, hidden, covered, too small or low in contrast; with times it reads as a log of what moves) instead of screenshots; use render_frame (with times for a contact sheet) only to judge looks. Chain steps with batch.
 Every change is one undo step in the editor, and the user sees it live. The user can edit in the editor between your calls: results then list user_edits_since_last_command — build on those edits, never undo them unless asked. Keep existing surfaces unless asked; target mesh names from the parts table in get_scene.`;
 
 // ---------------------------------------------------------------- MCP over stdio (JSON-RPC, one message per line)

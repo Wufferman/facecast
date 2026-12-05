@@ -317,6 +317,40 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     };
   },
 
+  async inspect(p, progress) {
+    const { renderFrames } = await import('../export/render');
+    const { inspectMoment, formatInspection } = await import('./inspect');
+    const doc = useDoc.getState().doc;
+    const clampT = (t: number) => Math.min(doc.timeline.duration, Math.max(0, t));
+    const times = (Array.isArray(p.times) && p.times.length ? p.times.slice(0, 16).map((t) => clampT(n(t, 0))) : [clampT(n(p.time, usePlayhead.getState().time))]) as number[];
+    const aspect = Math.min(4, Math.max(0.25, n(p.aspect, 16 / 9)));
+    const surfaces = (Array.isArray(p.surfaces) ? p.surfaces : typeof p.surface === 'string' ? [p.surface] : []).map(String);
+    const known = new Set(doc.surfaces.map((s) => s.name.toLowerCase()));
+    const unknown = surfaces.filter((s) => !known.has(s.toLowerCase()));
+    if (unknown.length) throw new Error(`No surface named ${unknown.map((s) => `"${s}"`).join(', ')}. Surfaces: ${doc.surfaces.map((s) => s.name).join(', ')}`);
+    await settle(times[0]);
+    const moments: ReturnType<typeof inspectMoment>[] = [];
+    // Posed exactly as the render at each time (camera, objects, clips, presses, surfaces).
+    await renderFrames(
+      {
+        width: Math.round(180 * aspect),
+        height: 180,
+        transparent: false,
+        fps: doc.timeline.fps,
+        start: times[0],
+        frames: times.length,
+        times,
+        followCamera: p.camera !== 'view',
+        onProgress: times.length > 1 ? (d, total) => progress?.(d, total, `moment ${d} of ${total}`) : undefined,
+      },
+      (_canvas, _i, t) => {
+        moments.push(inspectMoment(useDoc.getState().doc, t, { aspect, surfaces }));
+      },
+    );
+    const message = formatInspection(moments, aspect);
+    return { result: { message }, note: times.length > 1 ? `${times.length} moments` : `at ${times[0].toFixed(2)} s` };
+  },
+
   async export_media(p, progress) {
     const doc = useDoc.getState().doc;
     // Servers from 0.4.0 send the file name instead of guessing the format from it.

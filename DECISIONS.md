@@ -675,3 +675,22 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   async). Sending or saving with history right after an edit exported the placeholder; it
   now waits for pending descriptions (historySettled).
 
+- Seeing without screenshots: agents rendered frame after frame to learn where things were,
+  whether text fit and how things moved. An image shows that only approximately and says
+  nothing about what can't be seen (a layer under another, a Surface behind a part). The
+  `inspect` command answers in text, measured at exactly the pose a render would have (it
+  runs inside renderFrames' frame callback, small canvas): objects' frame rectangles (from
+  their meshes' box corners projected) and scene boxes; each Surface's rectangle, its angle
+  to the camera and the share of it that faces the camera (per triangle, with the front side
+  taken from shading normals: winding is unreliable, and a Surface can cover both sides of
+  a thin panel, where one average normal cancels out), its size in px on a 1080p frame and
+  rays from the camera to points on it (its own part excluded) for what hides it. Layers are
+  measured by drawing each one alone at ~200 px with the compositor's own per-layer drawing
+  (drawLayer, shared with render, so spans, fades, motion, audio and mattes are exact): the
+  alpha gives its box, opaque normal-blend layers above give how much is covered, and for
+  text the size on screen, contrast (WCAG ratio of the text as it lands against what is
+  below) and whether it reaches an edge. Later moments print only the fields that changed,
+  so motion reads as a short log. Problems are listed once with their times; framing is
+  reported but not called a problem (close-ups cut objects off on purpose), nor is low
+  contrast while text fades in, a layer that is dark at one moment but lights up around it,
+  or a hidden Surface that shows nothing yet.

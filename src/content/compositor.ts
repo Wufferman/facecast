@@ -48,7 +48,7 @@ function audioMods(layer: Layer, reader: AudioReader | null, t: number) {
   return { opacity, scale, params };
 }
 
-const BLEND: Record<BlendMode, GlobalCompositeOperation> = {
+export const BLEND: Record<BlendMode, GlobalCompositeOperation> = {
   normal: 'source-over',
   multiply: 'multiply',
   screen: 'screen',
@@ -278,40 +278,48 @@ export class SurfaceCompositor {
       ctx.fillStyle = rgba(m.baseColor, m.baseOpacity);
       ctx.fillRect(0, 0, w, h);
     }
-    const layers = surface.layers;
-    layers.forEach((layer, i) => {
-      // A layer used as the matte of the one above is not drawn by itself.
-      if (layers[i + 1]?.matte) return;
-      const state = layerState(layer, t, duration);
-      const { visible, localT, localDuration } = state;
-      const mods = audioMods(layer, this.media.audio, t);
-      const opacity = state.opacity * Math.min(1, mods.opacity);
-      if (!visible || opacity <= 0) return;
-      const matte = i > 0 ? layer.matte : null;
-      if (!matte) {
-        const op = BLEND[layer.blend] ?? 'source-over';
-        if (SurfaceCompositor.direct && this.drawDirect(ctx, layer, t, localT, localDuration, playing, mods.params, opacity, op, mods.scale)) return;
-        if (this.renderContent(layer, t, localT, localDuration, playing, mods.params)) this.stamp(ctx, layer, opacity, localT, localDuration, op, mods.scale);
-        return;
-      }
-      // Track matte: layer → A, matte → B, then keep A where B is (or isn't) opaque.
-      if (!this.renderContent(layer, t, localT, localDuration, playing, mods.params)) return;
-      const a = this.matteCtx('A');
-      this.stamp(a, layer, opacity, localT, localDuration, 'source-over', mods.scale);
-      const b = this.matteCtx('B');
-      const ml = layers[i - 1];
-      const ms = layerState(ml, t, duration);
-      const mm = audioMods(ml, this.media.audio, t);
-      const mOpacity = ms.opacity * Math.min(1, mm.opacity);
-      if (ms.visible && mOpacity > 0 && this.renderContent(ml, t, ms.localT, ms.localDuration, playing, mm.params)) this.stamp(b, ml, mOpacity, ms.localT, ms.localDuration, 'source-over', mm.scale);
-      a.globalCompositeOperation = matte === 'invert' ? 'destination-out' : 'destination-in';
-      a.drawImage(b.canvas, 0, 0);
-      ctx.globalCompositeOperation = BLEND[layer.blend] ?? 'source-over';
-      ctx.globalAlpha = 1;
-      ctx.drawImage(a.canvas, 0, 0);
-    });
+    surface.layers.forEach((_, i) => this.drawLayer(ctx, surface.layers, i, t, duration, playing));
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
+  }
+
+  /**
+   * Draws layer i of a stack onto ctx as the Surface render does (span, fades, audio, motion,
+   * blend, track matte). Returns false when it draws nothing. Also used by agent inspection.
+   */
+  drawLayer(ctx: CanvasRenderingContext2D, layers: Layer[], i: number, t: number, duration: number, playing: boolean): boolean {
+    const layer = layers[i];
+    // A layer used as the matte of the one above is not drawn by itself.
+    if (layers[i + 1]?.matte) return false;
+    const state = layerState(layer, t, duration);
+    const { visible, localT, localDuration } = state;
+    const mods = audioMods(layer, this.media.audio, t);
+    const opacity = state.opacity * Math.min(1, mods.opacity);
+    if (!visible || opacity <= 0) return false;
+    const matte = i > 0 ? layer.matte : null;
+    if (!matte) {
+      const op = BLEND[layer.blend] ?? 'source-over';
+      if (SurfaceCompositor.direct && this.drawDirect(ctx, layer, t, localT, localDuration, playing, mods.params, opacity, op, mods.scale)) return true;
+      if (!this.renderContent(layer, t, localT, localDuration, playing, mods.params)) return false;
+      this.stamp(ctx, layer, opacity, localT, localDuration, op, mods.scale);
+      return true;
+    }
+    // Track matte: layer → A, matte → B, then keep A where B is (or isn't) opaque.
+    if (!this.renderContent(layer, t, localT, localDuration, playing, mods.params)) return false;
+    const a = this.matteCtx('A');
+    this.stamp(a, layer, opacity, localT, localDuration, 'source-over', mods.scale);
+    const b = this.matteCtx('B');
+    const ml = layers[i - 1];
+    const ms = layerState(ml, t, duration);
+    const mm = audioMods(ml, this.media.audio, t);
+    const mOpacity = ms.opacity * Math.min(1, mm.opacity);
+    if (ms.visible && mOpacity > 0 && this.renderContent(ml, t, ms.localT, ms.localDuration, playing, mm.params)) this.stamp(b, ml, mOpacity, ms.localT, ms.localDuration, 'source-over', mm.scale);
+    a.globalCompositeOperation = matte === 'invert' ? 'destination-out' : 'destination-in';
+    a.drawImage(b.canvas, 0, 0);
+    ctx.globalCompositeOperation = BLEND[layer.blend] ?? 'source-over';
+    ctx.globalAlpha = 1;
+    ctx.drawImage(a.canvas, 0, 0);
+    return true;
   }
 
   /**
