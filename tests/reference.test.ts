@@ -13,7 +13,7 @@ describe('reference on demand', () => {
   });
   it('topics add generator parameters and sections', () => {
     const r = setupReferenceFor(['Label', 'composing', 'nope']);
-    expect(r.text).toMatch(/- \*\*label\*\* — .*\n  - `text`/);
+    expect(r.text).toMatch(/- \*\*label\*\* — .*\n {2}- `text`/);
     expect(r.text).toContain('### Composing with basic layers');
     expect(r.text).not.toContain('### Touches on screens');
     expect(r.unknown).toEqual(['nope']);
