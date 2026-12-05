@@ -605,6 +605,29 @@ test('camera moves film an animation, saved as a clip that renders on its own', 
   expect(errors).toEqual([]);
 });
 
+test('the teaser example opens from a link and its launch page plays scenes while scrolling', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('./?fresh&example=teaser.facecast');
+  await page.waitForFunction(() => (window as any).__facecast?.doc().name === 'Aster One teaser', null, { timeout: 60_000 });
+  const doc = await page.evaluate(() => (window as any).__facecast.doc());
+  expect(doc.objects).toHaveLength(8);
+  // Every part hangs on the frame and comes apart and back (insertion keys).
+  expect(doc.objects.slice(1).every((o: any) => o.parent === doc.objects[0].id && o.tracks.pz?.length === 4)).toBe(true);
+  expect(doc.scenes.map((s: any) => s.name)).toEqual(['Awaken', 'Inside', 'Display', 'Camera', 'Finale']);
+  expect(doc.cameraKeys.length).toBeGreaterThan(40); // camera moves plus the drive-through path
+  expect(doc.assets.map((a: any) => a.name)).toEqual(expect.arrayContaining(['InterDisplay-SemiBold.woff2', 'viewfinder.webm', 'unlock.json']));
+  // The link is consumed, so a reload doesn't open the example again.
+  expect(new URL(page.url()).searchParams.has('example')).toBe(false);
+
+  await page.goto('./teaser.html');
+  await page.waitForFunction(() => (document.getElementById('phone') as any)?.loaded === true, null, { timeout: 60_000 });
+  await page.evaluate(() => document.getElementById('camera')!.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await page.waitForFunction(() => (document.getElementById('phone') as any).activeScene === 'Camera', null, { timeout: 10_000 });
+  await expect(page.locator('nav a[data-for="Camera"]')).toHaveAttribute('aria-current', '');
+  expect(errors).toEqual([]);
+});
+
 test('the docking example opens in the editor and plays its clips and sound in the viewer', async ({ page }) => {
   const errors = await openApp(page);
   await page.getByTestId('samples').selectOption('project:dock.facecast');
