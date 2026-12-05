@@ -10,6 +10,8 @@
  * In such a list null removes the item and "$order" gives the new order of the names.
  */
 
+import { didYouMean } from './suggest';
+
 type Json = unknown;
 type Obj = Record<string, Json>;
 
@@ -174,3 +176,54 @@ export function summarizePaths(paths: string[], max = 12): string[] {
   return paths.slice(0, max);
 }
 
+
+/**
+ * Checks a patch against the project before it is merged:
+ * - named lists given as arrays are merged by name (items left out are kept, not removed: to
+ *   remove one, key it by name with null);
+ * - a name that matches nothing, given without what a new item needs (a Surface's target, a
+ *   layer's kind or asset), is almost always a misspelling: that is an error naming what exists.
+ */
+export function preparePatch(current: Obj, patch: Obj): { patch: Obj; errors: string[]; notes: string[] } {
+  const errors: string[] = [];
+  const notes: string[] = [];
+  const keyed = (v: Json, what: string): Json => {
+    if (!isNamed(v)) return v;
+    notes.push(`${what} given as a list in a patch: merged by name, others kept (key by name with null to remove one).`);
+    return Object.fromEntries(v.map((x) => [x.name as string, x]));
+  };
+  const names = (list: Json) => (isNamed(list) ? list.map((x) => x.name as string) : []);
+  const find = (list: Json, name: string) => (isNamed(list) ? list.find((x) => key(x.name) === key(name)) : undefined);
+  const out: Obj = { ...patch };
+  for (const k of ['objects', 'scenes'] as const) if (out[k] !== undefined) out[k] = keyed(out[k], k);
+  if (out.surfaces !== undefined) {
+    const surfaces = keyed(out.surfaces, 'surfaces');
+    if (isObj(surfaces)) {
+      const next: Obj = {};
+      for (const [sname, sv] of Object.entries(surfaces)) {
+        if (sname.startsWith('$') || sv === null || !isObj(sv)) {
+          next[sname] = sv;
+          continue;
+        }
+        const existing = find(current.surfaces, sname);
+        if (!existing && sv.target === undefined) {
+          errors.push(`No Surface named "${sname}"${didYouMean(sname, names(current.surfaces))}. Surfaces: ${names(current.surfaces).join(', ') || 'none'}. To create one, give it a target ({ "mesh": "…" }).`);
+          continue;
+        }
+        const s: Obj = { ...sv };
+        if (s.layers !== undefined) {
+          s.layers = keyed(s.layers, `"${sname}" layers`);
+          if (existing && isObj(s.layers))
+            for (const [lname, lv] of Object.entries(s.layers)) {
+              if (lname.startsWith('$') || lv === null || !isObj(lv) || find(existing.layers, lname)) continue;
+              if (lv.kind === undefined && lv.asset === undefined)
+                errors.push(`No layer named "${lname}" on "${sname}"${didYouMean(lname, names(existing.layers))}. Layers: ${names(existing.layers).join(', ') || 'none'}. To add a layer, give it a kind.`);
+            }
+        }
+        next[sname] = s;
+      }
+      out.surfaces = next;
+    }
+  }
+  return { patch: out, errors, notes };
+}

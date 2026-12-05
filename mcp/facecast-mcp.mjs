@@ -1059,6 +1059,10 @@ const DEFAULT_TOOLS = [
         },
         "dry_run": {
           "type": "boolean"
+        },
+        "check": {
+          "type": "boolean",
+          "description": "Default true: after the edit, report problems inspect finds on the Surfaces you changed (cut-off, tiny, low-contrast or hidden text, layers drawing nothing)"
         }
       },
       "required": [
@@ -1163,6 +1167,10 @@ const DEFAULT_TOOLS = [
         },
         "transparent": {
           "type": "boolean"
+        },
+        "surface": {
+          "type": "string",
+          "description": "A Surface's name: its content flat and head-on (default 512 px long side) instead of the 3D view — the cheapest way to judge how a screen's design looks"
         }
       }
     },

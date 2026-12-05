@@ -12,7 +12,7 @@ import { objectTransformAt } from '../three/sceneObject';
 import type { SampleId } from '../types';
 import type { CameraMoveKind } from '../core/cameraMoves';
 import type { InsertDirection, InsertStyle } from '../core/insertion';
-import { changedPaths, diffSetup, mergeNamed, rebaseSetup, summarizePaths } from '../core/setupMerge';
+import { changedPaths, diffSetup, mergeNamed, preparePatch, rebaseSetup, summarizePaths } from '../core/setupMerge';
 import type { Doc } from '../types';
 import { beginCommand, commandLabel, endCommand } from './activity';
 import { freezeView } from '../three/viewFreeze';
@@ -129,6 +129,81 @@ let readPartsKey = '';
 
 const toSetup = async (doc: Doc) => (await import('../core/setup')).docToSetup(doc) as unknown as Record<string, unknown>;
 
+/** inspect's measurements at each time, posed exactly as a render would be. */
+async function measure(times: number[], surfaces: string[], aspect: number, followCamera: boolean, progress?: Progress) {
+  const { renderFrames } = await import('../export/render');
+  const { inspectMoment } = await import('./inspect');
+  const doc = useDoc.getState().doc;
+  await settle(times[0]);
+  const moments: ReturnType<typeof inspectMoment>[] = [];
+  await renderFrames(
+    {
+      width: Math.round(180 * aspect),
+      height: 180,
+      transparent: false,
+      fps: doc.timeline.fps,
+      start: times[0],
+      frames: times.length,
+      times,
+      followCamera,
+      onProgress: times.length > 1 ? (d, total) => progress?.(d, total, `moment ${d} of ${total}`) : undefined,
+    },
+    (_canvas, _i, t) => {
+      moments.push(inspectMoment(useDoc.getState().doc, t, { aspect, surfaces }));
+    },
+  );
+  return moments;
+}
+
+/**
+ * After an edit: the problems inspect finds on the Surfaces it touched, at a moment their
+ * changed layers show (after their clip starts and fades in), so a mistake comes back with
+ * the edit instead of needing another call.
+ */
+async function checkEdit(before: Doc, after: Doc): Promise<string | null> {
+  const touched = after.surfaces.filter((s) => {
+    const b = before.surfaces.find((x) => x.id === s.id);
+    return !b || JSON.stringify(b.layers) !== JSON.stringify(s.layers);
+  });
+  if (!touched.length) return null;
+  const changed = touched.flatMap((s) => s.layers.filter((l) => !before.surfaces.find((x) => x.id === s.id)?.layers.some((o) => JSON.stringify(o) === JSON.stringify(l))));
+  const d = after.timeline.duration;
+  const settleAt = (l: (typeof changed)[number]) => (l.span ? l.span.start + l.span.fadeIn : 0) + Math.max(0, ...(l.motion ?? []).map((m) => (m.delay ?? 0) + (m.duration ?? 0.5)));
+  const t = Math.min(d, Math.max(0, ...changed.map(settleAt)) + 0.05);
+  const moments = await measure([t], touched.map((s) => s.name), 16 / 9, true);
+  const w = moments[0].warnings;
+  return w.length ? `at ${Math.round(t * 100) / 100} s: ${w.join('; ')}` : `no problems found at ${Math.round(t * 100) / 100} s`;
+}
+
+/** One Surface's content, flat and head-on (what is drawn on it, not the 3D view). */
+async function renderSurface(p: Params): Promise<Out> {
+  const doc = useDoc.getState().doc;
+  const s = doc.surfaces.find((x) => x.name.toLowerCase() === String(p.surface).toLowerCase());
+  if (!s) throw new Error(`No surface named "${String(p.surface)}". Surfaces: ${doc.surfaces.map((x) => x.name).join(', ')}`);
+  const t = Math.min(doc.timeline.duration, Math.max(0, n(p.time, usePlayhead.getState().time)));
+  await settle(t);
+  const vis = engine.surfaceVisual(s.id);
+  if (!vis) throw new Error('The surface is not ready.');
+  const { SurfaceCompositor } = await import('../content/compositor');
+  const comp = new SurfaceCompositor(engine.media);
+  const long = Math.round(Math.min(1024, Math.max(64, n(p.width, 512))));
+  const aspect = vis.aspect || 1;
+  const w = aspect >= 1 ? long : Math.max(16, Math.round(long * aspect));
+  const h = aspect >= 1 ? Math.max(16, Math.round(long / aspect)) : long;
+  comp.resize(w, h);
+  comp.render(s, t, doc.timeline.duration, false);
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const ctx = out.getContext('2d')!;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, w, h);
+  ctx.drawImage(comp.canvas, 0, 0);
+  comp.dispose();
+  const img = await encodeImage(out, p.format === 'png');
+  return { result: { image: img.data, mime: img.mime, message: `"${s.name}" at ${t.toFixed(2)} s, flat, ${w}×${h}` }, note: `${s.name} flat` };
+}
+
 const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>> = {
   async get_scene(p) {
     const { docToSetup, compactSetup, compactPatch } = await import('../core/setup');
@@ -212,7 +287,14 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     let agentPatch: Record<string, unknown> | null = null;
     // Lists given as objects keyed by name can only be a patch: treat them as one even without patch:true.
     const keyed = ['surfaces', 'objects', 'scenes'].some((k) => (setup as Record<string, unknown>)[k] && typeof (setup as Record<string, unknown>)[k] === 'object' && !Array.isArray((setup as Record<string, unknown>)[k]));
-    if (p.patch || (keyed && p.replace !== true)) full = { ...(mergeNamed(current, setup) as Record<string, unknown>), format: SETUP_FORMAT, version: 1 };
+    let patchNotes: string[] = [];
+    if (p.patch || (keyed && p.replace !== true)) {
+      // Misspelled names and lists that would replace whole lists are caught before merging.
+      const prep = preparePatch(current, setup as Record<string, unknown>);
+      if (prep.errors.length) return { result: { applied: false, summary: [], errors: prep.errors, adjusted: [] }, note: `${prep.errors.length} errors` };
+      patchNotes = prep.notes;
+      full = { ...(mergeNamed(current, prep.patch) as Record<string, unknown>), format: SETUP_FORMAT, version: 1 };
+    }
     else if (agentView && p.replace !== true) {
       // A whole setup, based on what the agent saw: apply only what it changed, on top of the
       // project as it is now (with whatever the user did in the editor meanwhile).
@@ -225,6 +307,7 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     } else if (!Array.isArray(full.surfaces)) full.surfaces = current.surfaces;
     const r = applySetup(doc, full as never, targetResolver(engine));
     const applied = !r.errors.length && !p.dry_run;
+    let check: string | null = null;
     if (applied) {
       const next = r.doc;
       useDoc.getState().mutate((d) => void Object.assign(d, structuredClone(next)));
@@ -234,13 +317,15 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
         agentView = mergeNamed(agentView, agentPatch) as Record<string, unknown>;
         viewHandled = true;
       }
+      if (p.check !== false) check = await checkEdit(doc, next).catch(() => null);
     }
     return {
       result: {
         applied,
         summary: r.summary,
         errors: r.errors,
-        adjusted: r.warnings,
+        adjusted: [...patchNotes, ...r.warnings],
+        ...(check ? { check } : {}),
         ...(kept.length ? { kept_user_changes: summarizePaths(kept) } : {}),
         ...(conflicts.length ? { conflicts } : {}),
       },
@@ -250,6 +335,7 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
   async render_frame(p, progress) {
     const { renderFrames, snapshot } = await import('../export/render');
     const doc = useDoc.getState().doc;
+    if (typeof p.surface === 'string') return renderSurface(p);
     const clampT = (t: number) => Math.min(doc.timeline.duration, Math.max(0, t));
     const times = (Array.isArray(p.times) && p.times.length ? p.times.slice(0, 16).map((t) => clampT(n(t, 0))) : [clampT(n(p.time, usePlayhead.getState().time))]) as number[];
     const sheet = times.length > 1;
@@ -318,37 +404,17 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
   },
 
   async inspect(p, progress) {
-    const { renderFrames } = await import('../export/render');
-    const { inspectMoment, formatInspection } = await import('./inspect');
     const doc = useDoc.getState().doc;
     const clampT = (t: number) => Math.min(doc.timeline.duration, Math.max(0, t));
     const times = (Array.isArray(p.times) && p.times.length ? p.times.slice(0, 16).map((t) => clampT(n(t, 0))) : [clampT(n(p.time, usePlayhead.getState().time))]) as number[];
-    const aspect = Math.min(4, Math.max(0.25, n(p.aspect, 16 / 9)));
     const surfaces = (Array.isArray(p.surfaces) ? p.surfaces : typeof p.surface === 'string' ? [p.surface] : []).map(String);
     const known = new Set(doc.surfaces.map((s) => s.name.toLowerCase()));
     const unknown = surfaces.filter((s) => !known.has(s.toLowerCase()));
     if (unknown.length) throw new Error(`No surface named ${unknown.map((s) => `"${s}"`).join(', ')}. Surfaces: ${doc.surfaces.map((s) => s.name).join(', ')}`);
-    await settle(times[0]);
-    const moments: ReturnType<typeof inspectMoment>[] = [];
-    // Posed exactly as the render at each time (camera, objects, clips, presses, surfaces).
-    await renderFrames(
-      {
-        width: Math.round(180 * aspect),
-        height: 180,
-        transparent: false,
-        fps: doc.timeline.fps,
-        start: times[0],
-        frames: times.length,
-        times,
-        followCamera: p.camera !== 'view',
-        onProgress: times.length > 1 ? (d, total) => progress?.(d, total, `moment ${d} of ${total}`) : undefined,
-      },
-      (_canvas, _i, t) => {
-        moments.push(inspectMoment(useDoc.getState().doc, t, { aspect, surfaces }));
-      },
-    );
-    const message = formatInspection(moments, aspect);
-    return { result: { message }, note: times.length > 1 ? `${times.length} moments` : `at ${times[0].toFixed(2)} s` };
+    const { formatInspection } = await import('./inspect');
+    const aspect = Math.min(4, Math.max(0.25, n(p.aspect, 16 / 9)));
+    const moments = await measure(times, surfaces, aspect, p.camera !== 'view', progress);
+    return { result: { message: formatInspection(moments, aspect) }, note: times.length > 1 ? `${times.length} moments` : `at ${times[0].toFixed(2)} s` };
   },
 
   async export_media(p, progress) {

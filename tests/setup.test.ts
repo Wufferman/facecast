@@ -74,7 +74,7 @@ describe('facecast-setup', () => {
       target: { mesh: 'LED' },
       material: { emissive: 4, glass: false },
       layers: [
-        { name: 'Blink', kind: 'blink', params: { color: '#ff3b30', on: 0.2, off: 99, mode: 'nope', bogus: 1 } as never, keyframes: { 'p.color': [{ t: 0, v: '#ff0000' }, { t: 9999, v: 'red' }] } },
+        { name: 'Blink', kind: 'blink', params: { color: '#ff3b30', on: 0.2, off: 99, mode: 'nope', bogus: 1 } as never, keyframes: { 'p.color': [{ t: 0, v: '#ff0000' }, { t: 9999, v: 'red' }, { t: 1, v: 'not a colour' }] } },
       ],
     });
     const r = applySetup(d, setup, ctx);
@@ -85,7 +85,8 @@ describe('facecast-setup', () => {
     expect(p.color).toBe('#ff3b30');
     expect(p.off).toBe(10); // clamped to the generator's max
     expect(p.mode).toBe('blink'); // invalid option → default
-    expect(led.layers[0].tracks['p.color']).toHaveLength(1);
+    expect(led.layers[0].tracks['p.color']).toHaveLength(2); // "red" is read as #ff0000; "not a colour" is skipped
+    expect(led.layers[0].tracks['p.color'][1].v).toBe('#ff0000');
     expect(r.warnings.join('\n')).toMatch(/bogus/);
     expect(r.warnings.join('\n')).toMatch(/mode/);
     expect(r.summary.join('\n')).toMatch(/New Surface "Status LED"/);

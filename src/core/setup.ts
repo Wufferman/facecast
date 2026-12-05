@@ -32,7 +32,8 @@ import { isAnimatable } from '../content/types';
 import { DEFAULT_MATERIAL } from './docDefaults';
 import { DEFAULT_UV } from './uv';
 import { EASES } from './easing';
-import { isHexColor } from './color';
+import { cssToHex } from './color';
+import { didYouMean } from './suggest';
 import { uid } from './ids';
 import { MOTION_INFO, MOTION_TYPES } from '../content/motion';
 import { fontAssetOf, fontFamilyValue, isFontAsset } from '../content/fonts';
@@ -574,6 +575,10 @@ const clamp = (n: unknown, lo: number, hi: number, fallback: number) => {
 };
 
 /** Validates a setup against the project and builds the resulting document. Never throws. */
+const TOP_FIELDS = ['format', 'version', 'name', 'timeline', 'scene', 'animation', 'objects', 'surfaces', 'scenes', 'camera'] as const;
+const SURFACE_FIELDS = ['name', 'target', 'visible', 'resolution', 'material', 'uv', 'layers', 'keyframes', 'pressDepth'] as const;
+const LAYER_FIELDS = ['name', 'kind', 'visible', 'opacity', 'blend', 'fit', 'matte', 'asset', 'params', 'span', 'keyframes', 'motion', 'audio'] as const;
+
 export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResult {
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -585,6 +590,12 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
     return { doc, errors, warnings, summary };
   }
 
+  // Fields this format doesn't have are ignored: say so (a typo would otherwise go unnoticed).
+  const unknownFields = (where: string, obj: unknown, allowed: readonly string[]) => {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+    for (const k of Object.keys(obj)) if (!allowed.includes(k) && !k.startsWith('$')) warnings.push(`${where}: unknown field "${k}" ignored${didYouMean(k, allowed)}.`);
+  };
+  unknownFields('Setup', setup, TOP_FIELDS);
   if (setup.name && setup.name !== doc.name) out.name = String(setup.name);
   if (setup.timeline) {
     const t = setup.timeline;
@@ -604,8 +615,9 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
     if (s.background && ['gradient', 'solid', 'transparent'].includes(s.background)) sc.background = s.background;
     for (const k of ['color', 'color2'] as const) {
       if (s[k] === undefined) continue;
-      if (isHexColor(s[k])) sc[k] = s[k] as string;
-      else warnings.push(`scene.${k} is not a hex colour; kept.`);
+      const hex = cssToHex(s[k]);
+      if (hex) sc[k] = hex;
+      else warnings.push(`scene.${k} ${JSON.stringify(s[k])} is not a colour; kept.`);
     }
     if (s.envIntensity !== undefined) sc.envIntensity = clamp(s.envIntensity, 0, 3, sc.envIntensity);
     if (s.exposure !== undefined) sc.exposure = clamp(s.exposure, 0.2, 3, sc.exposure);
@@ -628,13 +640,13 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
     if (a.clipSpeed !== undefined) out.animation.clipSpeed = clamp(a.clipSpeed, 0, 10, 1);
   }
 
-  const keysIn = (where: string, raw: Record<string, SetupKey[]> | undefined, allowed: (track: string) => ParamDef | 'number' | 'bool' | null): Tracks => {
+  const keysIn = (where: string, raw: Record<string, SetupKey[]> | undefined, allowed: (track: string) => ParamDef | 'number' | 'bool' | null, names: readonly string[] = []): Tracks => {
     const tracks: Tracks = {};
     if (!raw || typeof raw !== 'object') return tracks;
     for (const [track, keys] of Object.entries(raw)) {
       const kind = allowed(track);
       if (!kind) {
-        warnings.push(`${where}: unknown keyframe track "${track}" was skipped.`);
+        warnings.push(`${where}: unknown keyframe track "${track}" was skipped${didYouMean(track, names)}${names.length ? `; tracks: ${names.join(', ')}` : ''}.`);
         continue;
       }
       if (!Array.isArray(keys)) continue;
@@ -646,9 +658,13 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
         else if (kind === 'number' || (typeof kind === 'object' && kind.type === 'number')) {
           const def = typeof kind === 'object' ? kind : null;
           v = clamp(Number(v), def?.min ?? -Infinity, def?.max ?? Infinity, 0);
-        } else if (typeof kind === 'object' && kind.type === 'color' && !isHexColor(v)) {
-          warnings.push(`${where}: "${track}" key value ${JSON.stringify(v)} is not a hex colour; skipped.`);
-          continue;
+        } else if (typeof kind === 'object' && kind.type === 'color') {
+          const hex = cssToHex(v);
+          if (!hex) {
+            warnings.push(`${where}: "${track}" key value ${JSON.stringify(v)} is not a colour; skipped.`);
+            continue;
+          }
+          v = hex;
         }
         list.push({ id: uid('k'), t: clampT(k.t), v, ease: EASES.includes(k.ease as EaseName) ? (k.ease as EaseName) : 'easeInOut' });
       }
@@ -704,6 +720,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       continue;
     }
     names.add(name);
+    unknownFields(`Surface "${name}"`, ss, SURFACE_FIELDS);
     const existing = doc.surfaces.find((s) => s.name === name);
     let parts: SurfacePart[];
     const target = ss.target ?? (existing ? 'existing' : undefined);
@@ -728,7 +745,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
     const m = ss.material ?? {};
     const base = existing?.material ?? DEFAULT_MATERIAL;
     const material = {
-      baseColor: isHexColor(m.baseColor) ? m.baseColor : base.baseColor,
+      baseColor: cssToHex(m.baseColor) ?? base.baseColor,
       baseOpacity: clamp(m.baseOpacity, 0, 1, base.baseOpacity),
       emissive: clamp(m.emissive, 0, 10, base.emissive),
       glass: typeof m.glass === 'boolean' ? m.glass : base.glass,
@@ -751,6 +768,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
     const layers: Layer[] = [];
     for (const [li, sl] of (Array.isArray(ss.layers) ? ss.layers : []).entries()) {
       const where = `Surface "${name}", layer "${sl?.name ?? li + 1}"`;
+      unknownFields(where, sl, LAYER_FIELDS);
       const kind = sl?.kind;
       let assetId: string | undefined;
       let params: Layer['params'];
@@ -761,14 +779,21 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
         for (const [k, v] of Object.entries(sl.params ?? {})) {
           const def = defs.find((d) => d.key === k);
           if (!def) {
-            warnings.push(`${where}: unknown parameter "${k}" for ${kind} was skipped.`);
+            warnings.push(`${where}: unknown parameter "${k}" for ${kind} was skipped${didYouMean(k, defs.map((d) => d.key))}.`);
             continue;
           }
-          if (def.type === 'number') params[k] = clamp(Number(v), def.min ?? -Infinity, def.max ?? Infinity, Number(def.default));
+          if (def.type === 'number') {
+            const n = Number(v);
+            params[k] = clamp(n, def.min ?? -Infinity, def.max ?? Infinity, Number(def.default));
+            // Say when a value was changed: the agent would otherwise believe it got what it asked for.
+            if (v === null || v === '' || !Number.isFinite(n)) warnings.push(`${where}: "${k}" must be a number (got ${JSON.stringify(v)}); ${params[k]} used.`);
+            else if (params[k] !== n) warnings.push(`${where}: "${k}" ${n} is ${n < (def.min ?? -Infinity) ? 'below the minimum' : 'above the maximum'} ${params[k]}; ${params[k]} used.`);
+          }
           else if (def.type === 'bool') params[k] = Boolean(v);
           else if (def.type === 'color') {
-            if (isHexColor(v)) params[k] = v;
-            else warnings.push(`${where}: "${k}" must be a hex colour; default used.`);
+            const hex = cssToHex(v);
+            if (hex) params[k] = hex;
+            else warnings.push(`${where}: "${k}" ${JSON.stringify(v)} is not a colour (use #rrggbb); default used.`);
           } else if (def.type === 'select') {
             const font = k === 'font' ? doc.assets.find((a) => isFontAsset(a) && typeof v === 'string' && a.name.toLowerCase() === v.trim().toLowerCase()) : undefined;
             if (font) params[k] = fontFamilyValue(font.id);
@@ -776,7 +801,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
             // Options can also be given by their label ("Slab serif", "Bold").
             else if (typeof v === 'string' && def.options!.some((o) => o.label.toLowerCase() === v.trim().toLowerCase()))
               params[k] = def.options!.find((o) => o.label.toLowerCase() === v.trim().toLowerCase())!.value;
-            else warnings.push(`${where}: "${k}" must be one of ${def.options!.map((o) => (k === 'font' ? o.label : o.value)).join(', ')}; default used.`);
+            else warnings.push(`${where}: "${k}" ${JSON.stringify(v)} must be one of ${def.options!.map((o) => (k === 'font' ? o.label : o.value)).join(', ')}${typeof v === 'string' ? didYouMean(v, def.options!.map((o) => o.value)) : ''}; default used.`);
           } else params[k] = typeof v === 'string' ? v : JSON.stringify(v);
         }
       } else if (kind && MEDIA.has(kind)) {
@@ -789,13 +814,19 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
         params = { start: 0, speed: 1, trimIn: 0, trimOut: 0, loop: true };
         for (const [k, v] of Object.entries(sl.params ?? {})) if (k in params) params[k] = typeof params[k] === 'boolean' ? Boolean(v) : clamp(Number(v), 0, 600, Number(params[k]));
       } else {
-        errors.push(`${where}: unknown kind ${JSON.stringify(kind)}. Use one of: ${GENERATOR_LIST.map((g) => g.kind).join(', ')}.`);
+        errors.push(
+          kind === undefined
+            ? `${where}: no "kind". A new layer needs one: ${GENERATOR_LIST.map((g) => g.kind).join(', ')}.`
+            : `${where}: unknown kind ${JSON.stringify(kind)}${didYouMean(String(kind), GENERATOR_LIST.map((g) => g.kind))}. Use one of: ${GENERATOR_LIST.map((g) => g.kind).join(', ')}.`,
+        );
         continue;
       }
       let span: LayerSpan | null = null;
       if (sl.span && typeof sl.span === 'object') {
         const start = clampT(sl.span.start ?? 0);
         const end = Math.max(start + 0.01, clamp(sl.span.end ?? duration, 0, duration, duration));
+        if (Number(sl.span.start) >= duration) warnings.push(`${where}: span starts at ${sl.span.start} s, at or after the end of the timeline (${duration} s): the layer never shows. Lengthen the timeline or start it earlier.`);
+        else if (Number(sl.span.end) > duration) warnings.push(`${where}: span end ${sl.span.end} s is after the end of the timeline; ends at ${duration} s.`);
         span = { start, end, fadeIn: clamp(sl.span.fadeIn, 0, end - start, 0), fadeOut: clamp(sl.span.fadeOut, 0, end - start, 0) };
       }
       const tracks = keysIn(where, sl.keyframes, (track) => {
@@ -806,12 +837,12 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
           return def && isAnimatable(def) ? def : null;
         }
         return null;
-      });
+      }, ['visible', 'opacity', ...defs.filter((d) => isAnimatable(d)).map((d) => `p.${d.key}`)]);
       const motion: Motion[] = [];
       for (const m of Array.isArray(sl.motion) ? sl.motion : []) {
         const info = m && MOTION_INFO[m.type as MotionType];
         if (!info) {
-          warnings.push(`${where}: unknown motion ${JSON.stringify(m?.type)} skipped. Use one of: ${MOTION_TYPES.join(', ')}.`);
+          warnings.push(`${where}: unknown motion ${JSON.stringify(m?.type)} skipped${typeof m?.type === 'string' ? didYouMean(m.type, MOTION_TYPES) : ''}. Use one of: ${MOTION_TYPES.join(', ')}.`);
           continue;
         }
         const mm: Motion = { type: m.type };

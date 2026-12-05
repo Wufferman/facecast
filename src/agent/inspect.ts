@@ -363,9 +363,11 @@ function surfaceLayers(surface: Surface, doc: Doc, t: number, aspect: number, sh
     lines.set(layer, line);
     if (!drawn) {
       // Blinking or pulsing lights are dark at some moments: check around t before calling it a problem.
-      const lit = [0.13, 0.29, 0.47, 0.71].some((dt) => {
+      const lit = Array.from({ length: 24 }, (_, k) => (k % 2 ? -1 : 1) * 0.09 * (1 + (k >> 1))).some((dt) => {
+        const tt = t + dt;
+        if (tt < 0 || tt > duration) return false;
         const c = ctx2d(lc, w, h);
-        comp!.drawLayer(c, layers, i, Math.min(duration, t + dt), duration, false);
+        comp!.drawLayer(c, layers, i, tt, duration, false);
         const d = c.getImageData(0, 0, w, h).data;
         for (let k = 3; k < d.length; k += 4) if (d[k] > DRAWN) return true;
         return false;
