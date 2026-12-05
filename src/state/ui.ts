@@ -39,6 +39,8 @@ interface UIState {
   exportOpen: ExportTab | null;
   helpOpen: boolean;
   aiOpen: boolean;
+  /** The Guide (a brief for agents) is open. */
+  guideOpen: boolean;
   loading: string | null;
   toasts: Toast[];
   hoverInfo: string | null;
@@ -71,6 +73,7 @@ export const useUI = create<UIState>((set, get) => ({
   exportOpen: null,
   helpOpen: false,
   aiOpen: false,
+  guideOpen: false,
   loading: null,
   toasts: [],
   popouts: [],

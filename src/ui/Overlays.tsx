@@ -74,7 +74,8 @@ export function DropZone() {
   useEffect(() => {
     let depth = 0;
     const enter = (e: DragEvent) => {
-      if (!e.dataTransfer?.types.includes('Files')) return;
+      // The Guide takes its own files.
+      if (!e.dataTransfer?.types.includes('Files') || useUI.getState().guideOpen) return;
       depth++;
       setOver(true);
     };
@@ -87,7 +88,7 @@ export function DropZone() {
       e.preventDefault();
       depth = 0;
       setOver(false);
-      if (e.dataTransfer?.files.length) openFiles(e.dataTransfer.files);
+      if (e.dataTransfer?.files.length && !useUI.getState().guideOpen) openFiles(e.dataTransfer.files);
     };
     window.addEventListener('dragenter', enter);
     window.addEventListener('dragleave', leave);

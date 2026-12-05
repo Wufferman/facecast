@@ -11,6 +11,7 @@ import { engine } from '../three/engine';
 import { objectTransformAt } from '../three/sceneObject';
 import * as THREE from 'three';
 import type { CameraPose } from '../core/timeline';
+import { uid } from '../core/ids';
 import type { SampleId } from '../types';
 import type { CameraMoveKind } from '../core/cameraMoves';
 import type { InsertDirection, InsertStyle } from '../core/insertion';
@@ -325,6 +326,41 @@ function mediaToSurface(file: File, kind: Parameters<typeof A.addMediaLayer>[1],
   const id = useUI.getState().selectedLayerId;
   if (layer && id) useDoc.getState().updateSurface(s.id, (x) => void (x.layers.find((l) => l.id === id)!.name = layer.slice(0, 80)));
   return useDoc.getState().doc.surfaces.find((x) => x.id === s.id)?.layers.find((l) => l.id === id)?.name ?? '';
+}
+
+/** Reference images from the Guide on one labelled sheet (cells up to 512 px, numbered as in the brief). */
+async function referenceSheet(items: { f: { assetId: string; name: string }; i: number }[]) {
+  const { getAssetBlob } = await import('../state/assets');
+  const bitmaps = await Promise.all(items.map(async ({ f }) => {
+    const blob = getAssetBlob(f.assetId);
+    return blob ? createImageBitmap(blob).catch(() => null) : null;
+  }));
+  const cell = items.length === 1 ? 1024 : 512;
+  const cols = Math.min(2, items.length);
+  const rows = Math.ceil(items.length / cols);
+  const canvas = document.createElement('canvas');
+  canvas.width = cell * cols;
+  canvas.height = cell * rows;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#202020';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  items.forEach(({ f, i }, k) => {
+    const x = (k % cols) * cell;
+    const y = Math.floor(k / cols) * cell;
+    const bm = bitmaps[k];
+    if (bm) {
+      const sc = Math.min((cell - 8) / bm.width, (cell - 8) / bm.height);
+      ctx.drawImage(bm, x + (cell - bm.width * sc) / 2, y + (cell - bm.height * sc) / 2, bm.width * sc, bm.height * sc);
+      bm.close();
+    }
+    const label = `${i + 1} ${f.name}`;
+    ctx.font = '600 14px system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(0,0,0,.7)';
+    ctx.fillRect(x + 4, y + 4, ctx.measureText(label).width + 12, 22);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(label, x + 10, y + 20);
+  });
+  return encodeImage(canvas, false);
 }
 
 /** The project when an atomic batch began (to roll back to). */
@@ -742,6 +778,86 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     holdHistory(null);
     groupStart = null;
     return { result: { ok: true, rolled_back: rolledBack } };
+  },
+
+  /**
+   * The Guide: the user's brief (story, deliverables, files with what each is) and what is
+   * missing; reference images as one sheet; a Guide model into the scene; questions asked
+   * in the editor, optionally waiting for the answers.
+   */
+  async brief(p, progress) {
+    const { briefGaps } = await import('../core/brief');
+    if (typeof p.add === 'string') {
+      const id = A.addBriefModel(p.add);
+      await objectsLoaded(120_000);
+      const name = placeObject(id, p);
+      return { result: { message: `"${name}" is in the scene. Its parts are in get_scene (parts: "${name}").` }, note: `added ${name}` };
+    }
+    const asked: string[] = [];
+    if (Array.isArray(p.ask) && p.ask.length) {
+      const qs = p.ask
+        .map((q) => (typeof q === 'string' ? { question: q } : (q as Record<string, unknown>)))
+        .filter((q) => typeof q.question === 'string' && q.question.trim())
+        .slice(0, 8);
+      const open = new Set((useDoc.getState().doc.brief?.questions ?? []).filter((q) => !q.answer?.trim()).map((q) => q.question.trim().toLowerCase()));
+      A.updateBrief((b) => {
+        for (const q of qs) {
+          const question = String(q.question).trim().slice(0, 400);
+          if (open.has(question.toLowerCase())) continue;
+          const id = uid('q');
+          asked.push(id);
+          const options = Array.isArray(q.options) ? q.options.map((o) => String(o).slice(0, 80)).filter(Boolean).slice(0, 6) : [];
+          b.questions.push({ id, question, ...(typeof q.why === 'string' && q.why.trim() ? { why: q.why.trim().slice(0, 300) } : {}), ...(options.length ? { options } : {}) });
+        }
+      });
+      // The user sees the questions right away.
+      useUI.getState().set({ guideOpen: true });
+      useUI.getState().toast(`The agent asks ${qs.length === 1 ? 'a question' : `${qs.length} questions`} in the Guide`, 'info');
+      const wait = Math.min(600, Math.max(0, n(p.wait, 0))) * 1000;
+      const end = Date.now() + wait;
+      const pending = () => (useDoc.getState().doc.brief?.questions ?? []).filter((q) => asked.includes(q.id) && !q.answer?.trim()).length;
+      let tick = 0;
+      while (asked.length && pending() && Date.now() < end) {
+        await new Promise((r) => setTimeout(r, 500));
+        // Progress keeps the agent's client from timing out while the user types.
+        if (++tick % 10 === 0) progress?.(asked.length - pending(), asked.length, 'waiting for answers in the Guide');
+      }
+    }
+    const doc = useDoc.getState().doc;
+    const b = doc.brief;
+    const lines: string[] = [];
+    if (!b) lines.push('The Guide is empty.');
+    else {
+      lines.push(`Story: ${b.story.trim() || '(none)'}`);
+      lines.push(`Length: ${b.duration ? `${b.duration} s` : '(not set)'} · Formats: ${b.formats.join(', ') || '(not set)'}`);
+      if (b.style.trim()) lines.push(`Look and brand: ${b.style.trim()}`);
+      if (b.files.length) {
+        lines.push('Files (id, kind, name: what it is):');
+        b.files.forEach((f, i) => {
+          const obj = A.briefObject(doc, f.id);
+          const where = f.kind === 'model' ? (obj ? `, in the scene as "${obj.name}"` : ', not in the scene (brief add)') : `, image ${i + 1} on the sheet`;
+          lines.push(`- ${f.id} ${f.kind} "${f.name}"${where}: ${f.note.trim() || '(no note)'}`);
+        });
+      }
+      if (b.questions.length) {
+        lines.push('Your questions:');
+        for (const q of b.questions) lines.push(`- ${q.question} → ${q.answer?.trim() ? JSON.stringify(q.answer.trim()) : '(not answered yet)'}`);
+      }
+    }
+    const gaps = briefGaps(b, doc);
+    lines.push(gaps.length ? `Missing: ${gaps.join(' ')}` : 'Nothing obvious missing.');
+    if (asked.length) {
+      const left = (doc.brief?.questions ?? []).filter((q) => asked.includes(q.id) && !q.answer?.trim()).length;
+      lines.push(left ? `Asked ${asked.length}; ${left} not answered yet${p.wait ? ' (wait ran out)' : ''}: call brief later (or with wait) to read the answers.` : `Asked ${asked.length}; all answered.`);
+    }
+    let image: Awaited<ReturnType<typeof encodeImage>> | null = null;
+    if (p.images && b) {
+      const want = Array.isArray(p.images) ? new Set(p.images.map(String)) : null;
+      const imgs = b.files.map((f, i) => ({ f, i })).filter(({ f }) => f.kind === 'image' && (!want || want.has(f.id)));
+      if (imgs.length) image = await referenceSheet(imgs.slice(0, 8));
+      else lines.push('No reference images.');
+    }
+    return { result: { message: lines.join('\n'), ...(image ? { image: image.data, mime: image.mime } : {}) }, note: asked.length ? `asked ${asked.length}` : 'read the Guide' };
   },
 
   async undo(p) {

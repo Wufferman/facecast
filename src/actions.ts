@@ -12,6 +12,7 @@ import { engine } from './three/engine';
 import { formatFromName } from './three/loaders';
 import { demoSurfaces, sampleDoc } from './demo';
 import { emptyDoc, makeObject, setMainSource } from './core/docDefaults';
+import { emptyBrief } from './core/brief';
 import type { AssetBytes } from './core/project';
 
 /** Kept in sync with core/project.ts; the zip code itself is loaded on demand. */
@@ -623,4 +624,69 @@ export function removeObject(id: string) {
 export function playSceneFromView(scene: { id: string; start: number }) {
   useUI.getState().set({ cameraFollow: true });
   usePlayhead.getState().playScene(scene.id, scene.start);
+}
+
+// ---------------------------------------------------------------- the Guide (a brief for agents)
+
+/** Changes the Guide (created on first use). */
+export function updateBrief(recipe: (b: import('./types').Brief) => void) {
+  useDoc.getState().mutate((d) => {
+    d.brief ??= emptyBrief();
+    recipe(d.brief);
+  });
+}
+
+/** Adds 3D files and images to the Guide (kept in the project, not yet in the scene). Returns how many were taken. */
+export function addBriefFiles(files: FileList | File[]): number {
+  const taken = Array.from(files).filter((f) => formatFromName(f.name) || mediaKindFromName(f.name) === 'image');
+  const skipped = Array.from(files).length - taken.length;
+  if (skipped) toast(`${skipped} file${skipped === 1 ? '' : 's'} skipped: the Guide takes 3D models and images.`, 'error');
+  if (!taken.length) return 0;
+  const metas = taken.map((f) => ({ file: f, meta: createAsset(f, f.name) }));
+  useDoc.getState().mutate((d) => {
+    d.brief ??= emptyBrief();
+    for (const { file, meta } of metas) {
+      d.assets.push(meta);
+      d.brief.files.push({ id: uid('f'), assetId: meta.id, name: file.name, kind: formatFromName(file.name) ? 'model' : 'image', note: '' });
+    }
+  });
+  return taken.length;
+}
+
+/** Removes a file from the Guide (and from the project, unless the scene uses it). */
+export function removeBriefFile(id: string) {
+  useDoc.getState().mutate((d) => {
+    const f = d.brief?.files.find((x) => x.id === id);
+    if (!f || !d.brief) return;
+    d.brief.files = d.brief.files.filter((x) => x.id !== id);
+    const used = d.objects.some((o) => o.source.kind === 'file' && o.source.assetId === f.assetId);
+    if (!used) d.assets = d.assets.filter((a) => a.id !== f.assetId);
+  });
+}
+
+/** The scene object made from a Guide model, if it was added. */
+export function briefObject(doc: Doc, fileId: string) {
+  const f = doc.brief?.files.find((x) => x.id === fileId);
+  return f ? doc.objects.find((o) => o.source.kind === 'file' && o.source.assetId === f.assetId) : undefined;
+}
+
+/** Puts a Guide model into the scene (once); returns the object's id. */
+export function addBriefModel(fileId: string): string {
+  const doc = useDoc.getState().doc;
+  const f = doc.brief?.files.find((x) => x.id === fileId);
+  if (!f || f.kind !== 'model') throw new Error(`No 3D file with id "${fileId}" in the Guide.`);
+  const existing = briefObject(doc, fileId);
+  if (existing) return existing.id;
+  const format = formatFromName(f.name)!;
+  const source = { kind: 'file' as const, assetId: f.assetId, name: f.name, format };
+  if (!doc.objects.length) {
+    // The first model becomes the main one, keeping everything else in the project.
+    const id = uid('o');
+    useDoc.getState().mutate((d) => {
+      d.objects.push(makeObject(source, { id, name: f.name.replace(/\.[^.]+$/, '') }));
+      d.model = d.objects[0].source;
+    });
+    return id;
+  }
+  return addObject(source);
 }

@@ -40,6 +40,8 @@ const pastLength = () => useDoc.temporal.getState().pastStates.length;
 const LABELS: Record<string, string> = {
   get_scene: 'Reading the project',
   get_reference: 'Reading the reference',
+  brief: 'Reading the Guide',
+  undo_group: 'Grouping changes',
   apply_setup: 'Applying a setup',
   render_frame: 'Taking a look',
   inspect: 'Measuring the layout',

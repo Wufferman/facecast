@@ -12,6 +12,7 @@ export const BUNDLE_TOOLS: { name: string; description: string }[] = [
   { name: 'open_editor', description: 'Open the facecast editor in the browser and connect to it' },
   { name: 'get_scene', description: 'Read the project (full or a quick summary), its model parts and the selection' },
   { name: 'get_setup_reference', description: 'Reference for the facecast-setup format' },
+  { name: 'brief', description: 'Read the Guide (story, 3D files, reference images) and ask the user questions in the editor' },
   { name: 'apply_setup', description: 'Change surfaces, layers, scenes, timeline and look (whole setup or a patch by name)' },
   { name: 'inspect', description: 'Measure the layout as text: framing, facing, hidden or cut-off parts, layer boxes, text size and contrast, over time' },
   { name: 'render_frame', description: 'Render a frame, or a contact sheet of several, as an image' },

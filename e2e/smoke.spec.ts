@@ -1821,3 +1821,66 @@ test('agent shortcuts: new Surfaces with layers, one-off cameras, roll, atomic b
     await mcp.stop();
   }
 });
+
+test('the Guide: the user describes the film and adds files, the agent reads it, asks in the editor and gets the answer', async ({ page, baseURL }) => {
+  const errors = await openApp(page);
+  const mcp = startMcp(baseURL!, undefined, undefined, 47628);
+  const text = (r: any) => r.content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n');
+  try {
+    await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    const link = /(http\S+#agent=\d+:\S+)/.exec((await mcp.tool('open_editor', { launch: false, wait_seconds: 0.2 })).content[0].text)![1];
+    await page.goto(link);
+    await expect(page.getByTestId('agent-open')).toContainText('Agent connected');
+    await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+    const objects = (await page.evaluate(() => (window as any).__facecast.doc())).objects.length;
+
+    // The user fills in the Guide.
+    await page.getByTestId('guide-open').click();
+    const guide = page.getByTestId('guide-dialog');
+    await expect(guide.getByTestId('guide-gaps')).toContainText('Describe what to make');
+    await guide.getByTestId('guide-story').fill('A 20 second teaser for our handheld: it spins in, the screen lights up with the logo, then the tagline. For a trade fair loop.');
+    await guide.getByTestId('guide-duration').fill('20');
+    await guide.getByTestId('guide-format-16:9').click();
+    await guide.getByTestId('guide-file').setInputFiles([
+      fileURLToPath(new URL('../public/samples/handheld-draco.glb', import.meta.url)),
+      fileURLToPath(new URL('../docs/hero.png', import.meta.url)),
+    ]);
+    await expect(guide.getByTestId('guide-file-row')).toHaveCount(2);
+    await guide.getByTestId('guide-file-note').first().fill('The handheld, a second unit for the end shot');
+    await guide.getByTestId('guide-file-note').first().press('Enter');
+    await expect(guide.getByTestId('guide-gaps')).toContainText('Say what "hero.png" is');
+    await page.screenshot({ path: 'test-results/guide.png' });
+
+    // The agent reads it: the story, the files, what is missing; the images on one sheet.
+    const read = text(await mcp.tool('brief'));
+    expect(read).toContain('Story: A 20 second teaser');
+    expect(read).toContain('Length: 20 s · Formats: 16:9');
+    expect(read).toMatch(/model "handheld-draco\.glb", not in the scene .*: The handheld, a second unit/);
+    expect(read).toContain('Missing: Say what "hero.png" is');
+    const sheet = await mcp.tool('brief', { images: true });
+    expect(sheet.content[0].type).toBe('image');
+
+    // It asks, and waits while the user answers in the editor.
+    const asking = mcp.tool('brief', { ask: [{ question: 'What is hero.png for?', why: 'So the screen matches it', options: ['The look of the screen', 'Only the mood'] }], wait: 30 });
+    await expect(page.getByTestId('guide-questions')).toContainText('What is hero.png for?');
+    await expect(page.getByTestId('guide-open')).toContainText('1');
+    await page.screenshot({ path: 'test-results/guide-ask.png' });
+    await page.getByTestId('guide-questions').getByRole('button', { name: 'The look of the screen' }).click();
+    const answered = text(await asking);
+    expect(answered).toContain('What is hero.png for? → "The look of the screen"');
+    expect(answered).toContain('all answered');
+    await expect(page.getByTestId('guide-questions')).toHaveCount(0);
+
+    // It puts the Guide's model into the scene, placed and named.
+    const id = /- (\S+) model "handheld-draco\.glb"/.exec(read)![1];
+    const added = text(await mcp.tool('brief', { add: id, object: 'Second', position: [2, 0, 0] }));
+    expect(added).toContain('"Second" is in the scene');
+    const doc = await page.evaluate(() => (window as any).__facecast.doc());
+    expect(doc.objects.length).toBe(objects + 1);
+    expect(doc.objects.find((o: any) => o.name === 'Second').position).toEqual([2, 0, 0]);
+    await expect(guide.getByTestId('guide-files')).toContainText('in the scene as "Second"');
+    expect(errors).toEqual([]);
+  } finally {
+    await mcp.stop();
+  }
+});

@@ -9,6 +9,7 @@ import { Icon } from './icons';
 import { loadSample, openFiles, saveProject, newProject, EXAMPLE_PROJECTS, openExampleProject } from '../actions';
 import { SAMPLES } from '../three/samples';
 import { AgentButton } from './AgentPanel';
+import { GuideButton } from './Guide';
 import { ShareButton } from './ShareDialog';
 import { HistoryButton } from './HistoryDialog';
 import { TextInput } from './controls';
@@ -109,6 +110,7 @@ export function TopBar() {
         <button className="btn" onClick={() => set({ aiOpen: true })} title="Let an AI agent design the effects: copy a prompt, paste the answer back" data-testid="ai-open">
           <Icon name="wand" /> <span className="tb-label">AI setup</span>
         </button>
+        <GuideButton />
         <AgentButton />
         <ShareButton />
         <WindowsMenu />

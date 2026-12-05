@@ -121,3 +121,27 @@ describe('eases and stage', () => {
     expect(bad.warnings[0]).toMatch(/not one of aces, agx, neutral, none/);
   });
 });
+
+describe('the Guide', () => {
+  it('lists what is missing until the brief is complete', async () => {
+    const { briefGaps, emptyBrief } = await import('../src/core/brief');
+    const all = briefGaps(undefined, { objects: [] });
+    expect(all).toEqual(['Describe what to make: the story or what the film should show.', 'Set the length.', 'Pick at least one format (16:9, 9:16…).', 'Add the 3D model(s).']);
+    const b = {
+      ...emptyBrief(),
+      story: 'A 30 second teaser for the probe: it assembles, then measures an ear, for audiologists at a trade fair.',
+      duration: 30,
+      formats: ['16:9'],
+      files: [
+        { id: 'f1', assetId: 'a1', name: 'probe.glb', kind: 'model' as const, note: 'The probe, 9 parts' },
+        { id: 'f2', assetId: 'a2', name: 'ui.png', kind: 'image' as const, note: '' },
+      ],
+      questions: [{ id: 'q1', question: 'Which red?' }],
+    };
+    expect(briefGaps(b, { objects: [] })).toEqual(['Say what "ui.png" is and what to take from it (look, layout, colours…).', "Answer the agent's question."]);
+    b.files[1].note = 'The device screen in its result state';
+    b.questions[0] = { ...b.questions[0], answer: '#8c0101' } as never;
+    expect(briefGaps(b, { objects: [] })).toEqual([]);
+    expect(briefGaps({ ...b, story: 'A teaser' }, { objects: [] })[0]).toMatch(/say a little more/i);
+  });
+});

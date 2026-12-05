@@ -78,6 +78,105 @@
       }
     },
     {
+      "name": "brief",
+      "description": "The Guide the user fills in the editor: what to make (story, length, formats, look and brand), their 3D files and reference images with what each one is, the answers to your questions, and what is still missing. Read it first when the user points you to the Guide. Before building, check it against what you need (purpose and audience, scenes and captions, which file or part is which, colours, timing, formats); ask about what is missing or ambiguous instead of guessing: ask puts short questions in the editor (options for obvious choices, why when it helps) and opens the Guide for the user; wait (s, up to 600) waits for the answers. images: true (or ids) shows the reference images on one numbered sheet. add: a 3D file's id puts it in the scene (object, position, rotation, scale, parent, visible place it).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "images": {
+            "description": "true, or the ids of reference images to show",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "ask": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "properties": {
+                "question": {
+                  "type": "string"
+                },
+                "why": {
+                  "type": "string"
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 6
+                }
+              },
+              "required": [
+                "question"
+              ]
+            }
+          },
+          "wait": {
+            "type": "number",
+            "description": "Seconds to wait for answers (0–600)"
+          },
+          "add": {
+            "type": "string",
+            "description": "Id of a 3D file in the Guide to put in the scene"
+          },
+          "object": {
+            "type": "string"
+          },
+          "position": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "rotation": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "scale": {
+            "type": "number"
+          },
+          "parent": {
+            "type": "string"
+          },
+          "visible": {
+            "type": "boolean"
+          }
+        }
+      },
+      "annotations": {
+        "title": "Read the Guide, ask the user",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "relay": {
+        "command": "brief",
+        "timeout": 660000,
+        "image": {
+          "field": "image",
+          "mime": "mime"
+        }
+      }
+    },
+    {
       "name": "apply_setup",
       "description": "Changes the open project as one undo step. Send only what changes (patch): lists of named things (surfaces, layers, objects, scenes) are objects keyed by name — {\"surfaces\": {\"Screen\": {\"layers\": {\"Title\": {\"params\": {\"text\": \"Hello\"}}, \"Old glow\": null, \"New ring\": {\"kind\": \"shape\", ...}}}}} updates Title, removes \"Old glow\" and adds \"New ring\"; \"$order\": [names] reorders a list. In those lists null removes the item; elsewhere null sets the field to none. Fields you leave out are kept. Lists keyed by name are always read as a patch; patch: true also makes other partial setups one. A whole setup (lists as arrays, the format get_scene returns) is applied as the changes you made compared with what you last read, on top of the project as it is now: the user's edits in the editor are kept (kept_user_changes) and fields you both changed are listed in conflicts; replace: true applies it exactly instead. Prefer patches: much shorter and faster than whole setups. Returns a summary, errors (nothing applied) and automatic adjustments. Use dry_run to only check.",
       "inputSchema": {

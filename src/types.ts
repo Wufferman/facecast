@@ -354,4 +354,39 @@ export interface Doc {
   audio?: Soundtrack | null;
   /** How copies for viewers are saved: editable, or view-only (locked), optionally to some sites. */
   publish?: { viewOnly: boolean; domains: string[] };
+  /** What the user wants made, for an agent (the Guide). */
+  brief?: Brief;
+}
+
+/** A 3D file or reference image the user gave the agent in the Guide, with what it is. */
+export interface BriefFile {
+  id: string;
+  assetId: string;
+  name: string;
+  kind: 'model' | 'image';
+  note: string;
+}
+
+/** A question an agent asked the user in the Guide. */
+export interface BriefQuestion {
+  id: string;
+  question: string;
+  /** Why it matters (shown under the question). */
+  why?: string;
+  /** Answers to pick from; the user can still write their own. */
+  options?: string[];
+  answer?: string;
+}
+
+/** The Guide: the story, the deliverables and the files, for an agent to build from. */
+export interface Brief {
+  story: string;
+  /** Seconds, 0 = not set. */
+  duration: number;
+  /** Aspect ratios wanted, e.g. "16:9", "9:16". */
+  formats: string[];
+  /** Brand, colours, fonts, mood, music. */
+  style: string;
+  files: BriefFile[];
+  questions: BriefQuestion[];
 }
