@@ -705,7 +705,9 @@ test('a local agent drives the editor through the facecast MCP server', async ({
   try {
     const init = await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
     expect(init.result.serverInfo.name).toBe('facecast');
-    const tools = (await mcp.rpc('tools/list')).result.tools.map((t: any) => t.name);
+    mcp.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+    const listed = (await mcp.rpc('tools/list')).result.tools;
+    const tools = listed.map((t: any) => t.name);
     expect(tools).toEqual(expect.arrayContaining(['open_editor', 'get_scene', 'apply_setup', 'render_frame', 'camera_move', 'import_file', 'save_project']));
 
     // Without an editor, tools explain how to connect.
@@ -718,6 +720,11 @@ test('a local agent drives the editor through the facecast MCP server', async ({
     await expect(page.getByTestId('agent-open')).toContainText('Agent connected');
     expect(page.url()).not.toContain('agent=');
     await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+    // An editor of the same version leaves the tool list byte for byte as it was, so the
+    // client's prompt cache stays valid: no list_changed, same text.
+    await page.waitForTimeout(500);
+    expect(mcp.notifications.some((n) => n.method === 'notifications/tools/list_changed')).toBe(false);
+    expect(JSON.stringify((await mcp.rpc('tools/list')).result.tools)).toBe(JSON.stringify(listed));
 
     const scene = JSON.parse((await mcp.tool('get_scene')).content[0].text);
     expect(scene.setup.format).toBe('facecast-setup');

@@ -715,3 +715,15 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   the same data for programs (validating against an output schema, which these tools don't
   declare); for a model it adds nothing, and an app passing both to the model would double
   the cost of every result. Text is what every client supports.
+- Two token standards checked (Dec 2026). Prompt caching: a client caches the start of a
+  conversation only while it is identical, so the instructions and tool list must not
+  change between sessions or when the editor connects. Measured: they don't (same bytes on
+  two ports, after connect, load and reload; no list_changed); a test now guards it.
+  Agent Skills (SKILL.md folders, loaded by name until used): not adopted. Facecast's
+  reference is already on demand (get_setup_reference topics), so a skill would hold the
+  same text at the same cost when used (+~400 tokens for its own page), and the server's
+  instructions and tool descriptions would still be sent, since the server can't tell
+  whether a client has the skill. Saving tokens would mean moving guidance out of the tool
+  descriptions, which agents without the skill would lose; and a skill's copy of the
+  reference can fall behind the editor, while get_setup_reference always matches the
+  editor that is connected.
