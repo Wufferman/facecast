@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { isFontAsset } from '../content/fonts';
 import type { Engine } from './engine';
-import type { Doc, SurfacePart } from '../types';
+import type { Doc, MaterialPart, SurfacePart } from '../types';
+import { originalMaterials } from './sceneObject';
 import { facingVector, type ApplyContext, type Facing, type MeshInfo, type ModelInfo, type SetupTarget } from '../core/setup';
 
 const FACINGS: [Facing, THREE.Vector3][] = [
@@ -66,8 +67,21 @@ function triangleNormals(mesh: THREE.Mesh, each: (tri: number, n: THREE.Vector3,
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
+/** The colour a mesh has in its 3D file (before any part material), as hex. */
+export function fileColor(mesh: THREE.Mesh): string | undefined {
+  const own = originalMaterials.get(mesh) ?? mesh.material;
+  const mat = (Array.isArray(own) ? own[0] : own) as THREE.MeshStandardMaterial | undefined;
+  return mat?.color ? `#${mat.color.getHexString()}` : undefined;
+}
+
 export function modelInfo(engine: Engine, doc: Doc): ModelInfo {
   const names = meshNames(engine);
+  // File colours only say something when parts differ in colour (CAD exports).
+  const colors = engine.meshes.map(fileColor);
+  const showColors = new Set(colors).size > 1;
+  // The part material on each mesh (a later entry wins, as in the viewport).
+  const materialOf = new Map<string, string>();
+  for (const m of doc.materials ?? []) for (const p of m.parts) materialOf.set(`${p.object ?? engine.main?.id}|${p.meshKey}`, p.triangles ? `${m.name} (faces)` : m.name);
   const meshes: MeshInfo[] = atRest(engine, () =>
     engine.meshes.map((mesh, i) => {
       const box = new THREE.Box3().setFromObject(mesh, true);
@@ -108,6 +122,8 @@ export function modelInfo(engine: Engine, doc: Doc): ModelInfo {
         size: [r3(size.x), r3(size.y), r3(size.z)] as [number, number, number],
         facing,
         internal: engine.hiddenMeshes.has(mesh) || undefined,
+        ...(showColors && colors[i] ? { color: colors[i] } : {}),
+        ...(materialOf.has(`${engine.meshRefs[i].object}|${engine.meshRefs[i].meshKey}`) ? { material: materialOf.get(`${engine.meshRefs[i].object}|${engine.meshRefs[i].meshKey}`) } : {}),
       };
     }),
   );
@@ -126,6 +142,19 @@ export function modelInfo(engine: Engine, doc: Doc): ModelInfo {
 export function targetResolver(engine: Engine): ApplyContext {
   const names = meshNames(engine);
   return {
+    resolveColor(color: string, object?: string): MaterialPart[] | string {
+      const want = color.toLowerCase();
+      const obj = object?.trim().toLowerCase();
+      const out: MaterialPart[] = [];
+      engine.meshes.forEach((m, i) => {
+        const ref = engine.meshRefs[i];
+        if (obj && engine.objectName(ref.object).toLowerCase() !== obj) return;
+        if (fileColor(m) === want) out.push({ object: ref.object, meshKey: ref.meshKey });
+      });
+      if (out.length) return out;
+      const all = [...new Set(engine.meshes.map(fileColor).filter(Boolean))];
+      return `no part has the colour ${color} in the file. Colours: ${all.slice(0, 20).join(', ')}${all.length > 20 ? '…' : ''}`;
+    },
     resolveTarget(target: Exclude<SetupTarget, 'existing'>): SurfacePart[] | string {
       const wanted = String(target.mesh ?? '').trim().toLowerCase();
       const objectName = (target as { object?: string }).object?.trim().toLowerCase();

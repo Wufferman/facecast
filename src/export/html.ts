@@ -56,6 +56,8 @@ export async function exportHtmlViewer(opts: ViewerPayload['options']): Promise<
   }
   // The viewer does not need triangle lists — the GLB already contains the overlay meshes.
   for (const s of doc.surfaces) s.parts = s.parts.map((p) => ({ meshKey: p.meshKey, triangles: [] }));
+  // Part materials are in the GLB too; the player only needs their values and keys.
+  if (doc.materials) doc.materials = doc.materials.map((m) => ({ ...m, parts: [] }));
   doc.assets = doc.assets.filter((a) => usedAssets.has(a.id));
   // The GLB already contains every object; don't ship model files twice.
   if (doc.model?.kind === 'file') doc.model = { ...doc.model, assetId: '' };

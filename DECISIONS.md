@@ -727,3 +727,27 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   descriptions, which agents without the skill would lose; and a skill's copy of the
   reference can fall behind the editor, while get_setup_reference always matches the
   editor that is connected.
+
+## Part materials
+- **What the model is made of is part of the project, not the file.** `doc.materials` lists materials, each with
+  the parts it covers (`{ object, meshKey }`, or with `triangles` for a face region). The 3D file is never changed, like
+  Surfaces, so removing a material gives the part its own look back, and materials survive re-importing the same file.
+- **One shared material per entry, swapped onto whole meshes.** `PartMaterialDriver` keeps one `MeshPhysicalMaterial`
+  per entry and puts it on the meshes it covers, remembering each mesh's own material (`originalMaterials`) to restore
+  and dispose. There are no extra draw calls; CAD models often end up with *fewer* materials than they started with (the
+  laptop example: 19 → 12). The driver only works when the list or the loaded meshes change (it compares the immer array
+  and the model version: about 3 µs per edit). Per frame it does nothing unless a material has keys; then it sets four
+  uniforms. Measured on the laptop example: same draw calls, triangles and frame time, one more shader program.
+- **Face regions are overlays, like Surfaces.** A model that is one mesh (most STL files) can't take a second material
+  without splitting its geometry, which would renumber the triangles Surfaces and selections refer to. A region gets an
+  overlay of just its triangles (the selection-highlight geometry, pulled forward with polygon offset) that doesn't cast
+  shadows: one draw call per region, built only when its faces change.
+- **Exports get it for free.** Movie, still, GLB and USDZ exports and `<facecast-viewer>` all draw the engine's meshes, so
+  they show what the editor shows. Meshes wearing a part material carry its id (`extras.partMaterial` in glTF) so the
+  HTML player can find and animate keyframed ones.
+- **Setup format.** `materials` takes a `preset` plus overrides, and `parts` as mesh names, mesh targets (with `facing`
+  for a face region), `{ "color": "#hex" }` (every part with that colour in the file, the way CAD exports group parts)
+  and `"existing"`. A new preset in a patch fills the fields the sender left as they were, so `{ "preset": "gold" }`
+  alone switches finish. The parts table gets *file colour* and *material* columns only when a part has one, so models
+  without them read no longer for agents.
+

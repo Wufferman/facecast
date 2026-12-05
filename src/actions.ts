@@ -1,4 +1,5 @@
-import type { Doc, LayerKind, SampleId } from './types';
+import type { Doc, LayerKind, MaterialPart, SampleId } from './types';
+import { MATERIAL_PRESETS, nextMaterialName, presetById } from './core/materials';
 import { insertionKeys, type InsertOptions } from './core/insertion';
 import { CAMERA_MOVES, cameraMoveKeys, type CameraMoveOptions, type Focus } from './core/cameraMoves';
 import { useDoc, keyAt, upsertKey, type LoadOptions } from './state/store';
@@ -11,7 +12,7 @@ import { createAsset, getAssetBlob, putAsset, clearAssets } from './state/assets
 import { engine } from './three/engine';
 import { formatFromName } from './three/loaders';
 import { demoSurfaces, sampleDoc } from './demo';
-import { emptyDoc, makeObject, setMainSource } from './core/docDefaults';
+import { MAIN_OBJECT, emptyDoc, makeObject, setMainSource } from './core/docDefaults';
 import type { AssetBytes } from './core/project';
 
 /** Kept in sync with core/project.ts; the zip code itself is loaded on demand. */
@@ -607,4 +608,77 @@ export function removeObject(id: string) {
 export function playSceneFromView(scene: { id: string; start: number }) {
   useUI.getState().set({ cameraFollow: true });
   usePlayhead.getState().playScene(scene.id, scene.start);
+}
+
+// ---------------------------------------------------------------- part materials
+
+/**
+ * Turns the face selection into material parts: whole meshes ('parts'), or only the selected
+ * triangles ('faces', for models that are one mesh, like most STL files).
+ */
+function selectionParts(mode: 'parts' | 'faces'): MaterialPart[] {
+  return useUI.getState().selection
+    .filter((p) => p.triangles.length)
+    .map((p) => ({ ...(p.object ? { object: p.object } : {}), meshKey: p.meshKey, ...(mode === 'faces' ? { triangles: [...p.triangles] } : {}) }));
+}
+
+const samePart = (a: MaterialPart, b: MaterialPart) => (a.object ?? MAIN_OBJECT) === (b.object ?? MAIN_OBJECT) && a.meshKey === b.meshKey;
+
+/** Adds parts to a material, and takes them off any other material (a part wears one). */
+function assignParts(d: Doc, id: string, parts: MaterialPart[]) {
+  const whole = parts.filter((p) => !p.triangles);
+  for (const m of d.materials ?? []) {
+    if (m.id === id) continue;
+    m.parts = m.parts.filter((x) => x.triangles || !whole.some((w) => samePart(w, x)));
+  }
+  const target = d.materials?.find((m) => m.id === id);
+  if (!target) return;
+  for (const p of parts) {
+    if (!p.triangles && target.parts.some((x) => !x.triangles && samePart(x, p))) continue;
+    target.parts.push(p);
+  }
+}
+
+/** A new part material on the selected parts (or faces), from a library finish. */
+export function createMaterialFromSelection(mode: 'parts' | 'faces', presetId = 'aluminium'): string | null {
+  const parts = selectionParts(mode);
+  if (!parts.length) {
+    toast('Click a part of the model first.', 'error');
+    return null;
+  }
+  const preset = presetById(presetId) ?? MATERIAL_PRESETS[0];
+  const id = uid('m');
+  useDoc.getState().mutate((d) => {
+    d.materials ??= [];
+    const { color, metalness, roughness, clearcoat, transmission, opacity } = preset;
+    d.materials.push({ id, name: nextMaterialName(d.materials, preset.label), parts: [], color, metalness, roughness, clearcoat, transmission, opacity, preset: preset.id, tracks: {} });
+    assignParts(d, id, parts);
+  });
+  useUI.getState().set({ selection: [], selectedMaterialId: id });
+  return id;
+}
+
+/** Adds the selected parts (or faces) to a material. */
+export function addSelectionToMaterial(id: string, mode: 'parts' | 'faces') {
+  const parts = selectionParts(mode);
+  if (!parts.length) return toast('Click a part of the model first.', 'error');
+  useDoc.getState().mutate((d) => assignParts(d, id, parts));
+  useUI.getState().set({ selection: [] });
+}
+
+/** Adds every part with the same colour in the file as the material's parts (CAD colour groups). */
+export async function addSameColourParts(id: string): Promise<number> {
+  const { fileColor } = await import('./three/aiSetup');
+  const doc = useDoc.getState().doc;
+  const mat = doc.materials?.find((m) => m.id === id);
+  if (!mat) return 0;
+  const colours = new Set(mat.parts.map((p) => engine.meshOf(p)).filter((m): m is NonNullable<typeof m> => !!m).map(fileColor));
+  const parts: MaterialPart[] = [];
+  engine.meshes.forEach((m, i) => {
+    const ref = engine.meshRefs[i];
+    if (colours.has(fileColor(m)) && !mat.parts.some((x) => !x.triangles && samePart(x, ref))) parts.push({ object: ref.object, meshKey: ref.meshKey });
+  });
+  if (parts.length) useDoc.getState().mutate((d) => assignParts(d, id, parts));
+  toast(parts.length ? `Added ${parts.length} part${parts.length === 1 ? '' : 's'} of the same colour.` : 'No other parts have that colour.', parts.length ? 'success' : 'info');
+  return parts.length;
 }

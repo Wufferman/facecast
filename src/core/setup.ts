@@ -15,6 +15,8 @@ import type {
   KeyValue,
   Layer,
   LayerKind,
+  MaterialPart,
+  PartMaterial,
   Motion,
   MotionType,
   LayerSpan,
@@ -38,6 +40,7 @@ import { uid } from './ids';
 import { MOTION_INFO, MOTION_TYPES } from '../content/motion';
 import { fontAssetOf, fontFamilyValue, isFontAsset } from '../content/fonts';
 import { FONT_OPTIONS } from '../content/typography';
+import { DEFAULT_PART_MATERIAL, MATERIAL_PRESETS, presetById, type MaterialValues } from './materials';
 
 export const SETUP_FORMAT = 'facecast-setup';
 
@@ -123,6 +126,31 @@ export interface SetupObject {
   keyframes?: Record<string, SetupKey[]>;
 }
 
+/**
+ * Which parts a material covers: "existing" (what it covers now), a mesh name, a mesh target
+ * (with `facing`, only those faces), or every part whose colour in the 3D file is `color`.
+ */
+export type MaterialTarget =
+  | 'existing'
+  | string
+  | Exclude<SetupTarget, 'existing'>
+  | { color: string; object?: string };
+
+export interface SetupMaterial {
+  name: string;
+  /** A library finish (see the reference); fields given here override it. */
+  preset?: string;
+  parts?: MaterialTarget[] | 'existing';
+  color?: string;
+  metalness?: number;
+  roughness?: number;
+  clearcoat?: number;
+  transmission?: number;
+  opacity?: number;
+  /** Tracks: color, metalness, roughness, opacity. */
+  keyframes?: Record<string, SetupKey[]>;
+}
+
 export interface SetupCamera {
   shots?: { name: string; position: [number, number, number]; target: [number, number, number]; fov?: number }[];
   keys?: { t: number; shot: string; ease?: EaseName }[];
@@ -137,6 +165,8 @@ export interface Setup {
   animation?: { turntable?: Partial<Doc['animation']['turntable']>; clip?: string | null; clipSpeed?: number };
   /** 3D objects in the scene (position/animate them; leave out to keep them as they are). */
   objects?: SetupObject[];
+  /** Materials of the model's own parts (leave out to keep them as they are). */
+  materials?: SetupMaterial[];
   surfaces: SetupSurface[];
   scenes?: SetupScene[];
   camera?: SetupCamera;
@@ -153,6 +183,10 @@ export interface MeshInfo {
   facing: Partial<Record<Facing, number>>;
   /** Hidden internal part (not visible from outside). */
   internal?: boolean;
+  /** Colour in the 3D file (only when the file's parts differ in colour, as CAD exports do). */
+  color?: string;
+  /** Name of the part material on it ("Name (faces)" when it covers only some faces). */
+  material?: string;
 }
 
 export interface ModelInfo {
@@ -212,6 +246,18 @@ export function docToSetup(doc: Doc): Setup {
       parent: (doc.objects ?? []).find((p) => p.id === o.parent)?.name ?? null,
       keyframes: keysOut(o.tracks ?? {}),
     })),
+    materials: (doc.materials ?? []).map((m) => ({
+      name: m.name,
+      ...(m.preset ? { preset: m.preset } : {}),
+      parts: 'existing' as const,
+      color: m.color,
+      metalness: r3(m.metalness),
+      roughness: r3(m.roughness),
+      clearcoat: r3(m.clearcoat),
+      transmission: r3(m.transmission),
+      opacity: r3(m.opacity),
+      keyframes: keysOut(m.tracks),
+    })),
     surfaces: doc.surfaces.map((s) => ({
       name: s.name,
       target: 'existing' as const,
@@ -267,6 +313,8 @@ function compactKeys(k: unknown): Loose | undefined {
   for (const [track, list] of Object.entries(k as Record<string, SetupKey[]>)) out[track] = Array.isArray(list) ? list.map((key) => (key.ease === 'easeInOut' ? { t: key.t, v: key.v } : key)) : list;
   return out;
 }
+/** Tracks without key ids, to compare content. */
+const plainTracks = (tr: Tracks) => Object.entries(tr).sort().map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])]);
 const nonEmpty = (o: Loose) => (Object.keys(o).length ? o : undefined);
 
 /** A setup object without its default values (see compactSetup). */
@@ -297,6 +345,13 @@ export function compactSurface(s: Loose): Loose {
   );
 }
 
+/** A setup material without its default values: those of its preset, or of a new material. */
+export function compactMaterial(m: Loose): Loose {
+  const base = presetById(m.preset as string | undefined) ?? DEFAULT_PART_MATERIAL;
+  const { color, metalness, roughness, clearcoat, transmission, opacity } = base;
+  return dropDefaults({ ...m, keyframes: compactKeys(m.keyframes) }, { parts: 'existing', color, metalness, roughness, clearcoat, transmission, opacity });
+}
+
 /**
  * A setup without the values that are at their defaults: what an agent reads (get_scene).
  * Leaving a field out of a setup means the same as its default (or keeps the current value,
@@ -307,6 +362,7 @@ export function compactSetup(setup: Setup): Setup {
   return {
     ...setup,
     objects: setup.objects?.map((o) => compactObject(o as unknown as Loose)) as unknown as Setup['objects'],
+    ...(setup.materials ? { materials: setup.materials.map((m) => compactMaterial(m as unknown as Loose)) as unknown as Setup['materials'] } : {}),
     surfaces: setup.surfaces.map((s) => compactSurface(s as unknown as Loose)) as unknown as Setup['surfaces'],
   };
 }
@@ -326,6 +382,7 @@ export function compactPatch(patch: Loose, base: Setup): Loose {
     return o;
   };
   if (out.objects) out.objects = each(out.objects, (name, item) => (isNew(base.objects, name) ? compactObject(item) : item));
+  if (out.materials) out.materials = each(out.materials, (name, item) => (isNew(base.materials, name) ? compactMaterial(item) : item));
   if (out.surfaces)
     out.surfaces = each(out.surfaces, (name, item) => {
       if (isNew(base.surfaces, name)) return compactSurface(item);
@@ -369,7 +426,7 @@ function referenceParts() {
   const gen = (g: (typeof GENERATOR_LIST)[number]) => `- **${g.kind}** — ${g.description}\n${g.params.map((p) => `  - ${paramLine(p, g.description)}`).join('\n')}`;
   const head = `### Setup format reference
 
-Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "scene", "animation", "surfaces": [...], "scenes": [...], "camera" }\`.
+Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "scene", "animation", "objects": [...], "materials": [...], "surfaces": [...], "scenes": [...], "camera" }\`.
 
 - **timeline**: \`duration\` (seconds), \`fps\` (24/25/30/50/60), \`loop\` (bool).
 - **scene**: \`background\` ("gradient" | "solid" | "transparent"), \`color\`, \`color2\` (hex), \`envIntensity\` (0–3), \`exposure\` (0.2–3), \`shadow\` (bool), \`upAxis\` ("y" | "z"), \`bloom\`: { \`enabled\`, \`strength\` 0–4, \`threshold\` 0–2 (only pixels brighter than this glow), \`radius\` 0–1 }.
@@ -379,6 +436,10 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 - \`name\` (existing object), \`position\` [x, y, z] in scene units (1 ≈ the object's radius; y is up, 0 = floor), \`rotation\` [x, y, z] in degrees, \`scale\` (1 = as loaded), \`visible\`, \`parent\` (name of an object to attach to: it then moves, turns and scales with the parent, and its position is relative to the parent), \`keyframes\`: tracks \`px\`, \`py\`, \`pz\`, \`rx\`, \`ry\`, \`rz\`, \`scale\`, \`visible\`.
 - Animate objects together: e.g. a phone sliding onto a charger (\`px\` keys), a lid opening (\`rx\`), a device dropping in (\`py\` from 2 to 0, ease "easeOut"), earbuds attached to their case (\`parent\`). The turntable spins everything.
 - Inserting one object into another (a card into a slot, a plug into a socket, a watch onto a dock): give the inserted object its final, seated \`position\`/\`rotation\` as the last keys, and start it outside along the insertion axis (e.g. 1–1.5 × its size above for a top slot). For a natural move, add a key where it is lined up just outside the opening (same rotation as seated), hold it ~0.1 s, then push straight in with "easeInOut"; the first key may come from the side, tilted 15–25°. Attaching it to the receiving object (\`parent\`) makes the axes follow that object.
+
+**Materials** — what the model's own parts are made of (CAD files usually arrive flat grey). Each: \`name\` (unique), \`preset\` (a finish: ${MATERIAL_PRESETS.map((p) => `"${p.id}"`).join(', ')}), then any of \`color\` (hex), \`metalness\` 0–1, \`roughness\` 0–1 (0 = mirror), \`clearcoat\` 0–1 (lacquer), \`transmission\` 0–1 (glass; costs an extra render pass, use only on glass), \`opacity\` 0–1, \`keyframes\` (tracks \`color\`, \`metalness\`, \`roughness\`, \`opacity\`; e.g. a colour change). Fields given override the preset.
+- \`parts\`: a list of mesh names (\`"Body"\`), mesh targets as for Surfaces (\`{ "mesh": "Shell", "facing": "top" }\` covers only those faces), \`{ "color": "#hex" }\` (every part with that colour in the file: the parts table shows it), and \`"existing"\` (what it covers now, to add to it). Leave out to keep. A part in several materials takes the last one. The parts table shows each part's material.
+- Example: \`"materials": [{ "name": "Body", "preset": "space-grey", "parts": ["Case", "Lid"] }, { "name": "Keys", "preset": "plastic-black", "parts": [{ "color": "#1a1a1a" }] }]\`.
 
 **Surface** — an area of the model showing content:
 - \`name\` (unique), \`target\`: \`"existing"\` (keep the faces of the existing Surface with this name) or \`{ "mesh": "<mesh name>" }\` (whole mesh) or \`{ "mesh": "<mesh name>", "facing": "front" | "back" | "left" | "right" | "top" | "bottom", "tolerance": 25 }\` (only the faces of that mesh pointing that way; front = towards the default camera, +z). With several objects, mesh names read "Object › Mesh" (or add \`"object": "<name>"\`).
@@ -514,7 +575,7 @@ function modelSection(model: ModelInfo): string {
         .sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0))
         .map(([k, v]) => `${k} ${Math.round((v ?? 0) * 100)}%`)
         .join(', ');
-      return `| ${m.name} | ${m.triangles} | ${m.center.map(r3).join(', ')} | ${m.size.map(r3).join(' × ')} | ${facing || '—'} |${m.internal ? ' internal (hidden) |' : ' |'}`;
+      return `| ${m.name} | ${m.triangles} | ${m.center.map(r3).join(', ')} | ${m.size.map(r3).join(' × ')} | ${facing || '—'} | ${[m.internal ? 'internal (hidden)' : '', m.color ? `file colour ${m.color}` : '', m.material ? `material ${m.material}` : ''].filter(Boolean).join(', ')} |`;
     })
     .join('\n');
   return `### The model: ${model.name}
@@ -595,6 +656,8 @@ function isDescendant(objects: Doc['objects'], id: string, ancestor: string): bo
 export interface ApplyContext {
   /** Resolves a mesh target to triangles; returns an error string when it can't. */
   resolveTarget(target: Exclude<SetupTarget, 'existing'>): SurfacePart[] | string;
+  /** Every mesh whose colour in the 3D file is `color` (hex), optionally in one object. */
+  resolveColor?(color: string, object?: string): MaterialPart[] | string;
 }
 
 export interface ApplyResult {
@@ -616,7 +679,9 @@ const clamp = (n: unknown, lo: number, hi: number, fallback: number) => {
 };
 
 /** Validates a setup against the project and builds the resulting document. Never throws. */
-const TOP_FIELDS = ['format', 'version', 'name', 'timeline', 'scene', 'animation', 'objects', 'surfaces', 'scenes', 'camera'] as const;
+const TOP_FIELDS = ['format', 'version', 'name', 'timeline', 'scene', 'animation', 'objects', 'materials', 'surfaces', 'scenes', 'camera'] as const;
+const MATERIAL_FIELDS = ['name', 'preset', 'parts', 'color', 'metalness', 'roughness', 'clearcoat', 'transmission', 'opacity', 'keyframes'] as const;
+const VALUE_FIELDS = ['color', 'metalness', 'roughness', 'clearcoat', 'transmission', 'opacity'] as const;
 const SURFACE_FIELDS = ['name', 'target', 'visible', 'resolution', 'material', 'uv', 'layers', 'keyframes', 'pressDepth'] as const;
 const LAYER_FIELDS = ['name', 'kind', 'visible', 'opacity', 'blend', 'fit', 'matte', 'asset', 'params', 'span', 'keyframes', 'motion', 'audio'] as const;
 
@@ -750,6 +815,109 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       if (JSON.stringify([o.position, o.rotation, o.scale, o.visible, o.parent, o.tracks].map((x) => x)) !== before)
         summary.push(`Object "${o.name}": ${Object.keys(o.tracks).length ? `animated (${Object.keys(o.tracks).join(', ')})` : 'moved'}`);
     }
+  }
+
+  if (Array.isArray(setup.materials)) {
+    const materials: PartMaterial[] = [];
+    const seen = new Set<string>();
+    const partKey = (p: MaterialPart) => `${p.object ?? ''}|${p.meshKey}|${p.triangles ? p.triangles.length : 'all'}`;
+    for (const [mi, sm] of setup.materials.entries()) {
+      const name = String(sm?.name ?? `Material ${mi + 1}`).trim() || `Material ${mi + 1}`;
+      const where = `Material "${name}"`;
+      if (seen.has(name.toLowerCase())) {
+        errors.push(`Two materials are named "${name}"; names must be unique.`);
+        continue;
+      }
+      seen.add(name.toLowerCase());
+      unknownFields(where, sm, MATERIAL_FIELDS);
+      const existing = (doc.materials ?? []).find((m) => m.name.toLowerCase() === name.toLowerCase());
+      // Parts.
+      let parts: MaterialPart[] = [];
+      const rawParts = sm.parts === undefined || sm.parts === 'existing' ? ['existing' as const] : Array.isArray(sm.parts) ? sm.parts : null;
+      if (!rawParts) {
+        errors.push(`${where}: "parts" must be a list (mesh names, { "mesh": … }, { "color": … } or "existing").`);
+        continue;
+      }
+      let failed = false;
+      for (const t of rawParts) {
+        if (t === 'existing') {
+          if (existing) parts.push(...existing.parts);
+          else if (sm.parts !== undefined) warnings.push(`${where}: "existing" in parts, but the material is new; ignored.`);
+          continue;
+        }
+        if (t && typeof t === 'object' && 'color' in t) {
+          const hex = cssToHex(t.color);
+          const res = !hex ? `"${t.color}" is not a colour` : ctx.resolveColor ? ctx.resolveColor(hex, t.object) : 'parts can\'t be picked by colour here';
+          if (typeof res === 'string') {
+            errors.push(`${where}: ${res}.`);
+            failed = true;
+          } else parts.push(...res);
+          continue;
+        }
+        const target = typeof t === 'string' ? { mesh: t } : t;
+        if (!target || typeof target !== 'object' || typeof (target as { mesh?: unknown }).mesh !== 'string') {
+          errors.push(`${where}: part ${JSON.stringify(t)} is not a mesh name, { "mesh": … }, { "color": … } or "existing".`);
+          failed = true;
+          continue;
+        }
+        const mt = target as Exclude<SetupTarget, 'existing'>;
+        const res = ctx.resolveTarget(mt);
+        if (typeof res === 'string') {
+          errors.push(`${where}: ${res}`);
+          failed = true;
+          continue;
+        }
+        // Without `facing` the whole mesh: kept as a part, not a triangle list.
+        for (const r of res) parts.push({ ...(r.object ? { object: r.object } : {}), meshKey: r.meshKey, ...(mt.facing ? { triangles: r.triangles } : {}) });
+      }
+      if (failed) continue;
+      // The same part twice (e.g. "existing" plus its name) counts once.
+      const keys = new Set<string>();
+      parts = parts.filter((p) => !keys.has(partKey(p)) && !!keys.add(partKey(p)));
+      if (!parts.length && !existing) warnings.push(`${where} covers no parts yet; give it "parts" (mesh names).`);
+      // Values: a new preset fills the fields the sender left as they were.
+      let preset: string | undefined = existing?.preset;
+      if (sm.preset !== undefined && sm.preset !== null) {
+        if (presetById(String(sm.preset))) preset = String(sm.preset);
+        else warnings.push(`${where}: unknown preset ${JSON.stringify(sm.preset)}${didYouMean(String(sm.preset), MATERIAL_PRESETS.map((x) => x.id))}; kept the values. Presets: ${MATERIAL_PRESETS.map((x) => x.id).join(', ')}.`);
+      } else if (sm.preset === null) preset = undefined;
+      const presetChanged = !!preset && preset !== existing?.preset;
+      const base: MaterialValues = existing ?? presetById(preset) ?? DEFAULT_PART_MATERIAL;
+      const fromPreset = presetById(preset);
+      const values = {} as MaterialValues;
+      for (const k of VALUE_FIELDS) {
+        const given = sm[k];
+        const unchanged = given === undefined || (existing && sameJson(given, existing[k]));
+        if (unchanged && presetChanged && fromPreset) {
+          (values as Record<string, unknown>)[k] = fromPreset[k];
+          continue;
+        }
+        if (given === undefined) {
+          (values as Record<string, unknown>)[k] = base[k];
+          continue;
+        }
+        if (k === 'color') {
+          const hex = cssToHex(given);
+          if (!hex) warnings.push(`${where}: color ${JSON.stringify(given)} is not a colour; kept ${base.color}.`);
+          values.color = hex ?? base.color;
+        } else {
+          const n = Number(given);
+          values[k] = clamp(n, 0, 1, base[k]);
+          if (Number.isFinite(n) && values[k] !== n) warnings.push(`${where}: ${k} ${n} is outside 0–1; ${values[k]} used.`);
+        }
+      }
+      const unit = (key: string) => ({ key, label: key, type: 'number' as const, default: 0, min: 0, max: 1 });
+      const tracks =
+        sm.keyframes !== undefined
+          ? keysIn(where, sm.keyframes, (track) => (track === 'color' ? { key: 'color', label: 'Colour', type: 'color', default: '#ffffff' } : ['metalness', 'roughness', 'opacity'].includes(track) ? unit(track) : null), ['color', 'metalness', 'roughness', 'opacity'])
+          : (existing?.tracks ?? {});
+      const m: PartMaterial = { id: existing?.id ?? uid('m'), name, parts, ...values, ...(preset ? { preset } : {}), tracks };
+      materials.push(m);
+      if (!existing) summary.push(`New material "${name}"${preset ? ` (${presetById(preset)!.label})` : ''} on ${parts.length} part${parts.length === 1 ? '' : 's'}`);
+      else if (!sameJson([existing.parts, existing.preset ?? null, ...VALUE_FIELDS.map((k) => existing[k]), plainTracks(existing.tracks)], [m.parts, m.preset ?? null, ...VALUE_FIELDS.map((k) => m[k]), plainTracks(m.tracks)])) summary.push(`Material "${name}" updated`);
+    }
+    for (const m of doc.materials ?? []) if (!seen.has(m.name.toLowerCase())) summary.push(`Material "${m.name}" removed`);
+    out.materials = materials;
   }
 
   const surfaces: Surface[] = [];

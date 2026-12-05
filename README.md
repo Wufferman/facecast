@@ -60,6 +60,13 @@ Everything runs locally in the browser. Nothing is uploaded.
 - <kbd>Shift</kbd>-click adds and <kbd>Alt</kbd>/<kbd>Ctrl</kbd>-click removes. Works across several meshes.
 - UV generation per Surface: **planar** (best-fit plane, upright by default), **box** and **cylindrical** (axis auto-detected), with rotation, scale, offset and flip.
 
+**Part materials**
+- CAD and STL files usually arrive flat grey. In **Materials**, select parts and give them a real finish from a library of 23: aluminium, space grey, anodised black or blue, brushed steel, chrome, titanium, gold, copper, brass, black, white and glossy plastic, soft-touch, rubber, clear, smoked and frosted glass, clear plastic, ceramic, car paint, fabric and circuit board.
+- Tune colour, metalness, roughness, clearcoat, transmission (glass) and opacity. Colour, metalness, roughness and opacity can be keyframed, for colour variants or a fade.
+- **Parts** covers whole parts; **Faces** covers only the selected faces, for models that are one mesh (most STL files). **Same colour** adds every part that has the same colour in the CAD file.
+- Materials are saved in the project and carried into every export: movies and stills, GLB, the HTML player (keyframes included) and `<facecast-viewer>`. Removing one gives the parts their own look back. The AI setup and local agents can set them too (`materials` in the setup format).
+- No extra cost while drawing: parts share one material per finish instead of each having its own, so there are no extra draw calls. Face regions add one draw call each, like a Surface. Only keyframed materials do any work per frame. Transmission (glass) adds a render pass while it is in view, as glass on Surfaces already does.
+
 **Content.** Each Surface holds a stack of layers with blend modes and opacity.
 - Media: **PNG / JPG / SVG**, **MP4 / WebM video** (loop, trim, speed, start offset), **animated GIF**, **Lottie JSON**.
 - Generators, each with live parameters:
@@ -423,7 +430,7 @@ material editing and STEP models. Each element uses its own WebGL context, so ke
 | Import | Notes |
 | --- | --- |
 | `.glb`, `.gltf` | Self-contained glTF, including Draco, Meshopt and KTX2 (Basis) compression. Animation clips can be played on the timeline. `.gltf` files that reference external `.bin` or texture files are not supported; convert to `.glb`. |
-| `.obj` | Geometry only. Materials (`.mtl`) are ignored and replaced with a neutral grey. |
+| `.obj` | Geometry only. Materials (`.mtl`) are ignored and replaced with a neutral grey; give parts a finish under **Materials**. |
 | `.stl` | Binary or ASCII. Unindexed triangles are welded for region selection. |
 | `.step`, `.stp` | Tessellated with occt-import-js (≈7.6 MB WASM, downloaded on first use). |
 | `.png`, `.jpg`, `.webp`, `.svg`, `.gif`, `.mp4`, `.webm`, `.json` (Lottie) | Dropped onto the selected Surface as a new layer. |

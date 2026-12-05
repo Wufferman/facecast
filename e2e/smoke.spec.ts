@@ -1721,3 +1721,59 @@ test('edits explain mistakes and check themselves; screens render flat', async (
   expect(r.ref).toContain('More with topics');
   expect(errors).toEqual([]);
 });
+
+test('part materials: an agent dresses the model, viewers and the HTML player keep it, removing it restores the file', async ({ page }) => {
+  const errors = await openApp(page);
+  const mesh: string = await page.evaluate(() => (window as any).__facecast.engine.meshes[0].name);
+  const r = await page.evaluate(
+    (name) =>
+      (window as any).__facecast.agent('apply_setup', {
+        setup: { materials: { Body: { preset: 'gold', parts: [name], keyframes: { color: [{ t: 0, v: '#ff0000' }, { t: 4, v: '#0000ff' }] } } } },
+      }),
+    mesh,
+  );
+  expect(r.result.errors ?? []).toEqual([]);
+  // The mesh wears it, and the colour follows the keys.
+  const state = await page.evaluate(async () => {
+    const fc = (window as any).__facecast;
+    fc.playhead.getState().setTime(2);
+    await new Promise((res) => setTimeout(res, 300));
+    const m = fc.engine.meshes[0].material;
+    return { name: m.name, color: '#' + m.color.getHexString(), metalness: m.metalness };
+  });
+  expect(state.name).toBe('Body');
+  expect(state.metalness).toBe(1);
+  expect(state.color).not.toBe('#ff0000');
+  // The agent's parts table says which part wears what.
+  const scene = await page.evaluate(() => (window as any).__facecast.agent('get_scene', {}));
+  expect(scene.result.model.parts.split('\n')[0]).toContain('| material');
+  expect(scene.result.model.parts).toMatch(/\| Body$/m);
+  // The HTML player: the material is in the file, marked so the player can animate it.
+  const html: string = (await page.evaluate(() => (window as any).__facecast.agent('export_html', {}))).result.html;
+  const b64 = /id="facecast-model">([A-Za-z0-9+/=\s]+)</.exec(html)![1];
+  const glb = Buffer.from(b64, 'base64');
+  const json = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString('utf8'));
+  expect(json.materials.some((m: any) => m.name === 'Body' && m.pbrMetallicRoughness.metallicFactor === 1)).toBe(true);
+  const id = await page.evaluate(() => (window as any).__facecast.doc().materials[0].id);
+  expect(json.nodes.some((n: any) => n.extras?.partMaterial === id)).toBe(true);
+  const payload = JSON.parse(/<script type="application\/json" id="facecast-data">([\s\S]*?)<\/script>/.exec(html)![1]);
+  expect(payload.doc.materials[0].tracks.color).toHaveLength(2);
+  // Saved projects (what <facecast-viewer> plays) keep it.
+  const reloaded = await page.evaluate(async () => {
+    const fc = (window as any).__facecast;
+    await fc.loadBytes(await fc.saveBytes());
+    await new Promise((res) => setTimeout(res, 1500));
+    return { names: fc.doc().materials.map((m: any) => m.name), mesh: fc.engine.meshes[0].material.name };
+  });
+  expect(reloaded).toEqual({ names: ['Body'], mesh: 'Body' });
+  // Removing it puts the file's own material back.
+  await page.evaluate(() => (window as any).__facecast.agent('apply_setup', { setup: { materials: { Body: null } } }));
+  await page.waitForTimeout(300);
+  const back = await page.evaluate(() => {
+    const m = (window as any).__facecast.engine.meshes[0];
+    return { name: m.material.name, tagged: !!m.userData.partMaterial };
+  });
+  expect(back.name).not.toBe('Body');
+  expect(back.tagged).toBe(false);
+  expect(errors).toEqual([]);
+});

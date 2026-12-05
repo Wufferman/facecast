@@ -54,6 +54,40 @@ export interface UVSettings {
   axis: 'auto' | 'x' | 'y' | 'z';
 }
 
+/**
+ * Where a part material applies: a whole mesh of an object, or only some of its triangles
+ * (`triangles`, for models that come as one mesh, like most STL files).
+ */
+export interface MaterialPart {
+  object?: string;
+  meshKey: number;
+  /** Triangle indices; missing = the whole mesh. */
+  triangles?: number[];
+}
+
+/**
+ * A physical material for parts of the model itself (the body, buttons, the glass), replacing
+ * whatever the 3D file had: CAD exports usually come in flat grey. Tracks: color, metalness,
+ * roughness, opacity.
+ */
+export interface PartMaterial {
+  id: string;
+  name: string;
+  parts: MaterialPart[];
+  color: string;
+  metalness: number;
+  roughness: number;
+  /** Clear lacquer layer on top (car paint, glossy plastic). */
+  clearcoat: number;
+  /** Light passing through (glass, clear plastic). */
+  transmission: number;
+  /** Below 1 the part is see-through without refraction. */
+  opacity: number;
+  /** Library entry it was made from (informational). */
+  preset?: string;
+  tracks: Tracks;
+}
+
 export type ScreenLook = 'none' | 'lcd' | 'oled' | 'pixel';
 
 export interface SurfaceMaterial {
@@ -336,6 +370,8 @@ export interface Doc {
   /** All 3D objects in the scene; the first one is the main object. */
   objects: SceneObject[];
   surfaces: Surface[];
+  /** Materials of the model's own parts (missing in older projects = none). */
+  materials?: PartMaterial[];
   timeline: TimelineSettings;
   shots: CameraShot[];
   cameraKeys: CameraKey[];

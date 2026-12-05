@@ -22,6 +22,7 @@ import { ObjectEntry, applyObjectTransform, disposeObject3D } from './sceneObjec
 import { createSample } from './samples';
 import { findHiddenMeshes } from './hiddenParts';
 import { PressDriver } from './press';
+import { PartMaterialDriver } from './partMaterials';
 import { SceneBlend, transitionInto } from './transition';
 import type { Stage } from './stage';
 import type { PostFX } from './postfx';
@@ -165,6 +166,8 @@ export class Engine {
   stats = { renders: 0, cpuMs: 0, uploads: 0, visibleSurfaces: 0, totalSurfaces: 0, calls: 0, triangles: 0 };
 
   private press = new PressDriver();
+  /** Materials of the model's own parts (doc.materials). */
+  readonly partMaterials = new PartMaterialDriver();
 
   /** Don't draw internal parts (no rendering, no shadow casting). */
   hideInternal = true;
@@ -220,6 +223,8 @@ export class Engine {
       e.hidden = hidden;
       changed = true;
     }
+    // Detection swaps materials while it draws: make sure part materials are back on.
+    this.partMaterials.reassert();
     if (changed) {
       this.applyInternalVisibility();
       this.emit();
@@ -542,8 +547,14 @@ export class Engine {
     entry.visual.dispose();
   }
 
+  /** Puts the project's part materials on the meshes (cheap when nothing changed). */
+  syncMaterials(doc: Doc) {
+    if (this.partMaterials.sync(doc.materials, this.modelVersion, (p) => this.meshOf(p), () => this.meshes)) this.invalidate();
+  }
+
   syncSurfaces(doc: Doc) {
     this.invalidate();
+    this.syncMaterials(doc);
     const reader = audioReader(doc);
     if (reader !== this.media.audio) {
       this.media.audio = reader;
@@ -894,6 +905,8 @@ export class Engine {
       // that holds still (a lid that stays open) doesn't redraw the shadow every frame.
       if (clip && e.model) clipPose = mix32(clipPose, clipPoseKey(e.model, clip));
     }
+    // Keyframed part materials (nothing to do for static ones).
+    if (this.partMaterials.animated) this.partMaterials.applyTime(t);
     // Physical button presses move parts of the model.
     this.press.apply(
       doc.surfaces.filter((s) => s.tracks.press?.length).map((s) => ({ surface: s, overlays: this.surfaceOverlays(s.id) })),

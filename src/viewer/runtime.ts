@@ -21,6 +21,7 @@ import { ensureFonts } from '../content/fonts';
 import { audioReader } from '../core/audio';
 import { SoundtrackPlayer, soundtrackSource } from '../audio/player';
 import { clipPoseKey } from '../three/clipPose';
+import { isAnimated, materialAt } from '../core/materials';
 
 function base64ToBuffer(b64: string): ArrayBuffer {
   const bin = atob(b64.trim());
@@ -260,6 +261,15 @@ export async function mount(canvas: HTMLCanvasElement) {
   const pressEntries = doc.surfaces
     .filter((s) => s.tracks.press?.length)
     .map((s) => ({ surface: s, overlays: (overlayMeshes.get(s.id) ?? []).map((p) => p.mesh as THREE.Mesh) }));
+  // Keyframed part materials: the file carries their id on each mesh (glTF extras).
+  const animatedMaterials = (doc.materials ?? []).filter(isAnimated).map((m) => {
+    const mats = new Set<THREE.MeshStandardMaterial>();
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh && mesh.userData?.partMaterial === m.id) for (const x of [mesh.material].flat()) mats.add(x as THREE.MeshStandardMaterial);
+    });
+    return { m, mats: [...mats] };
+  }).filter((x) => x.mats.length);
   const timer = new THREE.Timer();
   // Orbiting (and the damping after it) renders at 60 fps; playback at the project frame rate.
   let interactingUntil = 0;
@@ -306,6 +316,15 @@ export async function mount(canvas: HTMLCanvasElement) {
       objectKey += `|${w}`;
     }
     if (pressEntries.length) press.apply(pressEntries, time);
+    for (const { m, mats } of animatedMaterials) {
+      const v = materialAt(m, time);
+      for (const mat of mats) {
+        mat.color.set(v.color);
+        mat.metalness = v.metalness;
+        mat.roughness = v.roughness;
+        mat.opacity = v.opacity;
+      }
+    }
     const key = `${pivot.rotation.y}|${mixer && clip ? clipPoseKey(root, clip) : 0}|${press.key}|${objectKey}`;
     if (key !== shadowKey) {
       shadowKey = key;

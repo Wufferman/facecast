@@ -7,15 +7,24 @@ import { collectMeshes } from './meshes';
 /** Transform tracks of a scene object. */
 export const OBJECT_TRACKS = ['px', 'py', 'pz', 'rx', 'ry', 'rz', 'scale', 'visible'] as const;
 
+/**
+ * The file's own material of a mesh that wears a part material (see PartMaterialDriver), so
+ * it can be put back and disposed with the model.
+ */
+export const originalMaterials = new WeakMap<THREE.Mesh, THREE.Material | THREE.Material[]>();
+
 export function disposeObject3D(o: THREE.Object3D) {
   o.traverse((c) => {
     const m = c as THREE.Mesh;
     if (m.isMesh) {
       if (m.geometry?.boundsTree) m.geometry.disposeBoundsTree?.();
       m.geometry?.dispose();
-      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      const own = originalMaterials.get(m);
+      originalMaterials.delete(m);
+      const mats = [...(Array.isArray(m.material) ? m.material : [m.material]), ...(own ? (Array.isArray(own) ? own : [own]) : [])];
       for (const mat of mats) {
-        if (!mat) continue;
+        // Part materials are shared by several meshes and owned by their driver.
+        if (!mat || mat.userData.facecastShared) continue;
         for (const v of Object.values(mat)) if (v instanceof THREE.Texture) v.dispose();
         mat.dispose();
       }
