@@ -1,0 +1,123 @@
+import { describe, expect, it } from 'vitest';
+import { applySetup, docToSetup, type ApplyContext } from '../src/core/setup';
+import { mergeNamed, preparePatch } from '../src/core/setupMerge';
+import { emptyDoc } from '../src/core/docDefaults';
+import { EASES, ease } from '../src/core/easing';
+import { evaluateCamera, evaluateTrack, interpolatePose } from '../src/core/timeline';
+import type { Doc } from '../src/types';
+
+const ctx: ApplyContext = {
+  resolveTarget: (t) => (t.mesh === 'Logo' ? [{ meshKey: 4, triangles: [0, 1] }] : `no mesh named "${t.mesh}"`),
+};
+
+function doc(): Doc {
+  const d = emptyDoc();
+  d.model = { kind: 'sample', id: 'handheld' };
+  d.objects = [{ id: 'main', name: 'Phone', source: { kind: 'sample', id: 'handheld' }, position: [0, 0, 0], rotation: [0, 0, 0], scale: 1, parent: null, visible: true, upAxis: 'y', tracks: {} }];
+  d.shots = [
+    { id: 'c1', name: 'Wide', position: [0, 1, 4], target: [0, 0.5, 0], fov: 30 },
+    { id: 'c2', name: 'Close', position: [0, 0.6, 1.5], target: [0, 0.5, 0], fov: 25 },
+  ];
+  d.cameraKeys = [
+    { id: 'k1', t: 0, shotId: 'c1', ease: 'easeInOut' },
+    { id: 'k2', t: 2, shotId: 'c2', ease: 'easeInOut' },
+    { id: 'k3', t: 4, shotId: 'c1', ease: 'easeInOut' },
+  ];
+  return d;
+}
+
+/** A patch applied the way the apply_setup command does it. */
+function applyPatch(d: Doc, patch: Record<string, unknown>) {
+  const current = docToSetup(d) as unknown as Record<string, unknown>;
+  const prep = preparePatch(current, patch);
+  expect(prep.errors).toEqual([]);
+  return applySetup(d, mergeNamed(current, prep.patch) as never, ctx);
+}
+
+describe('patches', () => {
+  it('creates a new Surface with the layers given in the same patch, keyed by name or as a list', () => {
+    for (const layers of [{ Mark: { kind: 'text', params: { text: 'A' } } }, [{ name: 'Mark', kind: 'text', params: { text: 'A' } }]]) {
+      const r = applyPatch(doc(), { surfaces: { Badge: { target: { mesh: 'Logo' }, layers } } });
+      expect(r.errors).toEqual([]);
+      expect(r.doc.surfaces.find((s) => s.name === 'Badge')?.layers.map((l) => l.name)).toEqual(['Mark']);
+      expect(r.summary).toContain('New Surface "Badge" with 1 layer');
+    }
+  });
+
+  it('edits one camera key by its time and keeps the others', () => {
+    const r = applyPatch(doc(), { camera: { keys: { '2': { shot: 'Wide' }, '4': null, '5': { shot: 'Close' } } } });
+    expect(r.errors).toEqual([]);
+    const name = (id: string) => r.doc.shots.find((s) => s.id === id)?.name;
+    expect(r.doc.cameraKeys.map((k) => [k.t, name(k.shotId)])).toEqual([
+      [0, 'Wide'],
+      [2, 'Wide'],
+      [5, 'Close'],
+    ]);
+  });
+
+  it('merges camera shots given as a list by name instead of replacing them all', () => {
+    const r = applyPatch(doc(), { camera: { shots: [{ name: 'Top', position: [0, 4, 0.1], target: [0, 0, 0], fov: 40 }] } });
+    expect(r.doc.shots.map((s) => s.name)).toEqual(['Wide', 'Close', 'Top']);
+    expect(r.doc.cameraKeys).toHaveLength(3);
+  });
+
+  it('refuses a new camera key without a shot, and a key that is not a time', () => {
+    const current = docToSetup(doc()) as unknown as Record<string, unknown>;
+    expect(preparePatch(current, { camera: { keys: { '3': { ease: 'linear' } } } }).errors[0]).toMatch(/needs a "shot"/);
+    expect(preparePatch(current, { camera: { keys: { soon: { shot: 'Wide' } } } }).errors[0]).toMatch(/not a time/);
+  });
+
+  it('reports objects only when they really change', () => {
+    const d = doc();
+    d.objects[0].tracks = { px: [{ id: 'a', t: 0, v: 0, ease: 'easeInOut' }, { id: 'b', t: 1, v: 1, ease: 'easeInOut' }] };
+    const same = applySetup(d, docToSetup(d), ctx);
+    expect(same.summary.some((s) => s.startsWith('Object'))).toBe(false);
+    const moved = applyPatch(d, { objects: { Phone: { position: [1, 0, 0] } } });
+    expect(moved.summary.some((s) => s.startsWith('Object "Phone"'))).toBe(true);
+  });
+});
+
+describe('camera', () => {
+  it('cuts: cut on a key holds the key before it, then jumps', () => {
+    const r = applyPatch(doc(), { camera: { keys: { '2': { cut: true } } } });
+    expect(r.doc.cameraKeys.map((k) => k.ease)).toEqual(['step', 'easeInOut', 'easeInOut']);
+    const at = (t: number) => evaluateCamera(r.doc.cameraKeys, r.doc.shots, t)!.position;
+    at(1.99).forEach((v, i) => expect(v).toBeCloseTo([0, 1, 4][i]));
+    at(2).forEach((v, i) => expect(v).toBeCloseTo([0, 0.6, 1.5][i]));
+  });
+
+  it('rolls: shots keep their roll through setups and blend it between keys', () => {
+    const r = applyPatch(doc(), { camera: { shots: { Close: { roll: 90 } } } });
+    expect(r.doc.shots.find((s) => s.name === 'Close')?.roll).toBe(90);
+    expect(docToSetup(r.doc).camera!.shots!.find((s) => s.name === 'Close')?.roll).toBe(90);
+    expect(docToSetup(r.doc).camera!.shots!.find((s) => s.name === 'Wide')?.roll).toBeUndefined();
+    expect(evaluateCamera(r.doc.cameraKeys, r.doc.shots, 2)!.roll).toBe(90);
+    const a = { position: [0, 0, 2] as [number, number, number], target: [0, 0, 0] as [number, number, number], fov: 30 };
+    expect(interpolatePose(a, { ...a, roll: 90 }, 0.5).roll).toBeCloseTo(45);
+    expect(interpolatePose(a, a, 0.5).roll).toBeUndefined();
+  });
+});
+
+describe('eases and stage', () => {
+  it('overshooting eases start at 0, end at 1, and colours stay between their keys', () => {
+    for (const e of EASES) {
+      expect(ease(e, 0)).toBeCloseTo(0);
+      expect(ease(e, 1)).toBeCloseTo(1);
+    }
+    expect(Math.max(...[0.3, 0.5, 0.7].map((x) => ease('backOut', x)))).toBeGreaterThan(1);
+    expect(Math.max(...Array.from({ length: 50 }, (_, i) => ease('bounceOut', i / 49)))).toBeLessThanOrEqual(1);
+    const keys = [
+      { id: 'a', t: 0, v: '#000000', ease: 'backOut' as const },
+      { id: 'b', t: 1, v: '#808080', ease: 'linear' as const },
+    ];
+    expect(evaluateTrack(keys, 0.5)).toBe('#808080');
+  });
+
+  it('takes a tone mapping, and refuses unknown ones', () => {
+    const r = applyPatch(doc(), { scene: { toneMapping: 'none' } });
+    expect(r.doc.scene.toneMapping).toBe('none');
+    const bad = applyPatch(doc(), { scene: { toneMapping: 'filmic' } });
+    expect(bad.doc.scene.toneMapping).toBe('aces');
+    expect(bad.warnings[0]).toMatch(/not one of aces, agx, neutral, none/);
+  });
+});

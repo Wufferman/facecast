@@ -4,11 +4,13 @@
  * undo step and is saved like any edit.
  */
 import * as A from '../actions';
-import { useDoc, undo, redo, newUndoStep } from '../state/store';
+import { useDoc, undo, redo, newUndoStep, undoGroup } from '../state/store';
 import { useUI } from '../state/ui';
 import { usePlayhead } from '../state/playhead';
 import { engine } from '../three/engine';
 import { objectTransformAt } from '../three/sceneObject';
+import * as THREE from 'three';
+import type { CameraPose } from '../core/timeline';
 import type { SampleId } from '../types';
 import type { CameraMoveKind } from '../core/cameraMoves';
 import type { InsertDirection, InsertStyle } from '../core/insertion';
@@ -18,7 +20,7 @@ import { beginCommand, commandLabel, endCommand } from './activity';
 import { freezeView } from '../three/viewFreeze';
 import { useAgent } from './bridge';
 import { MCP_SERVER_VERSION, isNewer } from './version';
-import { asAuthor, authorLabel, commitPending, restoreVersion, revertChange, useHistory } from '../state/history';
+import { asAuthor, authorLabel, commitPending, holdHistory, restoreVersion, revertChange, useHistory } from '../state/history';
 
 type Params = Record<string, unknown>;
 /** Reports progress of a long command to the agent (done of total, optional message). */
@@ -127,10 +129,77 @@ let readCount = 0;
 /** Model parts key at the agent's last read: the parts table is resent only when it changed. */
 let readPartsKey = '';
 
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+
+/**
+ * A camera for one look that changes nothing (render_frame, inspect): an explicit pose, or
+ * `frame` to fit named objects and Surfaces (as they are at time t) from a direction.
+ * "timeline" / "view" / undefined give null (the usual cameras).
+ */
+function lookPose(cam: unknown, t: number, aspect: number): CameraPose | null {
+  if (!cam || typeof cam !== 'object' || Array.isArray(cam)) return null;
+  const c = cam as Record<string, unknown>;
+  const v3 = (v: unknown) => (Array.isArray(v) && v.length === 3 && v.every((x) => typeof x === 'number' && Number.isFinite(x)) ? (v as [number, number, number]) : null);
+  const fov = Math.min(90, Math.max(5, n(c.fov, engine.currentPose().fov)));
+  const roll = Math.min(180, Math.max(-180, n(c.roll, 0)));
+  if (c.frame !== undefined) {
+    const doc = useDoc.getState().doc;
+    const names = (Array.isArray(c.frame) ? c.frame : [c.frame]).map(String);
+    engine.applyTime(doc, t, { playing: false, followCamera: false });
+    const box = new THREE.Box3();
+    for (const name of names) {
+      const key = name.toLowerCase();
+      const o = doc.objects.find((x) => x.name.toLowerCase() === key);
+      const s = doc.surfaces.find((x) => x.name.toLowerCase() === key);
+      const root = o && engine.objects.get(o.id)?.root;
+      if (root) box.expandByObject(root);
+      else if (s) for (const m of engine.surfaceOverlays(s.id)) box.expandByObject(m);
+      else throw new Error(`Nothing named "${name}" to frame. Objects: ${doc.objects.map((x) => x.name).join(', ')}. Surfaces: ${doc.surfaces.map((x) => x.name).join(', ')}.`);
+    }
+    if (box.isEmpty()) throw new Error(`${names.join(', ')}: nothing loaded to frame yet.`);
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    const dir = new THREE.Vector3(...(v3(c.from) ?? [0.4, 0.42, 1]));
+    if (dir.lengthSq() < 1e-9) dir.set(0, 0, 1);
+    dir.normalize();
+    // Fit the bounding sphere in the narrower of the two directions, plus padding.
+    const vHalf = (fov / 2) * (Math.PI / 180);
+    const hHalf = Math.atan(Math.tan(vHalf) * aspect);
+    const dist = (Math.max(0.01, sphere.radius) * (1 + Math.min(2, Math.max(-0.5, n(c.padding, 0.1))))) / Math.sin(Math.min(vHalf, hHalf));
+    const p = sphere.center.clone().addScaledVector(dir, dist);
+    return { position: [r3(p.x), r3(p.y), r3(p.z)], target: [r3(sphere.center.x), r3(sphere.center.y), r3(sphere.center.z)], fov: r3(fov), ...(roll ? { roll } : {}) };
+  }
+  const position = v3(c.position);
+  const target = v3(c.target);
+  if (!position || !target) throw new Error('camera: give "timeline", "view", { "position": [x,y,z], "target": [x,y,z], "fov", "roll" } or { "frame": ["<object or Surface>"], "from": [x,y,z], "padding" }.');
+  return { position, target, fov, ...(roll ? { roll } : {}) };
+}
+
+/**
+ * get_scene's filters for big projects: `surfaces` (names) keeps only those Surfaces,
+ * `layers: false` lists each Surface's layers by name only. The version still covers the
+ * whole project, so a later `since` read works as usual.
+ */
+function narrowSetup(setup: Record<string, unknown>, p: Params): Record<string, unknown> {
+  const pick = Array.isArray(p.surfaces) ? new Set(p.surfaces.map((x) => String(x).toLowerCase())) : null;
+  if (!pick && p.layers !== false) return setup;
+  let surfaces = (Array.isArray(setup.surfaces) ? setup.surfaces : []) as Record<string, unknown>[];
+  const out: Record<string, unknown> = { ...setup };
+  if (pick) {
+    const missing = [...pick].filter((x) => !surfaces.some((s) => String(s.name).toLowerCase() === x));
+    if (missing.length) throw new Error(`No surface named ${missing.map((x) => `"${x}"`).join(', ')}. Surfaces: ${surfaces.map((s) => s.name).join(', ')}`);
+    const others = surfaces.filter((s) => !pick.has(String(s.name).toLowerCase())).map((s) => s.name);
+    surfaces = surfaces.filter((s) => pick.has(String(s.name).toLowerCase()));
+    if (others.length) out.other_surfaces = others;
+  }
+  if (p.layers === false) surfaces = surfaces.map((s) => ({ ...s, layers: ((s.layers ?? []) as Record<string, unknown>[]).map((l) => `${String(l.name)} (${String(l.kind)})`) }));
+  out.surfaces = surfaces;
+  return out;
+}
+
 const toSetup = async (doc: Doc) => (await import('../core/setup')).docToSetup(doc) as unknown as Record<string, unknown>;
 
 /** inspect's measurements at each time, posed exactly as a render would be. */
-async function measure(times: number[], surfaces: string[], aspect: number, followCamera: boolean, progress?: Progress) {
+async function measure(times: number[], surfaces: string[], aspect: number, followCamera: boolean, progress?: Progress, pose?: CameraPose | null) {
   const { renderFrames } = await import('../export/render');
   const { inspectMoment } = await import('./inspect');
   const doc = useDoc.getState().doc;
@@ -146,6 +215,7 @@ async function measure(times: number[], surfaces: string[], aspect: number, foll
       frames: times.length,
       times,
       followCamera,
+      ...(pose ? { pose } : {}),
       onProgress: times.length > 1 ? (d, total) => progress?.(d, total, `moment ${d} of ${total}`) : undefined,
     },
     (_canvas, _i, t) => {
@@ -154,6 +224,9 @@ async function measure(times: number[], surfaces: string[], aspect: number, foll
   );
   return moments;
 }
+
+/** Warnings apply_setup's check has already reported to the agent. */
+const reported = new Set<string>();
 
 /**
  * After an edit: the problems inspect finds on the Surfaces it touched, at a moment their
@@ -172,7 +245,15 @@ async function checkEdit(before: Doc, after: Doc): Promise<string | null> {
   const t = Math.min(d, Math.max(0, ...changed.map(settleAt)) + 0.05);
   const moments = await measure([t], touched.map((s) => s.name), 16 / 9, true);
   const w = moments[0].warnings;
-  return w.length ? `at ${Math.round(t * 100) / 100} s: ${w.join('; ')}` : `no problems found at ${Math.round(t * 100) / 100} s`;
+  const at = `at ${Math.round(t * 100) / 100} s`;
+  if (!w.length) return `no problems found ${at}`;
+  // Problems this check already reported are only counted: the same warnings on every edit
+  // cost tokens and hide the new one.
+  const fresh = w.filter((x) => !reported.has(x));
+  for (const x of fresh) reported.add(x);
+  const old = w.length - fresh.length;
+  const again = old ? `${old} problem${old === 1 ? '' : 's'} reported before, still there` : '';
+  return fresh.length ? `${at}: ${fresh.join('; ')}${again ? ` (+ ${again})` : ''}` : `${at}: no new problems (${again})`;
 }
 
 /** One Surface's content, flat and head-on (what is drawn on it, not the 3D view). */
@@ -203,6 +284,51 @@ async function renderSurface(p: Params): Promise<Out> {
   const img = await encodeImage(out, p.format === 'png');
   return { result: { image: img.data, mime: img.mime, message: `"${s.name}" at ${t.toFixed(2)} s, flat, ${w}×${h}` }, note: `${s.name} flat` };
 }
+
+/** A 3D file the agent imported, placed as asked in the same call (name, position, scale…). */
+function placeObject(id: string, p: Params): string {
+  const v3 = (v: unknown) => (Array.isArray(v) && v.length === 3 && v.every((x) => typeof x === 'number' && Number.isFinite(x)) ? (v as [number, number, number]) : null);
+  const doc = useDoc.getState().doc;
+  const parent = typeof p.parent === 'string' && p.parent ? objectByName(p.parent).id : undefined;
+  const wanted = typeof p.object === 'string' ? p.object.trim().slice(0, 80) : '';
+  if (wanted && doc.objects.some((o) => o.id !== id && o.name.toLowerCase() === wanted.toLowerCase())) throw new Error(`An object is already named "${wanted}".`);
+  useDoc.getState().mutate((d) => {
+    const o = d.objects.find((x) => x.id === id);
+    if (!o) return;
+    if (wanted) o.name = wanted;
+    const pos = v3(p.position);
+    const rot = v3(p.rotation);
+    if (pos) o.position = pos;
+    if (rot) o.rotation = rot;
+    if (typeof p.scale === 'number' && p.scale > 0) o.scale = Math.min(100, Math.max(0.01, p.scale));
+    if (typeof p.visible === 'boolean') o.visible = p.visible;
+    if (parent !== undefined) o.parent = parent;
+  });
+  return useDoc.getState().doc.objects.find((x) => x.id === id)?.name ?? '';
+}
+
+/** An image, video, GIF, Lottie or SVG put on a named Surface: a new layer, or the media of an existing one swapped. */
+function mediaToSurface(file: File, kind: Parameters<typeof A.addMediaLayer>[1], surface: string, layer: string): string {
+  const doc = useDoc.getState().doc;
+  const s = doc.surfaces.find((x) => x.name.toLowerCase() === surface.toLowerCase());
+  if (!s) throw new Error(`No surface named "${surface}". Surfaces: ${doc.surfaces.map((x) => x.name).join(', ')}`);
+  const existing = layer ? s.layers.find((l) => l.name.toLowerCase() === layer.toLowerCase()) : undefined;
+  if (existing && existing.kind !== kind) throw new Error(`Layer "${existing.name}" on "${s.name}" is a ${existing.kind} layer; ${file.name} needs a ${kind} layer. Pick another layer name.`);
+  const ui = useUI.getState();
+  if (existing) {
+    const id = A.replaceLayerMedia(s.id, existing.id, file);
+    ui.selectSurface(s.id, id);
+    return existing.name;
+  }
+  ui.selectSurface(s.id, null);
+  A.addMediaLayer(file, kind);
+  const id = useUI.getState().selectedLayerId;
+  if (layer && id) useDoc.getState().updateSurface(s.id, (x) => void (x.layers.find((l) => l.id === id)!.name = layer.slice(0, 80)));
+  return useDoc.getState().doc.surfaces.find((x) => x.id === s.id)?.layers.find((l) => l.id === id)?.name ?? '';
+}
+
+/** The project when an atomic batch began (to roll back to). */
+let groupStart: Doc | null = null;
 
 const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>> = {
   async get_scene(p) {
@@ -244,7 +370,7 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
       } else {
         if (typeof p.since === 'string' && p.since) result.since_unknown = `"${p.since}" is not your latest read (or the editor restarted): here is the whole project.`;
         // Values at their defaults are left out: about half the tokens on layered projects.
-        result.setup = compactSetup(full);
+        result.setup = narrowSetup(compactSetup(full) as unknown as Record<string, unknown>, p);
       }
       agentFull = full as unknown as Record<string, unknown>;
       agentView = compactSetup(full) as unknown as Record<string, unknown>;
@@ -349,6 +475,7 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     const transparent = !!p.transparent;
     const png = transparent || p.format === 'png';
     await settle(times[0]);
+    const pose = lookPose(p.camera, times[0], width / height);
     const cols = sheet ? Math.min(4, Math.ceil(Math.sqrt(times.length))) : 1;
     const rows = Math.ceil(times.length / cols);
     const out = document.createElement('canvas');
@@ -369,6 +496,7 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
         times,
         transparent,
         followCamera: p.camera !== 'view',
+        ...(pose ? { pose } : {}),
         onProgress: sheet ? (d, total) => progress?.(d, total, `frame ${d} of ${total}`) : undefined,
       },
       (canvas, i, t) => {
@@ -399,9 +527,12 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
         height,
         cols,
         rows,
-        message: sheet
-          ? `${times.length} frames (${cols}×${rows} grid, left to right): ${times.map((t) => `${t.toFixed(2)} s`).join(', ')}`
-          : `t = ${times[0].toFixed(2)} s, ${width}×${height}`,
+        message:
+          (sheet
+            ? `${times.length} frames (${cols}×${rows} grid, left to right): ${times.map((t) => `${t.toFixed(2)} s`).join(', ')}`
+            : `t = ${times[0].toFixed(2)} s, ${width}×${height}`) +
+          // The pose it looked from, ready to keep as a camera shot.
+          (pose ? `; camera ${JSON.stringify(pose)}` : ''),
       },
       note: sheet ? `${times.length} frames` : `${width}×${height} at ${times[0].toFixed(2)} s`,
     };
@@ -417,8 +548,10 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     if (unknown.length) throw new Error(`No surface named ${unknown.map((s) => `"${s}"`).join(', ')}. Surfaces: ${doc.surfaces.map((s) => s.name).join(', ')}`);
     const { formatInspection } = await import('./inspect');
     const aspect = Math.min(4, Math.max(0.25, n(p.aspect, 16 / 9)));
-    const moments = await measure(times, surfaces, aspect, p.camera !== 'view', progress);
-    return { result: { message: formatInspection(moments, aspect) }, note: times.length > 1 ? `${times.length} moments` : `at ${times[0].toFixed(2)} s` };
+    await settle(times[0]);
+    const pose = lookPose(p.camera, times[0], aspect);
+    const moments = await measure(times, surfaces, aspect, p.camera !== 'view', progress, pose);
+    return { result: { message: (pose ? `Camera ${JSON.stringify(pose)}\n` : '') + formatInspection(moments, aspect) }, note: times.length > 1 ? `${times.length} moments` : `at ${times[0].toFixed(2)} s` };
   },
 
   async export_media(p, progress) {
@@ -554,13 +687,21 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     progress?.(0, undefined, `opening ${name}`);
     const file = new File([bytes as BlobPart], name);
     const { formatFromName } = await import('../three/loaders');
+    const { isFontFile } = await import('../content/fonts');
     const is3d = !!formatFromName(name);
     const hasModel = useDoc.getState().doc.objects.length > 0;
-    if (is3d && hasModel && p.mode !== 'replace') A.addObjectFile(file);
+    const extra: Record<string, unknown> = {};
+    const mediaKind = A.mediaKindFromName(name);
+    if (is3d && hasModel && p.mode !== 'replace') {
+      const id = A.addObjectFile(file);
+      if (id) extra.object = placeObject(id, p);
+    } else if (mediaKind && typeof p.surface === 'string') extra.layer = mediaToSurface(file, mediaKind, p.surface, typeof p.layer === 'string' ? p.layer : '');
+    else if (isFontFile(name)) extra.font = A.addFont(file);
     else await A.openFile(file);
     await objectsLoaded(120_000);
     const doc = useDoc.getState().doc;
-    return { result: { opened: name, objects: doc.objects.map((o) => o.name), soundtrack: doc.audio?.name ?? null, surfaces: doc.surfaces.map((s) => s.name) }, note: name };
+    if (typeof extra.font === 'string') extra.use = `"font": ${JSON.stringify(extra.font)} on text, label or UI mock layers`;
+    return { result: { opened: name, ...extra, objects: doc.objects.map((o) => o.name), soundtrack: doc.audio?.name ?? null, surfaces: doc.surfaces.map((s) => s.name) }, note: name };
   },
 
   async save_project(p) {
@@ -577,6 +718,30 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     const { exportHtmlViewer } = await import('../export/html');
     const blob = await exportHtmlViewer({ autoplay: p.autoplay !== false, controls: p.controls !== false, branding: true });
     return { result: { html: await blob.text() }, note: `${(blob.size / 1024).toFixed(0)} kB` };
+  },
+
+  /**
+   * An atomic batch (the server's batch with atomic: true): begin, then end (one undo step and
+   * one history entry for everything in between) or rollback (back to how it was at begin).
+   */
+  async undo_group(p) {
+    if (p.phase === 'begin') {
+      groupStart = useDoc.getState().doc;
+      undoGroup(true);
+      holdHistory({ kind: 'agent', name: typeof p.label === 'string' && p.label ? p.label.slice(0, 80) : 'Batch' });
+      return { result: { ok: true } };
+    }
+    let rolledBack = false;
+    if (p.phase === 'rollback' && groupStart && useDoc.getState().doc !== groupStart) {
+      useDoc.getState().replace(groupStart);
+      rolledBack = true;
+    }
+    const changed = undoGroup(false);
+    // The undo step recorded at the first change is the state just restored: drop it.
+    if (rolledBack && changed) useDoc.temporal.setState((t) => ({ pastStates: t.pastStates.slice(0, -1) }));
+    holdHistory(null);
+    groupStart = null;
+    return { result: { ok: true, rolled_back: rolledBack } };
   },
 
   async undo(p) {
@@ -637,6 +802,8 @@ export async function runAgentCommand(method: string, params: Params, progress?:
     viewHandled = false;
     // Each command is its own undo step, never merged into an edit made just before it.
     newUndoStep();
+    // Edits land at the playhead (keys, poses): it must not move while the agent works.
+    if (MUTATING.has(method) && usePlayhead.getState().playing) usePlayhead.setState({ playing: false });
     // Commands that seek the playhead or swap the project would show in-between frames: the
     // viewport shows the last frame until the result is ready, then cross-fades to it.
     const release = MUTATING.has(method) && !params.dry_run ? freezeView() : () => undefined;

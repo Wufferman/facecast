@@ -2,6 +2,14 @@ import * as THREE from 'three';
 import { BloomEffect, EffectComposer, EffectPass, RenderPass, ToneMappingEffect, ToneMappingMode } from 'postprocessing';
 import type { SceneSettings } from '../types';
 
+/** The project's tone mapping: 'none' (linear) keeps colours as given. */
+export const TONE_MODE: Record<NonNullable<SceneSettings['toneMapping']>, ToneMappingMode> = {
+  aces: ToneMappingMode.ACES_FILMIC,
+  agx: ToneMappingMode.AGX,
+  neutral: ToneMappingMode.NEUTRAL,
+  none: ToneMappingMode.LINEAR,
+};
+
 const THREE_TONE: Partial<Record<ToneMappingMode, THREE.ToneMapping>> = {
   [ToneMappingMode.LINEAR]: THREE.LinearToneMapping,
   [ToneMappingMode.REINHARD]: THREE.ReinhardToneMapping,
@@ -63,6 +71,7 @@ export class PostFX {
     this.updatePasses();
     // ToneMappingEffect reads exposure from the renderer.
     this.renderer.toneMappingExposure = s.exposure;
+    this.setToneMode(TONE_MODE[s.toneMapping ?? 'aces']);
   }
 
   setToneMode(mode: ToneMappingMode) {

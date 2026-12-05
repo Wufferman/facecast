@@ -1744,3 +1744,80 @@ test('edits explain mistakes and check themselves; screens render flat', async (
   expect(r.ref).toContain('More with topics');
   expect(errors).toEqual([]);
 });
+
+test('agent shortcuts: new Surfaces with layers, one-off cameras, roll, atomic batches, placed imports', async ({ page, baseURL }) => {
+  const errors = await openApp(page);
+  const mcp = startMcp(baseURL!, undefined, undefined, 47627);
+  const json = (r: any) => JSON.parse(r.content[0].text);
+  try {
+    await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    const link = /(http\S+#agent=\d+:\S+)/.exec((await mcp.tool('open_editor', { launch: false, wait_seconds: 0.2 })).content[0].text)![1];
+    await page.goto(link);
+    await expect(page.getByTestId('agent-open')).toContainText('Agent connected');
+    await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+    const doc = () => page.evaluate(() => (window as any).__facecast.doc());
+
+    const scene = json(await mcp.tool('get_scene'));
+    const mesh = 'Front';
+    const first = scene.setup.surfaces[0].name;
+
+    // A new Surface keeps the layers sent with it (keyed by name, in a patch).
+    const made = json(await mcp.tool('apply_setup', { setup: { surfaces: { Badge: { target: { mesh }, layers: { Mark: { kind: 'text', params: { text: 'Hi' } } } } } } }));
+    expect(made.summary).toContain('New Surface "Badge" with 1 layer');
+
+    // get_scene narrowed to one Surface, layers by name only.
+    const narrow = json(await mcp.tool('get_scene', { surfaces: ['Badge'], layers: false, parts: false }));
+    expect(narrow.setup.surfaces).toEqual([expect.objectContaining({ name: 'Badge', layers: ['Mark (text)'] })]);
+    expect(narrow.setup.other_surfaces).toContain(first);
+
+    // Looking from a one-off camera changes no camera keys; framing returns the pose it used.
+    const keysBefore = (await doc()).cameraKeys.length;
+    const framed = await mcp.tool('render_frame', { camera: { frame: ['Badge'], from: [0, 0, 1] }, width: 320, height: 180 });
+    expect(framed.content[0].type).toBe('image');
+    const pose = JSON.parse(/camera (\{.*\})/.exec(framed.content[1].text)![1]);
+    expect(pose.position).toHaveLength(3);
+    const looked = (await mcp.tool('inspect', { camera: pose })).content[0].text;
+    expect(looked).toMatch(/^Camera \{/);
+    expect((await doc()).cameraKeys.length).toBe(keysBefore);
+
+    // Roll: a shot turned 90° clockwise puts what is above the target on the right of the picture.
+    await mcp.tool('apply_setup', { setup: { camera: { shots: { Rolled: { position: [0, 0.5, 4], target: [0, 0.5, 0], fov: 30, roll: 90 } }, keys: [{ t: 0, shot: 'Rolled' }] } } });
+    await mcp.tool('set_playhead', { time: 0.1 });
+    await page.waitForFunction(() => (window as any).__facecast.engine.camera.userData.roll === 90);
+    const above = await page.evaluate(() => {
+      const { engine } = (window as any).__facecast;
+      const p = engine.camera.position.clone().set(0, 1.5, 0).project(engine.camera);
+      return [p.x, p.y];
+    });
+    expect(above[0]).toBeGreaterThan(0.2);
+    expect(Math.abs(above[1])).toBeLessThan(0.1);
+
+    // Atomic batch: a failing step undoes the steps before it.
+    const color = (await doc()).scene.color;
+    const failed = await mcp.tool('batch', { atomic: true, steps: [{ tool: 'apply_setup', arguments: { setup: { scene: { color: '#ff0000' } } } }, { tool: 'apply_setup', arguments: { setup: { surfaces: { Nope: { visible: false } } } } }] });
+    expect(failed.isError).toBe(true);
+    expect(failed.content.map((c: any) => c.text).join('\n')).toContain('Rolled back');
+    expect((await doc()).scene.color).toBe(color);
+    // …and a successful one is a single undo step.
+    const ok = await mcp.tool('batch', { atomic: true, steps: [{ tool: 'apply_setup', arguments: { setup: { scene: { color: '#00ff00' } } } }, { tool: 'apply_setup', arguments: { setup: { timeline: { duration: 9 } } } }] });
+    expect(ok.isError).toBeFalsy();
+    expect((await doc()).timeline.duration).toBe(9);
+    await mcp.tool('undo');
+    const undone = await doc();
+    expect([undone.scene.color, undone.timeline.duration]).toEqual([color, scene.setup.timeline?.duration ?? 6]);
+
+    // Media onto a named Surface and layer; a 3D file placed and named in the same call.
+    const svg = fileURLToPath(new URL('../public/favicon.svg', import.meta.url));
+    const media = json(await mcp.tool('import_file', { path: svg, surface: 'Badge', layer: 'Logo' }));
+    expect(media.layer).toBe('Logo');
+    expect((await doc()).surfaces.find((s: any) => s.name === 'Badge').layers.map((l: any) => l.name)).toEqual(['Mark', 'Logo']);
+    const glb = fileURLToPath(new URL('../public/samples/handheld-draco.glb', import.meta.url));
+    const placed = json(await mcp.tool('import_file', { path: glb, object: 'Twin', position: [3, 0, -1], scale: 0.5 }));
+    expect(placed.object).toBe('Twin');
+    const twin = (await doc()).objects.find((o: any) => o.name === 'Twin');
+    expect([twin.position, twin.scale]).toEqual([[3, 0, -1], 0.5]);
+    expect(errors).toEqual([]);
+  } finally {
+    await mcp.stop();
+  }
+});

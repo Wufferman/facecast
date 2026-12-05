@@ -29,7 +29,7 @@ import dgram from 'node:dgram';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
-const VERSION = '0.8.1';
+const VERSION = '0.9.0';
 /** What this server can do beyond the basic bridge; the editor says what it can do in /hello. */
 const FEATURES = ['blobs', 'progress', 'catalog', 'share'];
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -1011,6 +1011,17 @@ const DEFAULT_TOOLS = [
         "since": {
           "type": "string",
           "description": "The version of your last get_scene: return only the changes since then."
+        },
+        "surfaces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Only these Surfaces in the setup (big projects)"
+        },
+        "layers": {
+          "type": "boolean",
+          "description": "false: layers by name and kind only"
         }
       }
     },
@@ -1117,10 +1128,18 @@ const DEFAULT_TOOLS = [
           "description": "Frame width / height (default 16/9)"
         },
         "camera": {
-          "type": "string",
-          "enum": [
-            "timeline",
-            "view"
+          "description": "\"timeline\" (default), \"view\" (the editor's view), a pose {position, target, fov, roll} or {frame: [object or Surface names], from: [x,y,z] direction, padding}: looks from there without changing the timeline; the pose used is returned (keep it as a shot)",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "timeline",
+                "view"
+              ]
+            },
+            {
+              "type": "object"
+            }
           ]
         }
       }
@@ -1138,7 +1157,7 @@ const DEFAULT_TOOLS = [
   },
   {
     "name": "render_frame",
-    "description": "Renders the scene exactly as an export would (after waiting for models, fonts and media) and returns the image, so you can judge how it looks. For positions, sizes, overlaps, cut-off or hidden content and motion, inspect is cheaper and more exact. Default 960×540 JPEG at the playhead. times: up to 16 times rendered into one labelled contact sheet (cells default 480×270) — the fastest way to check an animation. camera \"view\" renders from the editor's current view instead of the timeline camera. format \"png\" for lossless; transparent implies png.",
+    "description": "Renders the scene exactly as an export would (after waiting for models, fonts and media) and returns the image, so you can judge how it looks. For positions, sizes, overlaps, cut-off or hidden content and motion, inspect is cheaper and more exact. Default 960×540 JPEG at the playhead. times: up to 16 times rendered into one labelled contact sheet (cells default 480×270) — the fastest way to check an animation. camera: \"view\" for the editor's view, a pose, or {frame: [names]} to fit them, without touching the timeline. format \"png\" for lossless; transparent implies png.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1168,10 +1187,18 @@ const DEFAULT_TOOLS = [
           ]
         },
         "camera": {
-          "type": "string",
-          "enum": [
-            "timeline",
-            "view"
+          "description": "\"timeline\" (default), \"view\" (the editor's view), a pose {position, target, fov, roll} or {frame: [object or Surface names], from: [x,y,z] direction, padding}: looks from there without changing the timeline; the pose used is returned (keep it as a shot)",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "timeline",
+                "view"
+              ]
+            },
+            {
+              "type": "object"
+            }
           ]
         },
         "transparent": {
@@ -1471,7 +1498,7 @@ const DEFAULT_TOOLS = [
   },
   {
     "name": "import_file",
-    "description": "Reads a local file and opens it in the editor: 3D models (glb, gltf, obj, stl, step) are added as another object (mode \"replace\" makes it the only model), audio becomes the soundtrack, images/video/GIF/Lottie become a layer on the selected surface, fonts and HDR environments are added, .facecast opens the project.",
+    "description": "Reads a local file and opens it in the editor: 3D models (glb, gltf, obj, stl, step) are added as another object (mode \"replace\" makes it the only model; object, position, rotation, scale, parent, visible place it in the same call), audio becomes the soundtrack, images/video/GIF/Lottie/SVG become a layer (surface + layer: on that Surface, as that layer, or swapping the media of an existing layer of that name; otherwise on the selected surface), fonts are added and their \"font\" value returned, HDR environments are added, .facecast opens the project.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1484,6 +1511,43 @@ const DEFAULT_TOOLS = [
             "add",
             "replace"
           ]
+        },
+        "surface": {
+          "type": "string",
+          "description": "Media: the Surface to put it on"
+        },
+        "layer": {
+          "type": "string",
+          "description": "Media: the layer's name (an existing one gets the new media)"
+        },
+        "object": {
+          "type": "string",
+          "description": "3D: name for the new object"
+        },
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "rotation": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "scale": {
+          "type": "number"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "visible": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -1834,7 +1898,7 @@ const OPEN_EDITOR = {
 const BATCH = {
   name: 'batch',
   description:
-    'Runs several tools in one call, in order, and returns all their results (images included): e.g. apply_setup with patch, set_object, camera_move, then render_frame with times. Stops at the first error unless continue_on_error. Saves a round trip per step. inspect: true (or inspect arguments, e.g. {"times": [0, 2, 4]}) adds measurements of the result at the end (text: placement, what is cut off, hidden or hard to read); render: true (or render_frame arguments) adds a preview image.',
+    'Runs several tools in one call, in order, and returns all their results (images included): e.g. apply_setup with patch, set_object, camera_move, then render_frame with times. Stops at the first error unless continue_on_error. Saves a round trip per step. atomic: true makes all steps one undo step and one history entry, and undoes them all if a step fails. inspect: true (or inspect arguments, e.g. {"times": [0, 2, 4]}) adds measurements of the result at the end (text: placement, what is cut off, hidden or hard to read); render: true (or render_frame arguments) adds a preview image.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -1843,20 +1907,34 @@ const BATCH = {
         items: { type: 'object', properties: { tool: { type: 'string' }, arguments: { type: 'object' } }, required: ['tool'] },
       },
       continue_on_error: { type: 'boolean' },
+      atomic: { type: 'boolean', description: 'One undo step; all or nothing' },
       inspect: { description: 'true, or inspect arguments: measurements after the steps', anyOf: [{ type: 'boolean' }, { type: 'object' }] },
       render: { description: 'true, or render_frame arguments: a preview after the steps', anyOf: [{ type: 'boolean' }, { type: 'object' }] },
     },
     required: ['steps'],
   },
-  run: async ({ steps, continue_on_error, render, inspect }) => {
+  run: async ({ steps, continue_on_error, render, inspect, atomic }) => {
     const content = [];
     let failed = 0;
+    // Editors before 0.9.0 have no undo_group: the batch then runs as separate steps.
+    let grouped = false;
+    if (atomic) {
+      try {
+        await call('undo_group', { phase: 'begin', label: `Batch: ${(steps ?? []).map((s) => s.tool).join(', ')}`.slice(0, 80) });
+        grouped = true;
+      } catch {
+        content.push({ type: 'text', text: 'atomic: this editor is too old to group steps; they run as separate undo steps.' });
+      }
+    }
     for (const [i, step] of (steps ?? []).entries()) {
       const tool = allTools().find((t) => t.name === step.tool && t.name !== 'batch');
       const head = `[${i + 1}] ${step.tool}`;
       try {
         if (!tool) throw new Error(`Unknown tool: ${step.tool}`);
         const r = await tool.run(step.arguments ?? {});
+        // A setup that was not applied (errors listed) is a failed step, not a result to build on.
+        const first = r.content?.[0]?.type === 'text' ? r.content[0].text : '';
+        if (r.isError || (step.tool === 'apply_setup' && !step.arguments?.dry_run && /^\{"applied":false/.test(first))) throw new Error(first || 'failed');
         for (const c of r.content) content.push(c.type === 'text' ? { type: 'text', text: `${head}: ${c.text}` } : c);
       } catch (e) {
         failed++;
@@ -1865,6 +1943,15 @@ const BATCH = {
           content.push({ type: 'text', text: `Stopped; ${steps.length - i - 1} step(s) not run.` });
           break;
         }
+      }
+    }
+    if (grouped) {
+      const rollback = failed > 0 && !continue_on_error;
+      try {
+        const r = await call('undo_group', { phase: rollback ? 'rollback' : 'end' });
+        if (r?.rolled_back) content.push({ type: 'text', text: 'Rolled back: the project is as it was before the batch.' });
+      } catch (e) {
+        content.push({ type: 'text', text: `atomic: could not close the group: ${e instanceof Error ? e.message : String(e)}` });
       }
     }
     // Measurements first (text), then the picture.

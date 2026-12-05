@@ -77,6 +77,15 @@ export const loadListeners = new Set<(doc: Doc, opts: LoadOptions) => void>();
 let lastSet = 0;
 /** The next change starts its own undo step (agent commands, applied AI answers), even right after another. */
 export const newUndoStep = () => void (lastSet = 0);
+/** While set, every change is part of one undo step (an agent's atomic batch). */
+let group: { started: boolean } | null = null;
+/** Starts (true) or ends (false) one undo step for all changes in between. Returns whether the group changed anything. */
+export function undoGroup(on: boolean): boolean {
+  const started = !!group?.started;
+  group = on ? { started: false } : null;
+  lastSet = 0;
+  return started;
+}
 
 export const useDoc = create<DocState>()(
   temporal(
@@ -188,7 +197,10 @@ export const useDoc = create<DocState>()(
       // Coalesce bursts (slider drags, typing) into one undo step.
       handleSet: (handleSet) => (state) => {
         const now = performance.now();
-        if (now - lastSet > 500) handleSet(state);
+        if (group) {
+          if (!group.started) handleSet(state);
+          group.started = true;
+        } else if (now - lastSet > 500) handleSet(state);
         lastSet = now;
       },
     },

@@ -28,6 +28,17 @@
           "since": {
             "type": "string",
             "description": "The version of your last get_scene: return only the changes since then."
+          },
+          "surfaces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Only these Surfaces in the setup (big projects)"
+          },
+          "layers": {
+            "type": "boolean",
+            "description": "false: layers by name and kind only"
           }
         }
       },
@@ -134,10 +145,18 @@
             "description": "Frame width / height (default 16/9)"
           },
           "camera": {
-            "type": "string",
-            "enum": [
-              "timeline",
-              "view"
+            "description": "\"timeline\" (default), \"view\" (the editor's view), a pose {position, target, fov, roll} or {frame: [object or Surface names], from: [x,y,z] direction, padding}: looks from there without changing the timeline; the pose used is returned (keep it as a shot)",
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "timeline",
+                  "view"
+                ]
+              },
+              {
+                "type": "object"
+              }
             ]
           }
         }
@@ -155,7 +174,7 @@
     },
     {
       "name": "render_frame",
-      "description": "Renders the scene exactly as an export would (after waiting for models, fonts and media) and returns the image, so you can judge how it looks. For positions, sizes, overlaps, cut-off or hidden content and motion, inspect is cheaper and more exact. Default 960×540 JPEG at the playhead. times: up to 16 times rendered into one labelled contact sheet (cells default 480×270) — the fastest way to check an animation. camera \"view\" renders from the editor's current view instead of the timeline camera. format \"png\" for lossless; transparent implies png.",
+      "description": "Renders the scene exactly as an export would (after waiting for models, fonts and media) and returns the image, so you can judge how it looks. For positions, sizes, overlaps, cut-off or hidden content and motion, inspect is cheaper and more exact. Default 960×540 JPEG at the playhead. times: up to 16 times rendered into one labelled contact sheet (cells default 480×270) — the fastest way to check an animation. camera: \"view\" for the editor's view, a pose, or {frame: [names]} to fit them, without touching the timeline. format \"png\" for lossless; transparent implies png.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -185,10 +204,18 @@
             ]
           },
           "camera": {
-            "type": "string",
-            "enum": [
-              "timeline",
-              "view"
+            "description": "\"timeline\" (default), \"view\" (the editor's view), a pose {position, target, fov, roll} or {frame: [object or Surface names], from: [x,y,z] direction, padding}: looks from there without changing the timeline; the pose used is returned (keep it as a shot)",
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "timeline",
+                  "view"
+                ]
+              },
+              {
+                "type": "object"
+              }
             ]
           },
           "transparent": {
@@ -488,7 +515,7 @@
     },
     {
       "name": "import_file",
-      "description": "Reads a local file and opens it in the editor: 3D models (glb, gltf, obj, stl, step) are added as another object (mode \"replace\" makes it the only model), audio becomes the soundtrack, images/video/GIF/Lottie become a layer on the selected surface, fonts and HDR environments are added, .facecast opens the project.",
+      "description": "Reads a local file and opens it in the editor: 3D models (glb, gltf, obj, stl, step) are added as another object (mode \"replace\" makes it the only model; object, position, rotation, scale, parent, visible place it in the same call), audio becomes the soundtrack, images/video/GIF/Lottie/SVG become a layer (surface + layer: on that Surface, as that layer, or swapping the media of an existing layer of that name; otherwise on the selected surface), fonts are added and their \"font\" value returned, HDR environments are added, .facecast opens the project.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -501,6 +528,43 @@
               "add",
               "replace"
             ]
+          },
+          "surface": {
+            "type": "string",
+            "description": "Media: the Surface to put it on"
+          },
+          "layer": {
+            "type": "string",
+            "description": "Media: the layer's name (an existing one gets the new media)"
+          },
+          "object": {
+            "type": "string",
+            "description": "3D: name for the new object"
+          },
+          "position": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "rotation": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "scale": {
+            "type": "number"
+          },
+          "parent": {
+            "type": "string"
+          },
+          "visible": {
+            "type": "boolean"
           }
         },
         "required": [

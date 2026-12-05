@@ -124,8 +124,8 @@ export interface SetupObject {
 }
 
 export interface SetupCamera {
-  shots?: { name: string; position: [number, number, number]; target: [number, number, number]; fov?: number }[];
-  keys?: { t: number; shot: string; ease?: EaseName }[];
+  shots?: { name: string; position: [number, number, number]; target: [number, number, number]; fov?: number; roll?: number }[];
+  keys?: { t: number; shot: string; ease?: EaseName; cut?: boolean }[];
 }
 
 export interface Setup {
@@ -246,7 +246,7 @@ export function docToSetup(doc: Doc): Setup {
       ...(s.transition ? { transition: { ...s.transition } } : {}),
     })),
     camera: {
-      shots: doc.shots.map((s) => ({ name: s.name, position: s.position.map(r3) as [number, number, number], target: s.target.map(r3) as [number, number, number], fov: r3(s.fov) })),
+      shots: doc.shots.map((s) => ({ name: s.name, position: s.position.map(r3) as [number, number, number], target: s.target.map(r3) as [number, number, number], fov: r3(s.fov), ...(s.roll ? { roll: r3(s.roll) } : {}) })),
       keys: doc.cameraKeys.map((k) => ({ t: r3(k.t), shot: shotName.get(k.shotId) ?? '', ease: k.ease })),
     },
   };
@@ -372,7 +372,7 @@ function referenceParts() {
 Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "scene", "animation", "surfaces": [...], "scenes": [...], "camera" }\`.
 
 - **timeline**: \`duration\` (seconds), \`fps\` (24/25/30/50/60), \`loop\` (bool).
-- **scene**: \`background\` ("gradient" | "solid" | "transparent"), \`color\`, \`color2\` (hex), \`envIntensity\` (0–3), \`exposure\` (0.2–3), \`shadow\` (bool), \`upAxis\` ("y" | "z"), \`bloom\`: { \`enabled\`, \`strength\` 0–4, \`threshold\` 0–2 (only pixels brighter than this glow), \`radius\` 0–1 }.
+- **scene**: \`background\` ("gradient" | "solid" | "transparent"), \`color\`, \`color2\` (hex), \`envIntensity\` (0–3), \`exposure\` (0.2–3), \`toneMapping\` ("aces" default: filmic, darkens whites and shifts saturated colours | "agx" | "neutral" | "none": colours exactly as given, e.g. a white #ffffff background stays white and brand colours on emissive 1 screens stay exact), \`shadow\` (bool), \`upAxis\` ("y" | "z"), \`bloom\`: { \`enabled\`, \`strength\` 0–4, \`threshold\` 0–2 (only pixels brighter than this glow), \`radius\` 0–1 }.
 - **animation**: \`turntable\`: { \`enabled\`, \`revolutions\` (per timeline, may be negative) }, \`clip\` (glTF clip name or null), \`clipSpeed\`.
 
 **Objects** — the 3D files in the scene (you can move and animate them, not add new ones). Each is scaled to fit a sphere of radius 1 and stands on the floor at its position:
@@ -396,7 +396,7 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 - \`matte\` (optional): "alpha" shows this layer only inside the layer directly below it (the previous entry in \`layers\`); "invert" shows it only outside. That layer below then works as a mask and is not drawn itself. Use it for reveals (a shape growing under an image), wipes, cut-outs and screen-in-screen (a rounded rect under a video).
 - \`params\`: generator parameters (below). Omitted params use the default.
 - \`span\`: when the layer is active, \`{ "start": s, "end": s, "fadeIn": s, "fadeOut": s }\`, or null for the whole timeline. Inside the span the generator's own clock starts at 0 (typewriter text starts typing, progress starts filling).
-- \`keyframes\`: { "<track>": [ { "t": seconds, "v": value, "ease": "${EASES.join('" | "')}" } ] }. Tracks: "visible" (bool), "opacity" (0–1), "p.<param>" for animatable params (numbers, colours, booleans). Keys use timeline time; "ease" shapes the change towards the next key.
+- \`keyframes\`: { "<track>": [ { "t": seconds, "v": value, "ease": "${EASES.join('" | "')}" } ] }. Tracks: "visible" (bool), "opacity" (0–1), "p.<param>" for animatable params (numbers, colours, booleans). Keys use timeline time; "ease" shapes the change towards the next key ("backOut", "elasticOut" and "bounceOut" overshoot or bounce, then settle on it).
 - Media layers also take params \`start\`, \`speed\`, \`trimIn\`, \`trimOut\`, \`loop\`.
 
 **Generators** (\`kind\` and \`params\`). Each param: \`key\` type or range =default — meaning. Numbers, colours and booleans are animatable (keyframe track "p.<key>") unless marked static. \`font\` takes one of: ${FONT_OPTIONS.map((o) => `"${o.label}"`).join(' | ')}, or an uploaded font file name.
@@ -404,7 +404,7 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
   const tail = `
 **Scenes** — named timeline sections viewers can switch between with buttons: \`{ "name", "start", "end", "loop" (bool), "next" (name of the scene that follows when loop is false, or null to stop), "transition" }\`. Scenes may overlap; effects inside a scene come from the layer spans/keyframes at those times. Activating a scene plays its own animation from its start, wherever playback was, and blends into it from what is on screen (camera, object placement, surface content and glow): \`"transition": { "duration": 0.6, "ease": "easeInOut" }\` (the default when omitted; duration 0 cuts). Design each scene to stand on its own: a button can start it at any moment.
 
-**Camera**: \`shots\`: [{ "name", "position": [x, y, z], "target": [x, y, z], "fov" (degrees) }] in scene units; \`keys\`: [{ "t", "shot": "<shot name>", "ease" }] — the camera moves between shots over the timeline. Leave camera as-is unless asked.
+**Camera**: \`shots\`: [{ "name", "position": [x, y, z], "target": [x, y, z], "fov" (degrees), "roll" (degrees, + turns the picture clockwise, e.g. 90 to stand a sideways screen upright) }] in scene units; \`keys\`: [{ "t", "shot": "<shot name>", "ease", "cut" }] — the camera moves between shots over the timeline (orbiting the target; a key's ease shapes the move away from it, "step" holds it). \`"cut": true\` on a key jumps to its shot at its time (a hard cut). In a patch, edit one key by its time instead of resending all: \`"camera": { "keys": { "4.5": { "shot": "Close", "cut": true }, "7": null } }\` adds or changes the key at 4.5 s and removes the one at 7 s; shots merge by name. Leave camera as-is unless asked. To look from somewhere without changing the timeline, give render_frame or inspect a \`camera\` pose instead.
 
 `;
   const composing = `### Composing with basic layers (shape, label, icon, path, pattern)
@@ -662,6 +662,10 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
     }
     if (s.envIntensity !== undefined) sc.envIntensity = clamp(s.envIntensity, 0, 3, sc.envIntensity);
     if (s.exposure !== undefined) sc.exposure = clamp(s.exposure, 0.2, 3, sc.exposure);
+    if (s.toneMapping !== undefined) {
+      if (['aces', 'agx', 'neutral', 'none'].includes(s.toneMapping as string)) sc.toneMapping = s.toneMapping;
+      else warnings.push(`scene.toneMapping ${JSON.stringify(s.toneMapping)} is not one of aces, agx, neutral, none; kept.`);
+    }
     if (typeof s.shadow === 'boolean') sc.shadow = s.shadow;
     if (s.upAxis === 'y' || s.upAxis === 'z') sc.upAxis = s.upAxis;
     if (s.bloom) {
@@ -724,7 +728,9 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       }
       const v3 = (v: unknown, fb: [number, number, number], lo: number, hi: number): [number, number, number] =>
         Array.isArray(v) && v.length === 3 ? [clamp(v[0], lo, hi, fb[0]), clamp(v[1], lo, hi, fb[1]), clamp(v[2], lo, hi, fb[2])] : fb;
-      const before = JSON.stringify([o.position, o.rotation, o.scale, o.visible, o.parent, o.tracks]);
+      // Keys get new ids on every apply: compare what they do, so only real changes are reported.
+      const state = () => JSON.stringify([o.position, o.rotation, o.scale, o.visible, o.parent, Object.entries(o.tracks).map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])])]);
+      const before = state();
       o.position = v3(so.position, o.position, -100, 100);
       o.rotation = v3(so.rotation, o.rotation, -3600, 3600);
       if (so.scale !== undefined) o.scale = clamp(so.scale, 0.01, 100, o.scale);
@@ -747,7 +753,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
                   ? { key: track, label: track, type: 'number', default: 1, min: 0.01, max: 100 }
                   : null,
         );
-      if (JSON.stringify([o.position, o.rotation, o.scale, o.visible, o.parent, o.tracks].map((x) => x)) !== before)
+      if (state() !== before)
         summary.push(`Object "${o.name}": ${Object.keys(o.tracks).length ? `animated (${Object.keys(o.tracks).join(', ')})` : 'moved'}`);
     }
   }
@@ -1009,7 +1015,8 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       }
       const id = doc.shots.find((x) => x.name === s.name)?.id ?? uid('c');
       shotIds.set(s.name, id);
-      out.shots.push({ id, name: s.name, position, target, fov: clamp(s.fov, 10, 90, 30) });
+      const roll = clamp(s.roll, -180, 180, 0);
+      out.shots.push({ id, name: s.name, position, target, fov: clamp(s.fov, 10, 90, 30), ...(roll ? { roll } : {}) });
     }
     out.cameraKeys = (Array.isArray(setup.camera.keys) ? setup.camera.keys : [])
       .filter((k) => {
@@ -1017,8 +1024,14 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
         if (!ok) warnings.push(`Camera key at ${k?.t}s references unknown shot ${JSON.stringify(k?.shot)}; skipped.`);
         return ok;
       })
-      .map((k) => ({ id: uid('k'), t: clampT(k.t), shotId: shotIds.get(k.shot)!, ease: EASES.includes(k.ease as EaseName) ? (k.ease as EaseName) : 'easeInOut' }))
-      .sort((a, b) => a.t - b.t);
+      .map((k) => ({ id: uid('k'), t: clampT(k.t), shotId: shotIds.get(k.shot)!, ease: EASES.includes(k.ease as EaseName) ? (k.ease as EaseName) : 'easeInOut', cut: k.cut === true }))
+      .sort((a, b) => a.t - b.t)
+      // A key's ease shapes the move away from it: a cut to a key holds the key before it.
+      .map((k, i, all) => {
+        if (all[i + 1]?.cut) k.ease = 'step';
+        const { cut: _cut, ...rest } = k;
+        return rest;
+      });
     if (out.cameraKeys.length !== doc.cameraKeys.length || out.shots.length !== doc.shots.length) summary.push(`Camera: ${out.shots.length} shots, ${out.cameraKeys.length} keys`);
   }
 

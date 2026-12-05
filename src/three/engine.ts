@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Doc, ModelSource, Scene, SceneSettings, Surface, SurfacePart } from '../types';
 import type { TriangleGraph } from '../core/meshGraph';
 import { evaluateCamera, trackOr, type CameraPose } from '../core/timeline';
+import { cameraRoll, setCameraRoll } from './cameraRoll';
 import { MediaRegistry } from '../content/media';
 import { assetResolver, getAssetBlob } from '../state/assets';
 
@@ -519,6 +520,7 @@ export class Engine {
       this.controls.target.set(...pose.target);
       this.controls.update();
     } else cam.lookAt(...pose.target);
+    setCameraRoll(cam, pose.roll);
   }
 
   frame() {
@@ -529,7 +531,8 @@ export class Engine {
   currentPose(): CameraPose {
     const cam = this.camera!;
     const target = this.controls?.target ?? this.bounds.center.clone();
-    return { position: cam.position.toArray() as CameraPose['position'], target: target.toArray() as CameraPose['target'], fov: cam.fov };
+    const roll = cameraRoll(cam);
+    return { position: cam.position.toArray() as CameraPose['position'], target: target.toArray() as CameraPose['target'], fov: cam.fov, ...(roll ? { roll } : {}) };
   }
 
   // ---------------------------------------------------------------- surfaces

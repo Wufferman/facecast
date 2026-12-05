@@ -18,6 +18,7 @@ import { schedule, unschedule } from './scheduler';
 import { createProjectStream, readProjectForViewing } from '../core/project';
 import { emptyDoc, migrateDoc } from '../core/docDefaults';
 import { advancePlayback, evaluateCamera, findScene, type CameraPose } from '../core/timeline';
+import { setCameraRoll } from '../three/cameraRoll';
 import { bakeGlb } from '../export/bake';
 import type { Doc, SceneSettings } from '../types';
 import { SoundtrackPlayer, soundtrackSource } from '../audio/player';
@@ -862,6 +863,7 @@ export class FacecastViewerElement extends HTMLElement {
     });
     this.controls.addEventListener('start', () => {
       this.interacting = true;
+      setCameraRoll(this.camera, 0);
       this.onUserInteraction();
     });
     this.controls.addEventListener('end', () => (this.interacting = false));
@@ -928,8 +930,9 @@ export class FacecastViewerElement extends HTMLElement {
     if (intensity !== null) this.stage.ground.material.opacity = Math.min(1, 0.32 * parseNumber(intensity, 1));
     const softness = this.getAttribute('shadow-softness');
     if (softness !== null) this.stage.setShadowSoftness(2 + 18 * Math.min(1, Math.max(0, parseNumber(softness, 0.5))));
-    const tone = (this.getAttribute('tone-mapping') ?? 'aces').toLowerCase();
-    this.postfx.setToneMode(tone === 'agx' ? ToneMappingMode.AGX : tone === 'neutral' || tone === 'commerce' ? ToneMappingMode.NEUTRAL : ToneMappingMode.ACES_FILMIC);
+    // The project's own tone mapping (applied with the scene) unless the page asks for another.
+    const tone = this.getAttribute('tone-mapping')?.toLowerCase();
+    if (tone) this.postfx.setToneMode(tone === 'agx' ? ToneMappingMode.AGX : tone === 'neutral' || tone === 'commerce' ? ToneMappingMode.NEUTRAL : tone === 'none' || tone === 'linear' ? ToneMappingMode.LINEAR : ToneMappingMode.ACES_FILMIC);
     if (this.engine.clipNames.length) this.doc!.animation.clip = this.getAttribute('animation-name') ?? this.doc!.animation.clip ?? this.engine.clipNames[0] ?? null;
     void this.applySkybox();
   }
@@ -1052,6 +1055,7 @@ export class FacecastViewerElement extends HTMLElement {
     }
     this.controls?.target.set(...p.target);
     this.controls?.update();
+    setCameraRoll(this.camera, p.roll);
   }
 
   // ------------------------------------------------------------------ loop

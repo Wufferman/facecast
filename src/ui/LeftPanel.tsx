@@ -437,6 +437,18 @@ function SceneSection() {
       <Field label="Exposure">
         <NumberInput value={scene.exposure} min={0.2} max={3} step={0.05} onChange={(v) => m((s) => void (s.exposure = v))} />
       </Field>
+      <Field label="Tone mapping" title="Filmic (ACES) darkens whites and shifts saturated colours; None shows colours exactly as given.">
+        <Select
+          value={scene.toneMapping ?? 'aces'}
+          onChange={(v) => m((s) => void (s.toneMapping = v as typeof s.toneMapping))}
+          options={[
+            { value: 'aces', label: 'Filmic (ACES)' },
+            { value: 'agx', label: 'AgX' },
+            { value: 'neutral', label: 'Neutral' },
+            { value: 'none', label: 'None (exact colours)' },
+          ]}
+        />
+      </Field>
       <Field label="Preview quality" title="Only affects the editor preview. Exports always render at full quality.">
         <Segmented<QualityMode>
           value={qualityMode}

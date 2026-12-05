@@ -273,6 +273,20 @@ export function addMediaLayer(file: File, kind: LayerKind) {
   ui.selectSurface(sid, id);
 }
 
+/** Swaps the media of an existing image/video/GIF/Lottie layer, keeping its place and settings. */
+export function replaceLayerMedia(surfaceId: string, layerId: string, file: File): string {
+  const meta = createAsset(file, file.name);
+  useDoc.getState().mutate((d) => {
+    d.assets.push(meta);
+    const l = d.surfaces.find((s) => s.id === surfaceId)?.layers.find((x) => x.id === layerId);
+    if (!l) return;
+    const old = l.assetId;
+    l.assetId = meta.id;
+    if (old && !d.surfaces.some((s) => s.layers.some((x) => x.assetId === old))) d.assets = d.assets.filter((a) => a.id !== old);
+  });
+  return layerId;
+}
+
 export function createSurfaceFromSelection(name?: string): string | null {
   const ui = useUI.getState();
   if (!ui.selection.length) {
@@ -390,7 +404,7 @@ export function gotoShot(shotId: string) {
   const s = useDoc.getState().doc.shots.find((x) => x.id === shotId);
   if (!s) return;
   useUI.getState().set({ cameraFollow: false });
-  engine.applyPose({ position: s.position, target: s.target, fov: s.fov });
+  engine.applyPose({ position: s.position, target: s.target, fov: s.fov, roll: s.roll });
 }
 
 /**
@@ -568,16 +582,17 @@ function addObject(source: import('./types').ModelSource, name?: string) {
   return id;
 }
 
-export function addObjectFile(file: File) {
+export function addObjectFile(file: File): string | null {
   const format = formatFromName(file.name);
   if (!format) {
     toast(`Unsupported 3D file: ${file.name}`, 'error');
-    return;
+    return null;
   }
   const meta = createAsset(file, file.name);
   useDoc.getState().mutate((d) => void d.assets.push(meta));
-  addObject({ kind: 'file', assetId: meta.id, name: file.name, format });
+  const id = addObject({ kind: 'file', assetId: meta.id, name: file.name, format });
   toast(`Added ${file.name}. Move it in the Objects panel or keyframe its position.`, 'success');
+  return id;
 }
 
 export function addSampleObject(id: SampleId) {

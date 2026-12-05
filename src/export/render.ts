@@ -5,6 +5,7 @@ import { freezeView } from '../three/viewFreeze';
 import { useDoc } from '../state/store';
 import { useUI } from '../state/ui';
 import type { Doc } from '../types';
+import type { CameraPose } from '../core/timeline';
 
 export interface FrameJob {
   width: number;
@@ -18,6 +19,8 @@ export interface FrameJob {
   times?: number[];
   /** false: keep the editor's current view instead of following the timeline camera. */
   followCamera?: boolean;
+  /** Look from this pose instead (the timeline and the editor's view are left as they are). */
+  pose?: CameraPose;
   signal?: AbortSignal;
   onProgress?: (done: number, total: number) => void;
 }
@@ -47,7 +50,7 @@ export async function renderFrames(job: FrameJob, onFrame: (canvas: HTMLCanvasEl
   const prevAspect = camera.aspect;
   const prevPose = engine.currentPose();
   const prevClear = gl.getClearAlpha();
-  const followCamera = job.followCamera !== false && doc.cameraKeys.length > 0;
+  const followCamera = !job.pose && job.followCamera !== false && doc.cameraKeys.length > 0;
   const hasMedia = doc.surfaces.some((s) => s.layers.some((l) => l.assetId));
   // The editor keeps showing its last frame while the renderer is borrowed (no flicker).
   const release = freezeView();
@@ -62,6 +65,7 @@ export async function renderFrames(job: FrameJob, onFrame: (canvas: HTMLCanvasEl
     gl.setSize(job.width, job.height, false);
     camera.aspect = job.width / job.height;
     camera.updateProjectionMatrix();
+    if (job.pose) engine.applyPose(job.pose);
     engine.postfx.setSize(job.width, job.height);
     if (job.transparent) engine.stage.apply({ ...doc.scene, background: 'transparent' });
     await engine.stage.ready;

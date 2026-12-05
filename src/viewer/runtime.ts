@@ -13,6 +13,7 @@ import { PressDriver } from '../three/press';
 import { applyObjectTransform } from '../three/sceneObject';
 import { MediaRegistry } from '../content/media';
 import { advancePlayback, evaluateCamera, findScene } from '../core/timeline';
+import { setCameraRoll } from '../three/cameraRoll';
 import { SceneBlend, transitionInto } from '../three/transition';
 import type { Scene } from '../types';
 import type { ViewerPayload } from '../export/html';
@@ -104,13 +105,17 @@ export async function mount(canvas: HTMLCanvasElement) {
     camera.position.set(...firstShot.position);
     controls.target.set(...firstShot.target);
     camera.fov = firstShot.fov;
+    setCameraRoll(camera, firstShot.roll);
   } else {
     camera.position.set(dir.x, h / 2 + dir.y, dir.z);
     controls.target.set(0, h / 2, 0);
   }
   controls.update();
   let follow = doc.cameraKeys.length > 0;
-  controls.addEventListener('start', () => (follow = false));
+  controls.addEventListener('start', () => {
+    follow = false;
+    setCameraRoll(camera, 0);
+  });
 
   const resize = () => {
     const w = canvas.clientWidth || window.innerWidth;
@@ -323,6 +328,7 @@ export async function mount(canvas: HTMLCanvasElement) {
           camera.fov = pose.fov;
           camera.updateProjectionMatrix();
         }
+        setCameraRoll(camera, pose.roll);
       }
     }
     postfx.render(dt);

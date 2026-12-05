@@ -97,6 +97,7 @@ export class SceneBlend {
       position: [lerp(c.position[0], pose.position[0], w), lerp(c.position[1], pose.position[1], w), lerp(c.position[2], pose.position[2], w)],
       target: [lerp(c.target[0], pose.target[0], w), lerp(c.target[1], pose.target[1], w), lerp(c.target[2], pose.target[2], w)],
       fov: lerp(c.fov, pose.fov, w),
+      roll: lerp(c.roll ?? 0, pose.roll ?? 0, w),
     };
   }
 

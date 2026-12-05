@@ -81,7 +81,7 @@ export type BlendMode =
 
 export type FitMode = 'fit' | 'fill' | 'stretch';
 
-export type EaseName = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'step';
+export type EaseName = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'step' | 'backOut' | 'elasticOut' | 'bounceOut';
 
 export type KeyValue = number | string | boolean;
 
@@ -265,6 +265,8 @@ export interface CameraShot {
   position: Vec3;
   target: Vec3;
   fov: number;
+  /** Degrees; positive turns the picture clockwise (0 = upright). */
+  roll?: number;
 }
 
 export interface CameraKey {
@@ -275,6 +277,8 @@ export interface CameraKey {
 }
 
 export type BackgroundMode = 'solid' | 'gradient' | 'transparent';
+/** 'none' shows colours as given (white background stays white, brand colours stay exact). */
+export type ToneMapping = 'aces' | 'agx' | 'neutral' | 'none';
 
 export interface SceneSettings {
   background: BackgroundMode;
@@ -284,6 +288,8 @@ export interface SceneSettings {
   /** Asset id of a custom equirectangular HDR/EXR environment, or null for the built-in studio. */
   hdri: string | null;
   exposure: number;
+  /** Missing = 'aces'. */
+  toneMapping?: ToneMapping;
   shadow: boolean;
   /** Which model axis points up. CAD files are often Z-up. */
   upAxis: 'y' | 'z';

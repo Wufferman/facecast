@@ -8,7 +8,8 @@ export function sortKeys<T extends { t: number }>(keys: T[]): T[] {
 
 export function interpolateValue(a: KeyValue, b: KeyValue, k: number): KeyValue {
   if (typeof a === 'number' && typeof b === 'number') return a + (b - a) * k;
-  if (isHexColor(a) && isHexColor(b)) return lerpColor(a, b, k);
+  // Overshooting eases go past 1: colours stay between the two keys.
+  if (isHexColor(a) && isHexColor(b)) return lerpColor(a, b, Math.min(1, Math.max(0, k)));
   return k >= 1 ? b : a;
 }
 
@@ -65,6 +66,8 @@ export interface CameraPose {
   position: Vec3;
   target: Vec3;
   fov: number;
+  /** Degrees, positive turns the picture clockwise. */
+  roll?: number;
 }
 
 export function toSpherical(p: Vec3, c: Vec3): [number, number, number] {
@@ -99,7 +102,8 @@ export function interpolatePose(a: CameraPose, b: CameraPose, k: number): Camera
     sa[1] + dTheta * k,
     lerp(sa[2], sb[2], k),
   ];
-  return { position: fromSpherical(s, target), target, fov: lerp(a.fov, b.fov, k) };
+  const roll = lerp(a.roll ?? 0, b.roll ?? 0, k);
+  return { position: fromSpherical(s, target), target, fov: lerp(a.fov, b.fov, k), ...(roll ? { roll } : {}) };
 }
 
 /** Camera pose at time t from camera keys, or null when there are none. */
@@ -109,7 +113,7 @@ export function evaluateCamera(keys: CameraKey[], shots: CameraShot[], t: number
   if (ks.length === 0) return null;
   const pose = (k: CameraKey): CameraPose => {
     const s = byId.get(k.shotId)!;
-    return { position: s.position, target: s.target, fov: s.fov };
+    return { position: s.position, target: s.target, fov: s.fov, ...(s.roll ? { roll: s.roll } : {}) };
   };
   if (t <= ks[0].t) return pose(ks[0]);
   const last = ks[ks.length - 1];

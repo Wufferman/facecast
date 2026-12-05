@@ -3,6 +3,7 @@ import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { OrbitControls, TransformControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { engine, type MeshRef } from './engine';
+import { setCameraRoll } from './cameraRoll';
 import { setLoaderRenderer } from './loaders';
 import { Stage } from './stage';
 import { PostFX } from './postfx';
@@ -170,6 +171,8 @@ function Controls() {
     const onStart = () => {
       // Orbiting by hand takes the camera off the camera track until play is pressed.
       if (useUI.getState().cameraFollow && useDoc.getState().doc.cameraKeys.length) useUI.getState().set({ cameraFollow: false });
+      // A rolled shot stands upright again when orbited by hand.
+      if (engine.camera) setCameraRoll(engine.camera, 0);
     };
     // Damped orbiting keeps emitting 'change' until the camera settles.
     const onChange = () => engine.invalidate();

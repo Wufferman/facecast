@@ -328,6 +328,9 @@ function surfaceLayers(surface: Surface, doc: Doc, t: number, aspect: number, sh
   /** Readability problems, reported only if the layer isn't buried under others anyway. */
   const pending = new Map<Layer, string[]>();
   const later = (layer: Layer, msg: string) => pending.set(layer, [...(pending.get(layer) ?? []), msg]);
+  /** Text too small to read, by layer: many of them (UI labels) are reported as one line. */
+  const tiny = new Map<Layer, number>();
+  const small: [Layer, number][] = [];
   let showing = 0;
   const where = `on ${q(surface.name)}`;
   layers.forEach((layer, i) => {
@@ -393,7 +396,7 @@ function surfaceLayers(surface: Surface, doc: Doc, t: number, aspect: number, sh
       const tall = Math.round(size ? size * (layer.kind === 'label' ? shortPx : heightPx) : (r.y1 - r.y0) * heightPx);
       if (shortPx > 0) {
         line.fields.push(['px', `${tall} px text`]);
-        if (tall < MIN_TEXT_PX) later(layer, `text ${label} ${where} is only ~${tall} px tall on a 1080p frame (hard to read)`);
+        if (tall < MIN_TEXT_PX) tiny.set(layer, tall);
       }
       // Text as it lands (faded text over what is below), against what is below.
       let peak = 0;
@@ -459,9 +462,18 @@ function surfaceLayers(surface: Surface, doc: Doc, t: number, aspect: number, sh
     const line = lines.get(layers[i]);
     if (line && c >= 0.02) line.fields.push(['covered', `${pct(c)}% under layers above`]);
     if (line && c >= 0.95) warnings.push(`${q(layers[i].name)} ${where} is hidden under the layers above it`);
-    else warnings.push(...(pending.get(layers[i]) ?? []));
+    else {
+      warnings.push(...(pending.get(layers[i]) ?? []));
+      const tall = tiny.get(layers[i]);
+      if (tall !== undefined) small.push([layers[i], tall]);
+    }
     if ((layers[i].blend ?? 'normal') === 'normal') for (let k = 0; k < mask.length; k++) if (mask[k] > cover[k]) cover[k] = mask[k];
   }
+  if (small.length >= 4) {
+    small.sort((a, b) => a[1] - b[1]);
+    const shown = small.slice(0, 3).map(([l]) => q(l.name)).join(', ');
+    warnings.push(`${small.length} text layers ${where} are under ${MIN_TEXT_PX} px tall on a 1080p frame (smallest ~${small[0][1]} px: ${shown} and ${small.length - 3} more); fine for device-UI detail seen from afar, otherwise enlarge them or move the camera closer`);
+  } else for (const [l, tall] of small.reverse()) warnings.push(`text ${q(l.name)} ${where} is only ~${tall} px tall on a 1080p frame (hard to read)`);
   const out = [...lines.values()];
   if (inactive.length) out.push({ key: `I:${surface.id}`, head: 'not showing', fields: [['list', inactive.join(', ')]], indent: true, parent: `S:${surface.id}` });
   return { lines: out, warnings, showing };

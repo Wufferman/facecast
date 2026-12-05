@@ -211,7 +211,14 @@ export function preparePatch(current: Obj, patch: Obj): { patch: Obj; errors: st
           continue;
         }
         const s: Obj = { ...sv };
-        if (s.layers !== undefined) {
+        // A new Surface has no list to merge into: its layers keyed by name become the list
+        // (otherwise the Surface was created with no layers at all).
+        if (!existing) {
+          if (isObj(s.layers))
+            s.layers = Object.entries(s.layers)
+              .filter(([n, v]) => !n.startsWith('$') && isObj(v))
+              .map(([n, v]) => ({ name: n, ...(v as Obj) }));
+        } else if (s.layers !== undefined) {
           s.layers = keyed(s.layers, `"${sname}" layers`);
           if (existing && isObj(s.layers))
             for (const [lname, lv] of Object.entries(s.layers)) {
@@ -225,5 +232,43 @@ export function preparePatch(current: Obj, patch: Obj): { patch: Obj; errors: st
       out.surfaces = next;
     }
   }
+  if (isObj(out.camera)) out.camera = prepareCamera(out.camera, isObj(current.camera) ? current.camera : {}, errors, notes);
   return { patch: out, errors, notes };
+}
+
+/**
+ * Camera in a patch: shots merge by name like other lists. Keys can be edited one at a time,
+ * keyed by their time: {"keys": {"2.5": {"shot": "Close"}, "4": null}} adds or changes the key
+ * at 2.5 s and removes the one at 4 s; the others stay. A plain list of keys still replaces
+ * them all.
+ */
+function prepareCamera(cam: Obj, current: Obj, errors: string[], notes: string[]): Obj {
+  const out: Obj = { ...cam };
+  if (Array.isArray(out.shots) && isNamed(out.shots)) {
+    notes.push('camera shots given as a list in a patch: merged by name, others kept (key by name with null to remove one).');
+    out.shots = Object.fromEntries(out.shots.map((s) => [s.name as string, s]));
+  }
+  if (isObj(out.keys)) {
+    const keys = (Array.isArray(current.keys) ? current.keys : []).filter(isObj).map((k) => ({ ...k }));
+    const near = (t: number) => keys.findIndex((k) => Math.abs(Number(k.t) - t) < 0.0005);
+    for (const [ts, v] of Object.entries(out.keys)) {
+      const t = Number(ts);
+      if (!Number.isFinite(t)) {
+        errors.push(`camera keys: "${ts}" is not a time. Key them by time in seconds, e.g. {"2.5": {"shot": "Close"}}, or null to remove.`);
+        continue;
+      }
+      const i = near(t);
+      if (v === null) {
+        if (i >= 0) keys.splice(i, 1);
+        else notes.push(`camera keys: no key at ${t} s to remove.`);
+      } else if (isObj(v)) {
+        if (i >= 0) keys[i] = { ...keys[i], ...v, t: v.t ?? t };
+        else if (typeof v.shot !== 'string') errors.push(`camera keys: the new key at ${t} s needs a "shot".`);
+        else keys.push({ t, ...v });
+      }
+    }
+    // A list (not merged by name): send the whole result.
+    out.keys = keys.sort((a, b) => Number(a.t) - Number(b.t)) as Json;
+  }
+  return out;
 }

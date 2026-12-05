@@ -8,6 +8,7 @@ export const DEFAULT_SCENE: SceneSettings = {
   envIntensity: 1,
   hdri: null,
   exposure: 1,
+  toneMapping: 'aces',
   shadow: true,
   upAxis: 'y',
   bloom: { enabled: true, strength: 0.9, radius: 0.55, threshold: 1.1 },

@@ -49,18 +49,32 @@ const KEY = 'facecast.autosave.history';
 let author: Author = { kind: 'you' };
 let pending: { author: Author; base: Doc; last: Doc; timer: ReturnType<typeof setTimeout> } | null = null;
 let seq = 0;
+/** Set while an agent's atomic batch runs: all its changes become one entry by this author. */
+let held: Author | null = null;
 const newId = () => `${Date.now().toString(36)}${(seq++).toString(36)}`;
 
 /** Changes made while fn runs are credited to `who` (and kept apart from others' changes). */
 export async function asAuthor<T>(who: Author, fn: () => T | Promise<T>): Promise<T> {
   commitPending();
   const prev = author;
-  author = who;
+  author = held ?? who;
   try {
     return await fn();
   } finally {
     commitPending();
     author = prev;
+  }
+}
+
+/** All changes until holdHistory(null) form one entry by `who` (an agent's atomic batch). */
+export function holdHistory(who: Author | null) {
+  if (who) {
+    commitPending();
+    held = who;
+    author = who;
+  } else {
+    held = null;
+    commitPending();
   }
 }
 
@@ -91,7 +105,7 @@ function onChange(doc: Doc, prev: Doc) {
 /** Turns the changes made so far into an entry (called before reading the history). */
 export function commitPending() {
   const p = pending;
-  if (!p) return;
+  if (!p || held) return;
   pending = null;
   clearTimeout(p.timer);
   if (p.last === p.base) return;
