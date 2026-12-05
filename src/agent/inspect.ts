@@ -14,6 +14,7 @@ import { engine } from '../three/engine';
 import { BLEND, SurfaceCompositor, layerState } from '../content/compositor';
 import { evaluateParams } from '../core/timeline';
 import { rgba } from '../core/color';
+import { applyCase, textStyle } from '../content/typography';
 import { r2, type Line, type Moment } from './inspectFormat';
 
 export { formatInspection } from './inspectFormat';
@@ -274,6 +275,7 @@ function surfaceView(surface: Surface, cam: THREE.PerspectiveCamera, aspect: num
 
 const measurers = new Map<string, SurfaceCompositor>();
 let layerCanvas: CanvasRenderingContext2D | null = null;
+let measureCtx: CanvasRenderingContext2D | null = null;
 let stackCanvas: CanvasRenderingContext2D | null = null;
 
 function ctx2d(c: CanvasRenderingContext2D | null, w: number, h: number) {
@@ -422,7 +424,19 @@ function surfaceLayers(surface: Surface, doc: Doc, t: number, aspect: number, sh
       }
       const ex = 2 / w;
       const ey = 2 / h;
-      const edges = [r.x0 <= ex && 'left', r.x1 >= 1 - ex && 'right', r.y0 <= ey && 'top', r.y1 >= 1 - ey && 'bottom'].filter(Boolean) as string[];
+      const edge = { left: r.x0 <= ex, right: r.x1 >= 1 - ex, top: r.y0 <= ey, bottom: r.y1 >= 1 - ey };
+      // A label's width measured as it is drawn: faint anti-aliased edges don't decide it.
+      if (layer.kind === 'label' && !Number(params.rotation)) {
+        const m = (measureCtx ??= document.createElement('canvas').getContext('2d')!);
+        const sizePx = (Number(params.size ?? 10) / 100) * Math.min(w, h);
+        textStyle(m, params, sizePx, { weight: '600' });
+        const tw = m.measureText(applyCase(String(params.text ?? ''), String(params.case ?? 'none'))).width;
+        const x = (Number(params.x ?? 50) / 100) * w;
+        const left = params.align === 'left' ? x : params.align === 'right' ? x - tw : x - tw / 2;
+        if (left < 0) edge.left = true;
+        if (left + tw > w) edge.right = true;
+      }
+      const edges = (Object.keys(edge) as (keyof typeof edge)[]).filter((k) => edge[k]);
       if (edges.length && !full) {
         line.fields.push(['edge', `touches ${edges.join('+')} edge`]);
         later(layer, `text ${label} ${where} reaches the ${edges.join(' and ')} edge: probably cut off`);
