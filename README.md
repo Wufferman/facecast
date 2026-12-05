@@ -23,7 +23,7 @@ Pick a display, a button or an LED, give it images, video or procedural animatio
   <a href="https://wufferman.github.io/facecast/embed.html#example-macropad"><img src="docs/examples/macropad.gif" width="270" alt="A macro keypad assembles itself; its OLED shows a menu and the keys light up in a rainbow"></a>
   <a href="https://wufferman.github.io/facecast/embed.html#example-keyboard"><img src="docs/examples/keyboard.gif" width="270" alt="A keyboard assembles from its case, plate and keycaps, then a rainbow wave runs across the keys"></a>
 </p>
-<p align="center"><a href="https://wufferman.github.io/facecast/teaser.html"><b>▶ See the Aster One teaser and launch page</b></a>: a made-up phone that comes apart, with a camera fly-through, all from one project.</p>
+<p align="center"><a href="https://wufferman.github.io/facecast/teaser.html"><b>▶ See the Aster One teaser and launch page</b></a> (or <a href="docs/examples/teaser.mp4">watch the film with sound</a>): a made-up phone that comes apart, with a camera fly-through, all from one project.</p>
 <p align="center"><sub>Made from real open-hardware CAD files: <a href="#real-cad-files-parts-that-fit-together">a laptop, a macro keypad and a keyboard</a>. Click one to play it live.</sub></p>
 
 ---
@@ -408,6 +408,7 @@ are demonstrations, not endorsed by or affiliated with the products' makers.
 - **Finale.** A title card in an uploaded font.
 
 The charging coil, the speaker and the lens coatings follow a synthesized soundtrack.
+Watch the [full film with sound](docs/examples/teaser.mp4) (720p MP4, 34 s), exported from the editor with `export_media`.
 
 The [launch page](https://wufferman.github.io/facecast/teaser.html) ([`public/teaser.html`](public/teaser.html)) plays the same
 file in one `<facecast-viewer>`: scrolling plays its five scenes, and hotspots follow the buttons and the halo.
