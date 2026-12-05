@@ -721,7 +721,7 @@ test('a local agent drives the editor through the facecast MCP server', async ({
 
     const scene = JSON.parse((await mcp.tool('get_scene')).content[0].text);
     expect(scene.setup.format).toBe('facecast-setup');
-    expect(scene.model.meshes.length).toBeGreaterThan(3);
+    expect(scene.model.parts.split('\n').length).toBeGreaterThan(4); // header + one line per part
     const reference = (await mcp.tool('get_setup_reference')).content[0].text;
     expect(reference).toContain('Generators');
 
@@ -774,7 +774,7 @@ test('a local agent drives the editor through the facecast MCP server', async ({
     expect(patched.layers.length).toBe(target.layers.length);
     expect(patched.layers[0].opacity).toBe(0.5);
     const parts = JSON.parse((await mcp.tool('get_scene', { parts: 'zzz-none' })).content[0].text);
-    expect(parts.model.meshes).toEqual([]);
+    expect(parts.model.parts.split('\n')).toHaveLength(1); // only the header
 
     // Files from disk in, projects out.
     const dir = mkdtempSync(join(tmpdir(), 'facecast-mcp-'));
@@ -1675,5 +1675,42 @@ test('inspect tells an agent where things are and what is wrong, as text', async
   expect(r.unknown).toContain('No surface named "Nope"');
   // Far smaller than an image, and every number is exact.
   expect(one.length).toBeLessThan(3000);
+  expect(errors).toEqual([]);
+});
+
+test('edits explain mistakes and check themselves; screens render flat', async ({ page }) => {
+  const errors = await openApp(page);
+  const r = await page.evaluate(async () => {
+    const api = (window as any).__facecast;
+    const agent = async (m: string, p: Record<string, unknown> = {}) => (await api.agent(m, p)).result;
+    const L = (layers: unknown) => ({ setup: { surfaces: { 'Main display': { layers } } } });
+    const typo = await agent('apply_setup', L({ 'App UX': { opacity: 0.5 } }));
+    const surfaceTypo = await agent('apply_setup', { setup: { surfaces: { 'Main Displa': { layers: {} } } } });
+    const adjusted = await agent('apply_setup', L({ Title: { kind: 'label', params: { text: 'Hi', fontSize: 12, color: 'red', size: 900 }, tracks: {} } }));
+    const color = api.doc().surfaces[0].layers.find((l: any) => l.name === 'Title').params.color;
+    // An array in a patch merges by name: the other Surfaces stay.
+    const merged = await agent('apply_setup', { patch: true, setup: { surfaces: [{ name: 'Main display', layers: [{ name: 'Extra', kind: 'label', params: { text: 'x' } }] }] } });
+    const surfaces = api.doc().surfaces.length;
+    const tooLong = await agent('apply_setup', L({ Headline: { kind: 'label', params: { text: 'Welcome to the all-new experience', y: 30, size: 14 } } }));
+    const flat = await agent('render_frame', { surface: 'Main display', width: 256 });
+    const ref = await agent('get_reference', { topics: ['label'] });
+    return { typo, surfaceTypo, adjusted, color, merged, surfaces, tooLong, flat: { message: flat.message, bytes: flat.image.length, mime: flat.mime }, ref };
+  });
+  expect(r.typo.applied).toBe(false);
+  expect(r.typo.errors[0]).toContain('No layer named "App UX" on "Main display" (did you mean "App UI"?)');
+  expect(r.surfaceTypo.errors[0]).toContain('(did you mean "Main display"?)');
+  const adj = r.adjusted.adjusted.join('\n');
+  expect(adj).toContain('unknown parameter "fontSize" for label was skipped (did you mean "size"?)');
+  expect(adj).toContain('"size" 900 is above the maximum 200; 200 used');
+  expect(adj).toContain('unknown field "tracks" ignored (did you mean "keyframes"?)');
+  expect(r.color).toBe('#ff0000');
+  expect(r.merged.adjusted[0]).toContain('merged by name');
+  expect(r.surfaces).toBe(3);
+  expect(r.tooLong.check).toMatch(/"Headline".*reaches the left and right edge/);
+  expect(r.adjusted.check).toMatch(/no problems found|Title/);
+  expect(r.flat.message).toMatch(/"Main display" at [\d.]+ s, flat, \d+×256|"Main display" at [\d.]+ s, flat, 256×\d+/);
+  expect(r.flat.bytes).toBeGreaterThan(1000);
+  expect(r.ref).toContain('`text`');
+  expect(r.ref).toContain('More with topics');
   expect(errors).toEqual([]);
 });

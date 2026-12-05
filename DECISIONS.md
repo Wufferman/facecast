@@ -694,3 +694,20 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   reported but not called a problem (close-ups cut objects off on purpose), nor is low
   contrast while text fades in, a layer that is dark at one moment but lights up around it,
   or a hidden Surface that shows nothing yet.
+- Measured, not guessed: the agent-communication changes in facecast-mcp 0.8.0 came from a
+  bench that drives the editor through the real MCP server (scripted calls; token counts from
+  a general-purpose tokenizer as a proxy, so ratios matter more than absolute numbers).
+  Findings that set the design: (1) the costliest failures were mistakes answered silently or
+  confusingly, not token volume: an array in a patch deleted two Surfaces; a misspelled layer
+  said "unknown kind undefined"; a clamped size or a clip after the end changed nothing
+  visibly. Patches are now checked against the project first (names that match nothing,
+  without what a new item needs, are misspellings), everything dropped or changed is
+  reported, and names come with the closest valid one (edit distance plus a few synonyms:
+  fontSize → size, tracks → keyframes). (2) Checking an edit in the same call beats a
+  separate look: the check after apply_setup measures only the changed Surfaces at the time
+  their changed layers have settled (clip start + fade-in + entrance motions), and reports
+  problems only. (3) Formats: compact JSON stayed (YAML was 32 % larger); the parts table
+  became text lines (−39 % for that part), since it is read, never written back. (4) The
+  reference is split on demand: most of it describes generators a task doesn't use. Open
+  question: newer MCP clients receive JSON results twice (text and structuredContent);
+  whether an agent app passes both to the model is up to the app.

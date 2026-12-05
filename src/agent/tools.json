@@ -3,7 +3,7 @@
   "tools": [
     {
       "name": "get_scene",
-      "description": "The current project: its setup JSON (the facecast-setup format: surfaces and their layers, objects, scenes, camera, timeline), a table of the model parts (meshes with names, sizes, positions and facing), what the user has selected, the playhead, the soundtrack and the editor camera view. Fields at their default values (see get_setup_reference) are left out of the setup, and keyframes without \"ease\" use easeInOut. Every read returns a version. After your first read, pass it as since: you get only \"changes\" since then, as a patch in the apply_setup patch format (your own commands are already counted, so it shows what the user changed; null = nothing), and model \"unchanged\" unless the 3D files changed. detail \"summary\" returns only names (objects, surfaces → layers, scenes). parts: false leaves out the parts table; a string keeps only parts whose name contains it.",
+      "description": "The current project: its setup JSON (the facecast-setup format: surfaces and their layers, objects, scenes, camera, timeline), a text table of the model parts (one line each: name, triangles, center, size, facing shares), what the user has selected, the playhead, the soundtrack and the editor camera view. Fields at their default values (see get_setup_reference) are left out of the setup, and keyframes without \"ease\" use easeInOut. Every read returns a version. After your first read, pass it as since: you get only \"changes\" since then, as a patch in the apply_setup patch format (your own commands are already counted, so it shows what the user changed; null = nothing), and model \"unchanged\" unless the 3D files changed. detail \"summary\" returns only names (objects, surfaces → layers, scenes). parts: false leaves out the parts table; a string keeps only parts whose name contains it.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -43,10 +43,18 @@
     },
     {
       "name": "get_setup_reference",
-      "description": "The reference for the facecast-setup format: every field, generator (layer kind) with its parameters, motion presets, audio links, scenes and camera. Read it before apply_setup.",
+      "description": "The reference for the facecast-setup format. Without topics: every field, scenes, camera and a one-line index of the generators (layer kinds). Ask in the same call for what you will use: topics with the generator kinds whose parameters you need and \"composing\" (layout units, motion presets, recipes) before building screens; \"all\" for everything. Read it before apply_setup.",
       "inputSchema": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "topics": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Generator kinds whose parameters you need (e.g. \"label\", \"shape\", \"icon\"), \"composing\" (layout units, motion presets, recipes), \"touch\", \"tips\", or \"all\". Without: the format and a one-line index of generators."
+          }
+        }
       },
       "annotations": {
         "title": "Setup format reference",

@@ -258,17 +258,21 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     if (partsUnchanged) result.model = 'unchanged';
     else if (p.parts !== false && p.detail !== 'summary') {
       const info = await modelParts();
-      if (info && typeof p.parts === 'string' && p.parts) {
-        const q = p.parts.toLowerCase();
-        result.model = { ...info, meshes: info.meshes.filter((m) => m.name.toLowerCase().includes(q)) };
-      } else result.model = info;
+      if (info) {
+        const { partsTable } = await import('../core/partsTable');
+        const q = typeof p.parts === 'string' && p.parts ? p.parts.toLowerCase() : '';
+        const { meshes, ...rest } = info;
+        result.model = { ...rest, parts: partsTable(q ? meshes.filter((m) => m.name.toLowerCase().includes(q)) : meshes) };
+      } else result.model = null;
     }
     return { result };
   },
 
-  async get_reference() {
-    const { setupReference } = await import('../core/setup');
-    return { result: setupReference() };
+  async get_reference(p) {
+    const { setupReferenceFor } = await import('../core/setup');
+    const topics = Array.isArray(p.topics) ? p.topics.map(String) : typeof p.topics === 'string' ? [p.topics] : [];
+    const r = setupReferenceFor(topics);
+    return { result: r.unknown.length ? `Unknown topics: ${r.unknown.join(', ')}.\n\n${r.text}` : r.text, note: topics.length ? topics.join(', ') : 'core' };
   },
 
   async apply_setup(p) {

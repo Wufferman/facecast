@@ -364,10 +364,10 @@ function paramLine(p: ParamDef, description = ''): string {
   return `\`${p.key}\` ${type} =${JSON.stringify(raw)}${flag}${meaning ? ` — ${meaning}` : ''}`;
 }
 
-/** Markdown reference of everything a setup can contain. */
-export function setupReference(): string {
-  const gens = GENERATOR_LIST.map((g) => `- **${g.kind}** — ${g.description}\n${g.params.map((p) => `  - ${paramLine(p, g.description)}`).join('\n')}`).join('\n');
-  return `### Setup format reference
+/** The reference in parts, so agents can load only what they need. */
+function referenceParts() {
+  const gen = (g: (typeof GENERATOR_LIST)[number]) => `- **${g.kind}** — ${g.description}\n${g.params.map((p) => `  - ${paramLine(p, g.description)}`).join('\n')}`;
+  const head = `### Setup format reference
 
 Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "scene", "animation", "surfaces": [...], "scenes": [...], "camera" }\`.
 
@@ -400,13 +400,14 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 - Media layers also take params \`start\`, \`speed\`, \`trimIn\`, \`trimOut\`, \`loop\`.
 
 **Generators** (\`kind\` and \`params\`). Each param: \`key\` type or range =default — meaning. Numbers, colours and booleans are animatable (keyframe track "p.<key>") unless marked static. \`font\` takes one of: ${FONT_OPTIONS.map((o) => `"${o.label}"`).join(' | ')}, or an uploaded font file name.
-${gens}
-
+`;
+  const tail = `
 **Scenes** — named timeline sections viewers can switch between with buttons: \`{ "name", "start", "end", "loop" (bool), "next" (name of the scene that follows when loop is false, or null to stop), "transition" }\`. Scenes may overlap; effects inside a scene come from the layer spans/keyframes at those times. Activating a scene plays its own animation from its start, wherever playback was, and blends into it from what is on screen (camera, object placement, surface content and glow): \`"transition": { "duration": 0.6, "ease": "easeInOut" }\` (the default when omitted; duration 0 cuts). Design each scene to stand on its own: a button can start it at any moment.
 
 **Camera**: \`shots\`: [{ "name", "position": [x, y, z], "target": [x, y, z], "fov" (degrees) }] in scene units; \`keys\`: [{ "t", "shot": "<shot name>", "ease" }] — the camera moves between shots over the timeline. Leave camera as-is unless asked.
 
-### Composing with basic layers (shape, label, icon, path, pattern)
+`;
+  const composing = `### Composing with basic layers (shape, label, icon, path, pattern)
 These five are building blocks: stack them (bottom first) and keyframe their params to build almost any screen graphic. They cost nothing while they don't change, so prefer them over many complex generators.
 - **Layout:** \`x\`, \`y\` = centre in **% of the canvas width / height** (0,0 top-left; 50,50 centre). \`w\`, \`h\`, \`size\` and \`strokeWidth\` are **% of the canvas's shorter side** (so w = h gives a square/circle). On a portrait screen with aspect 0.6 (width/height), the full width is w = 100 and the full height is h = 100 / 0.6 ≈ 167. \`rotation\` in degrees, clockwise.
 - **Motion presets** (\`"motion": [...]\` on any layer, combined in order) animate a whole layer without keyframes — the easiest way to bring things to life:
@@ -440,16 +441,56 @@ ${MOTION_TYPES.map((t) => `  - \`${t}\` (${MOTION_INFO[t].group.toLowerCase()}):
 ]
 \`\`\`
 
-### Touches on screens
+`;
+  const touch = `### Touches on screens
 - Layer kind **touch** draws a fingertip that approaches, presses at \`x\`, \`y\` (% of canvas), holds for \`hold\` seconds and lifts with a ripple, at \`at\` seconds after the layer clip starts. Set \`toX\`/\`toY\` for a swipe (it glides during \`hold\`), \`repeat\` to tap every N seconds. Put it on top of the screen layers, at the position of the button being pressed.
 - Choreograph cause and effect: the touch at the button's position, then the button reacting (motion "pulse" or a colour keyframe) and the next screen appearing (a clip starting ~0.15 s after the tap, with an entrance motion).
 
-### Generator tips
+`;
+  const tips = `### Generator tips
 - Status LEDs: kind "blink" (mode "blink" | "pulse" | "double"), surface emissive 3–5, glass false.
 - Charging / standby: kind "breathing".
 - Screens: kind "uimock" (its \`template\` param is a JSON string with \`theme\` and \`rows\`: types title, text, value, bar, chart, button, status, divider, spacer; values may be \`{ "from", "to", "decimals", "mode": "ramp" | "noise" }\` and text may use {time} and {battery}), or "text", "gradient", "bars", "linechart", "progress".
 - Glow comes from emissive × bright content; it only blooms above the bloom threshold.
 `;
+  return { gen, head, tail, composing, touch, tips };
+}
+
+/** Markdown reference of everything a setup can contain. */
+export function setupReference(): string {
+  const r = referenceParts();
+  return `${r.head}${GENERATOR_LIST.map(r.gen).join('\n')}\n${r.tail}${r.composing}${r.touch}${r.tips}`;
+}
+
+/** Topics of the reference besides the generator kinds. */
+export const REFERENCE_TOPICS = ['composing', 'touch', 'tips', 'all'] as const;
+
+/**
+ * The reference for an agent: without topics the format and a one-line index of the generators
+ * (about a third of the whole); topics add generator kinds with their parameters ("label"),
+ * "composing" (layout, motion presets, recipes), "touch", "tips" or "all".
+ */
+export function setupReferenceFor(topics: string[] = []): { text: string; unknown: string[] } {
+  const r = referenceParts();
+  const want = new Set(topics.map((t) => t.trim().toLowerCase()));
+  if (want.has('all')) return { text: setupReference(), unknown: [] };
+  const kinds = GENERATOR_LIST.map((g) => g.kind as string);
+  const unknown = [...want].filter((t) => !kinds.includes(t) && !(REFERENCE_TOPICS as readonly string[]).includes(t));
+  const picked = GENERATOR_LIST.filter((g) => want.has(g.kind));
+  const index = GENERATOR_LIST.filter((g) => !want.has(g.kind)).map((g) => `- **${g.kind}** — ${g.description}`).join('\n');
+  const parts = [
+    r.head,
+    picked.map(r.gen).join('\n'),
+    index ? `${picked.length ? '\nOther generators (ask for their parameters with topics):\n' : ''}${index}` : '',
+    `\n${r.tail}`,
+    want.has('composing') ? r.composing : '',
+    want.has('touch') ? r.touch : '',
+    want.has('tips') ? r.tips : '',
+  ];
+  const missing = [...(REFERENCE_TOPICS as readonly string[])].filter((t) => t !== 'all' && !want.has(t));
+  const label = (t: string) => (t === 'composing' ? '"composing" (layout units, motion presets, recipes: read it before building screens)' : `"${t}"`);
+  const more = `\nMore with topics: generator kinds for their parameters (e.g. ["label", "shape"])${missing.length ? `, ${missing.map(label).join(', ')}` : ''}, or "all".\n`;
+  return { text: parts.filter(Boolean).join('\n') + more, unknown };
 }
 
 const FACING_DIR: Record<Facing, [number, number, number]> = {

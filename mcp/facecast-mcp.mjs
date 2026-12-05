@@ -29,7 +29,7 @@ import dgram from 'node:dgram';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
-const VERSION = '0.7.0';
+const VERSION = '0.8.0';
 /** What this server can do beyond the basic bridge; the editor says what it can do in /hello. */
 const FEATURES = ['blobs', 'progress', 'catalog', 'share'];
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -985,7 +985,7 @@ const absPath = (p) => resolve(process.cwd(), String(p));
 const DEFAULT_TOOLS = [
   {
     "name": "get_scene",
-    "description": "The current project: its setup JSON (the facecast-setup format: surfaces and their layers, objects, scenes, camera, timeline), a table of the model parts (meshes with names, sizes, positions and facing), what the user has selected, the playhead, the soundtrack and the editor camera view. Fields at their default values (see get_setup_reference) are left out of the setup, and keyframes without \"ease\" use easeInOut. Every read returns a version. After your first read, pass it as since: you get only \"changes\" since then, as a patch in the apply_setup patch format (your own commands are already counted, so it shows what the user changed; null = nothing), and model \"unchanged\" unless the 3D files changed. detail \"summary\" returns only names (objects, surfaces → layers, scenes). parts: false leaves out the parts table; a string keeps only parts whose name contains it.",
+    "description": "The current project: its setup JSON (the facecast-setup format: surfaces and their layers, objects, scenes, camera, timeline), a text table of the model parts (one line each: name, triangles, center, size, facing shares), what the user has selected, the playhead, the soundtrack and the editor camera view. Fields at their default values (see get_setup_reference) are left out of the setup, and keyframes without \"ease\" use easeInOut. Every read returns a version. After your first read, pass it as since: you get only \"changes\" since then, as a patch in the apply_setup patch format (your own commands are already counted, so it shows what the user changed; null = nothing), and model \"unchanged\" unless the 3D files changed. detail \"summary\" returns only names (objects, surfaces → layers, scenes). parts: false leaves out the parts table; a string keeps only parts whose name contains it.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1025,10 +1025,18 @@ const DEFAULT_TOOLS = [
   },
   {
     "name": "get_setup_reference",
-    "description": "The reference for the facecast-setup format: every field, generator (layer kind) with its parameters, motion presets, audio links, scenes and camera. Read it before apply_setup.",
+    "description": "The reference for the facecast-setup format. Without topics: every field, scenes, camera and a one-line index of the generators (layer kinds). Ask in the same call for what you will use: topics with the generator kinds whose parameters you need and \"composing\" (layout units, motion presets, recipes) before building screens; \"all\" for everything. Read it before apply_setup.",
     "inputSchema": {
       "type": "object",
-      "properties": {}
+      "properties": {
+        "topics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Generator kinds whose parameters you need (e.g. \"label\", \"shape\", \"icon\"), \"composing\" (layout units, motion presets, recipes), \"touch\", \"tips\", or \"all\". Without: the format and a one-line index of generators."
+        }
+      }
     },
     "annotations": {
       "title": "Setup format reference",
@@ -1912,8 +1920,8 @@ function outdatedNote() {
 }
 
 const INSTRUCTIONS = `facecast puts live visuals on the faces of 3D models (screens, LEDs, light rings) and animates objects and the camera.
-Workflow: open_editor (if not connected) → get_scene → get_setup_reference → apply_setup / set_object / animate_insertion / camera_move → inspect to check → save_project, export_html or export_video.
-Work fast and lean: read the whole project once, then call get_scene with since: <the version it returned> to get only what changed. Edit with apply_setup patches (only the changes, lists keyed by name), never by resending the whole setup. Check placement and motion with inspect (text: where everything is in the frame and on its Surface, what is cut off, hidden, covered, too small or low in contrast; with times it reads as a log of what moves) instead of screenshots; use render_frame (with times for a contact sheet) only to judge looks. Chain steps with batch.
+Workflow: open_editor (if not connected) → get_scene → get_setup_reference (with topics: the layer kinds you will use, and "composing" for screens) → apply_setup / set_object / animate_insertion / camera_move → inspect to check → save_project, export_html or export_video.
+Work fast and lean: read the whole project once, then call get_scene with since: <the version it returned> to get only what changed. Edit with apply_setup patches (only the changes, lists keyed by name), never by resending the whole setup. apply_setup reports problems on the Surfaces you changed (check); read its adjusted and errors: they say what was misspelled or changed and how to fix it. Check placement and motion with inspect (text: where everything is in the frame and on its Surface, what is cut off, hidden, covered, too small or low in contrast; with times it reads as a log of what moves) instead of screenshots; use render_frame only to judge looks: with surface for one screen's design flat (cheapest), with times for a contact sheet. Chain steps with batch.
 Every change is one undo step in the editor, and the user sees it live. The user can edit in the editor between your calls: results then list user_edits_since_last_command — build on those edits, never undo them unless asked. Keep existing surfaces unless asked; target mesh names from the parts table in get_scene.`;
 
 // ---------------------------------------------------------------- MCP over stdio (JSON-RPC, one message per line)
