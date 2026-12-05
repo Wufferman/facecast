@@ -216,6 +216,11 @@ export async function connectAgent(port: number, token: string) {
           features: [...s.features],
           mode,
         });
+        // An agent keys things "at the playhead": it must not run while the agent works.
+        if (mode === 'mcp') {
+          const { usePlayhead } = await import('../state/playhead');
+          usePlayhead.setState({ playing: false });
+        }
         if (updateAvailable && !updateToastShown) {
           updateToastShown = true;
           const { useUI } = await import('../state/ui');

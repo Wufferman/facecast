@@ -66,6 +66,17 @@ function triangleNormals(mesh: THREE.Mesh, each: (tri: number, n: THREE.Vector3,
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
+/** A mesh's material as the file names it, with its base colour ("pcb_green #2e7d32"). */
+function materialLabel(m: THREE.Material | THREE.Material[]): string | undefined {
+  const list = Array.isArray(m) ? m : [m];
+  const out = list.map((x) => {
+    const c = (x as THREE.MeshStandardMaterial).color;
+    return [x.name, c ? `#${c.getHexString(THREE.SRGBColorSpace)}` : ''].filter(Boolean).join(' ');
+  });
+  const s = [...new Set(out.filter(Boolean))].join(', ');
+  return s || undefined;
+}
+
 export function modelInfo(engine: Engine, doc: Doc): ModelInfo {
   const names = meshNames(engine);
   const meshes: MeshInfo[] = atRest(engine, () =>
@@ -108,6 +119,7 @@ export function modelInfo(engine: Engine, doc: Doc): ModelInfo {
         size: [r3(size.x), r3(size.y), r3(size.z)] as [number, number, number],
         facing,
         internal: engine.hiddenMeshes.has(mesh) || undefined,
+        material: materialLabel(mesh.material),
       };
     }),
   );

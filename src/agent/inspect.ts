@@ -510,7 +510,8 @@ export function inspectMoment(doc: Doc, t: number, opts: InspectOptions): Moment
     }
     const { rect, world, behind } = objectExtent(e.model, cam, hidden);
     if (world.isEmpty()) continue;
-    boxes.push({ name: o.name, box: world });
+    // Floors and backdrops sit below and around everything on purpose.
+    if (!o.ground) boxes.push({ name: o.name, box: world });
     const area = rect.empty ? 0 : rect.visibleArea();
     if (!area) line.fields.push(['frame', 'out of frame']);
     else {
@@ -522,7 +523,7 @@ export function inspectMoment(doc: Doc, t: number, opts: InspectOptions): Moment
     line.fields.push(['box', `box x ${r2(world.min.x)}…${r2(world.max.x)} y ${r2(world.min.y)}…${r2(world.max.y)} z ${r2(world.min.z)}…${r2(world.max.z)}`]);
     const size = world.getSize(new THREE.Vector3());
     const tol = Math.max(0.005, size.y * 0.01);
-    if (world.min.y < -tol) {
+    if (world.min.y < -tol && !o.ground) {
       line.fields.push(['floor', `${r2(-world.min.y)} below the floor`]);
       warnings.push(`object ${q(o.name)} sinks ${r2(-world.min.y)} below the floor`);
     }

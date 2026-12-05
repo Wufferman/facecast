@@ -323,6 +323,15 @@
           "surface": {
             "type": "string",
             "description": "A Surface's name: its content flat and head-on (default 512 px long side) instead of the 3D view — the cheapest way to judge how a screen's design looks"
+          },
+          "compare": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "Two times: how much the frames differ, as text (e.g. a loop's first and last frame)"
           }
         }
       },
@@ -709,6 +718,10 @@
           },
           "with_history": {
             "type": "boolean"
+          },
+          "new_version": {
+            "type": "boolean",
+            "description": "Save next to path as name_v2, _v3… instead of overwriting"
           }
         },
         "required": [
@@ -829,6 +842,83 @@
         "writeFile": {
           "arg": "path",
           "field": "data"
+        }
+      }
+    },
+    {
+      "name": "export_stills",
+      "description": "Writes still images (hero frames for review) into a folder: by default one per scene, at its middle (at \"start\" or \"end\" for those), or one per time in times. 1920×1080 PNG unless asked; camera as in render_frame.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dir": {
+            "type": "string",
+            "description": "Folder to write into"
+          },
+          "times": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 50
+          },
+          "at": {
+            "type": "string",
+            "enum": [
+              "start",
+              "middle",
+              "end"
+            ]
+          },
+          "width": {
+            "type": "number"
+          },
+          "height": {
+            "type": "number"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "png",
+              "jpeg"
+            ]
+          },
+          "transparent": {
+            "type": "boolean"
+          },
+          "camera": {
+            "description": "\"timeline\" (default), \"view\" (the editor's view), a pose {position, target, fov, roll} or {frame: [object or Surface names], from: [x,y,z] direction, padding}: looks from there without changing the timeline; the pose used is returned (keep it as a shot)",
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "timeline",
+                  "view"
+                ]
+              },
+              {
+                "type": "object"
+              }
+            ]
+          }
+        },
+        "required": [
+          "dir"
+        ]
+      },
+      "annotations": {
+        "title": "Export stills",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "relay": {
+        "command": "export_stills",
+        "timeout": 600000,
+        "writeFiles": {
+          "arg": "dir",
+          "field": "files"
         }
       }
     },

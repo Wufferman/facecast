@@ -26,8 +26,8 @@ import { spawn } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { homedir, hostname, networkInterfaces } from 'node:os';
 import dgram from 'node:dgram';
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 
 const VERSION = '0.9.0';
 /** What this server can do beyond the basic bridge; the editor says what it can do in /hello. */
@@ -982,6 +982,18 @@ const vec3 = { type: 'array', items: num, minItems: 3, maxItems: 3 };
 const EASES = ['linear', 'easeIn', 'easeOut', 'easeInOut', 'step'];
 const absPath = (p) => resolve(process.cwd(), String(p));
 
+/** The first free "name_vN.ext" next to a file (v2 after an unversioned name). */
+function nextVersion(path) {
+  const ext = extname(path);
+  const stem = path.slice(0, path.length - ext.length);
+  const m = /^(.*)_v(\d+)$/.exec(stem);
+  const base = m ? m[1] : stem;
+  for (let n = m ? Number(m[2]) + 1 : 2; ; n++) {
+    const candidate = `${base}_v${n}${ext}`;
+    if (!existsSync(candidate)) return candidate;
+  }
+}
+
 /* TOOLS:BEGIN — generated from src/agent/tools.json by scripts/sync-mcp-tools.mjs; do not edit here. */
 const DEFAULT_TOOLS = [
   {
@@ -1306,6 +1318,15 @@ const DEFAULT_TOOLS = [
         "surface": {
           "type": "string",
           "description": "A Surface's name: its content flat and head-on (default 512 px long side) instead of the 3D view — the cheapest way to judge how a screen's design looks"
+        },
+        "compare": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Two times: how much the frames differ, as text (e.g. a loop's first and last frame)"
         }
       }
     },
@@ -1692,6 +1713,10 @@ const DEFAULT_TOOLS = [
         },
         "with_history": {
           "type": "boolean"
+        },
+        "new_version": {
+          "type": "boolean",
+          "description": "Save next to path as name_v2, _v3… instead of overwriting"
         }
       },
       "required": [
@@ -1816,6 +1841,83 @@ const DEFAULT_TOOLS = [
     }
   },
   {
+    "name": "export_stills",
+    "description": "Writes still images (hero frames for review) into a folder: by default one per scene, at its middle (at \"start\" or \"end\" for those), or one per time in times. 1920×1080 PNG unless asked; camera as in render_frame.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "dir": {
+          "type": "string",
+          "description": "Folder to write into"
+        },
+        "times": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 50
+        },
+        "at": {
+          "type": "string",
+          "enum": [
+            "start",
+            "middle",
+            "end"
+          ]
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "png",
+            "jpeg"
+          ]
+        },
+        "transparent": {
+          "type": "boolean"
+        },
+        "camera": {
+          "description": "\"timeline\" (default), \"view\" (the editor's view), a pose {position, target, fov, roll} or {frame: [object or Surface names], from: [x,y,z] direction, padding}: looks from there without changing the timeline; the pose used is returned (keep it as a shot)",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "timeline",
+                "view"
+              ]
+            },
+            {
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "required": [
+        "dir"
+      ]
+    },
+    "annotations": {
+      "title": "Export stills",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "relay": {
+      "command": "export_stills",
+      "timeout": 600000,
+      "writeFiles": {
+        "arg": "dir",
+        "field": "files"
+      }
+    }
+  },
+  {
     "name": "undo",
     "description": "Undoes (or with redo=true, redoes) the last change in the editor.",
     "inputSchema": {
@@ -1913,6 +2015,8 @@ function relayTool(def) {
   const field = (v) => (typeof v === 'string' && v ? v : null);
   const read = r.readFile && field(r.readFile.arg) ? { arg: r.readFile.arg, max: Math.min(1024, Number(r.readFile.maxMB) || 200) * 1048576 } : null;
   const write = r.writeFile && field(r.writeFile.arg) && field(r.writeFile.field) ? r.writeFile : null;
+  // Several files into a folder: the result's field is [{ name, data }].
+  const writeMany = r.writeFiles && field(r.writeFiles.arg) && field(r.writeFiles.field) ? r.writeFiles : null;
   const image = r.image && field(r.image.field) ? r.image : null;
   const timeout = Math.min(900_000, Math.max(5_000, Number(r.timeout) || 60_000));
   return {
@@ -1933,7 +2037,15 @@ function relayTool(def) {
       if (write) {
         out = absPath(args[write.arg]);
         delete params[write.arg];
+        // A new version next to the file instead of overwriting it: Teaser.facecast → Teaser_v2.facecast.
+        if (params.new_version) out = nextVersion(out);
+        delete params.new_version;
         params.file_name = basename(out);
+      }
+      let dir = null;
+      if (writeMany) {
+        dir = absPath(args[writeMany.arg]);
+        delete params[writeMany.arg];
       }
       const res = await call(r.command, params, timeout);
       const obj = res && typeof res === 'object' && !Array.isArray(res) && !Buffer.isBuffer(res) ? { ...res } : null;
@@ -1951,6 +2063,16 @@ function relayTool(def) {
         const kb = statSync(out).size / 1024;
         const size = kb > 2048 ? `${(kb / 1024).toFixed(1)} MB` : `${kb.toFixed(0)} kB`;
         return text(`Wrote ${out}${message ? `: ${message}` : ''} (${size}).${note}`);
+      }
+      if (dir && obj && Array.isArray(obj[writeMany.field])) {
+        mkdirSync(dir, { recursive: true });
+        const names = [];
+        for (const f of obj[writeMany.field]) {
+          const name = basename(String(f.name));
+          writeFileSync(join(dir, name), bytes(f.data));
+          names.push(name);
+        }
+        return text(`Wrote ${names.length} file${names.length === 1 ? '' : 's'} to ${dir}: ${names.join(', ')}${message ? `. ${message}` : ''}.${note}`);
       }
       if (image && obj?.[image.field] !== undefined) {
         const img = { type: 'image', data: bytes(obj[image.field]).toString('base64'), mimeType: String(obj[image.mime] ?? 'image/png') };

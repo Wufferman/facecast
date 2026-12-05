@@ -145,3 +145,46 @@ describe('the Guide', () => {
     expect(briefGaps({ ...b, story: 'A teaser' }, { objects: [] })[0]).toMatch(/say a little more/i);
   });
 });
+
+describe('quick batch', () => {
+  it('visible_range writes the visible keys; ground is kept and reported', () => {
+    const r = applyPatch(doc(), { objects: { Phone: { visible_range: [1, 2.5], ground: true } } });
+    expect(r.errors).toEqual([]);
+    const o = r.doc.objects[0];
+    expect(o.tracks.visible.map((k) => [k.t, k.v])).toEqual([
+      [0, false],
+      [1, true],
+      [2.5, false],
+    ]);
+    expect(o.ground).toBe(true);
+    expect(docToSetup(r.doc).objects![0].ground).toBe(true);
+    expect(evaluateTrack(o.tracks.visible, 1.5)).toBe(true);
+    expect(evaluateTrack(o.tracks.visible, 3)).toBe(false);
+    const bad = applyPatch(doc(), { objects: { Phone: { visible_range: [3, 1] } } });
+    expect(bad.warnings[0]).toMatch(/visible_range needs/);
+  });
+
+  it('uv: + offset moves content right/up, + rotation turns it clockwise and makes a wide canvas tall', async () => {
+    const { planarUV, DEFAULT_UV } = await import('../src/core/uv');
+    // A 2 × 1 rectangle facing the camera (+z): left-bottom, right-bottom, right-top, left-top.
+    const quad = [-1, -0.5, 0, 1, -0.5, 0, 1, 0.5, 0, -1, 0.5, 0];
+    expect(planarUV(quad, DEFAULT_UV).aspect).toBeCloseTo(2);
+    // Offset +0.1 in u: the right edge now shows canvas u 0.9, i.e. the content moved right.
+    expect(planarUV(quad, { ...DEFAULT_UV, offset: [0.1, 0] }).uvs[2]).toBeCloseTo(0.9);
+    const rot = planarUV(quad, { ...DEFAULT_UV, rotation: 90 });
+    expect(rot.aspect).toBeCloseTo(0.5);
+    // The top edge of the faces shows the canvas's left edge: content turned clockwise.
+    expect(rot.uvs[6]).toBeCloseTo(0);
+    expect(rot.uvs[4]).toBeCloseTo(0);
+  });
+
+  it('the parts table lists materials only when the file has them', async () => {
+    const { partsTable } = await import('../src/core/partsTable');
+    const m = { name: 'Board', triangles: 10, center: [0, 0, 0] as [number, number, number], size: [1, 1, 1] as [number, number, number], facing: { top: 1 } };
+    expect(partsTable([m])).not.toContain('material');
+    const t = partsTable([{ ...m, material: 'pcb_green #2e7d32' }, { ...m, name: 'Bare' }]);
+    expect(t.split('\n')[0]).toMatch(/\| material$/);
+    expect(t).toContain('| pcb_green #2e7d32');
+    expect(t.split('\n')[2]).toMatch(/\| —$/);
+  });
+});

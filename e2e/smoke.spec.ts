@@ -1884,3 +1884,48 @@ test('the Guide: the user describes the film and adds files, the agent reads it,
     await mcp.stop();
   }
 });
+
+test('quick agent helpers: canvas aspect after uv changes, frame compare, stills, versioned saves, ground objects', async ({ page, baseURL }) => {
+  const errors = await openApp(page);
+  const mcp = startMcp(baseURL!, undefined, undefined, 47629);
+  const text = (r: any) => r.content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n');
+  try {
+    await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    const link = /(http\S+#agent=\d+:\S+)/.exec((await mcp.tool('open_editor', { launch: false, wait_seconds: 0.2 })).content[0].text)![1];
+    await page.goto(link);
+    await expect(page.getByTestId('agent-open')).toContainText('Agent connected');
+    await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+    // Connecting an agent pauses playback.
+    expect(await page.evaluate(() => (window as any).__facecast.playhead.getState().playing)).toBe(false);
+    const scene = JSON.parse(text(await mcp.tool('get_scene', { parts: false })));
+    const screen = scene.setup.surfaces[0].name;
+
+    // A uv rotation turns the canvas: apply_setup says so.
+    const turned = JSON.parse(text(await mcp.tool('apply_setup', { setup: { surfaces: { [screen]: { uv: { rotation: 90 } } } } })));
+    expect(turned.summary.join('\n')).toMatch(new RegExp(`"${screen}" canvas aspect [\\d.]+ → [\\d.]+`));
+
+    // The same moment twice is the same frame; a loop check is one call.
+    expect(text(await mcp.tool('render_frame', { compare: [1, 1] }))).toContain(': the same');
+
+    // Stills into a folder, and saves that never overwrite.
+    const dir = mkdtempSync(join(tmpdir(), 'facecast-stills-'));
+    const stills = text(await mcp.tool('export_stills', { dir, times: [0.5, 2], width: 320, height: 180 }));
+    expect(stills).toContain('Wrote 2 files');
+    expect(readdirSync(dir).sort()).toEqual(['t_0.50s.png', 't_2.00s.png']);
+    expect(readFileSync(join(dir, 't_2.00s.png')).subarray(1, 4).toString()).toBe('PNG');
+    const file = join(dir, 'Teaser.facecast');
+    await mcp.tool('save_project', { path: file });
+    expect(text(await mcp.tool('save_project', { path: file, new_version: true }))).toContain('Teaser_v2.facecast');
+    expect(text(await mcp.tool('save_project', { path: file, new_version: true }))).toContain('Teaser_v3.facecast');
+
+    // An object pushed under the floor is a problem, unless it is marked as ground.
+    const name = scene.setup.objects[0].name;
+    await mcp.tool('set_object', { object: name, position: [0, -0.3, 0] });
+    expect(text(await mcp.tool('inspect'))).toContain('below the floor');
+    await mcp.tool('apply_setup', { setup: { objects: { [name]: { ground: true } } } });
+    expect(text(await mcp.tool('inspect'))).not.toContain('sinks');
+    expect(errors).toEqual([]);
+  } finally {
+    await mcp.stop();
+  }
+});

@@ -363,6 +363,49 @@ async function referenceSheet(items: { f: { assetId: string; name: string }; i: 
   return encodeImage(canvas, false);
 }
 
+/**
+ * How much two moments differ, as numbers (a loop's first and last frame, a cut that should
+ * match): mean and largest channel difference and the share of pixels that visibly changed.
+ */
+async function compareFrames(p: Params): Promise<Out> {
+  const { renderFrames } = await import('../export/render');
+  const doc = useDoc.getState().doc;
+  const clampT = (t: number) => Math.min(doc.timeline.duration, Math.max(0, t));
+  const times = (p.compare as unknown[]).slice(0, 2).map((t) => clampT(n(t, 0)));
+  if (times.length !== 2) throw new Error('compare: give two times, e.g. [0, 5.96].');
+  const width = Math.round(Math.min(960, Math.max(64, n(p.width, 480))));
+  const height = Math.round(Math.min(960, Math.max(64, n(p.height, 270))));
+  await settle(times[0]);
+  const pose = lookPose(p.camera, times[0], width / height);
+  const px: Uint8ClampedArray[] = [];
+  const scratch = document.createElement('canvas');
+  scratch.width = width;
+  scratch.height = height;
+  const ctx = scratch.getContext('2d', { willReadFrequently: true })!;
+  await renderFrames({ width, height, fps: doc.timeline.fps, start: times[0], frames: 2, times, transparent: false, followCamera: p.camera !== 'view', ...(pose ? { pose } : {}) }, (canvas) => {
+    ctx.drawImage(canvas, 0, 0, width, height);
+    px.push(ctx.getImageData(0, 0, width, height).data);
+  });
+  const [a, b] = px;
+  let sum = 0;
+  let max = 0;
+  let changed = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]));
+    sum += d;
+    if (d > max) max = d;
+    if (d > 8) changed++;
+  }
+  const count = a.length / 4;
+  const mean = sum / count;
+  const share = (changed / count) * 100;
+  const verdict = max <= 8 ? 'the same' : share < 0.5 ? 'nearly the same' : share < 5 ? 'slightly different' : 'different';
+  return {
+    result: { message: `${times[0].toFixed(2)} s vs ${times[1].toFixed(2)} s at ${width}×${height}: ${verdict} (mean difference ${mean.toFixed(2)}/255, largest ${max}/255, ${share.toFixed(1)}% of pixels changed by more than 8/255)` },
+    note: `compare: ${verdict}`,
+  };
+}
+
 /** The project when an atomic batch began (to roll back to). */
 let groupStart: Doc | null = null;
 
@@ -424,6 +467,9 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
         const { partsTable } = await import('../core/partsTable');
         const q = typeof p.parts === 'string' && p.parts ? p.parts.toLowerCase() : '';
         const { meshes, ...rest } = info;
+        // Surface aspects change with their faces and uv (rotation turns a landscape canvas
+        // portrait): read them now, not from the parts cache, which follows only the 3D files.
+        rest.surfaces = doc.surfaces.map((s) => ({ name: s.name, aspect: Math.round((engine.surfaceVisual(s.id)?.aspect ?? 1) * 1000) / 1000 }));
         result.model = { ...rest, parts: partsTable(q ? meshes.filter((m) => m.name.toLowerCase().includes(q)) : meshes) };
       } else result.model = null;
     }
@@ -474,9 +520,19 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     const r = applySetup(doc, full as never, targetResolver(engine));
     const applied = !r.errors.length && !p.dry_run;
     let check: string | null = null;
+    const aspectOf = (id: string) => Math.round((engine.surfaceVisual(id)?.aspect ?? 0) * 1000) / 1000;
+    const aspectsBefore = new Map(doc.surfaces.map((s) => [s.id, aspectOf(s.id)]));
     if (applied) {
       const next = r.doc;
       useDoc.getState().mutate((d) => void Object.assign(d, structuredClone(next)));
+      // New faces or uv (a rotation turns a canvas portrait) change the canvas: sizes in % of
+      // its short side change meaning with it.
+      engine.syncSurfaces(useDoc.getState().doc);
+      for (const s of useDoc.getState().doc.surfaces) {
+        const a = aspectOf(s.id);
+        const was = aspectsBefore.get(s.id);
+        if (a && was !== a) r.summary.push(`"${s.name}" canvas aspect ${was ? `${was} → ` : ''}${a} (${a < 0.95 ? 'portrait' : a > 1.05 ? 'landscape' : 'square'})`);
+      }
       const sel = useUI.getState().selectedSurfaceId;
       if (sel && !next.surfaces.some((s) => s.id === sel)) useUI.getState().selectSurface(next.surfaces[0]?.id ?? null);
       if (agentView && agentPatch) {
@@ -502,6 +558,7 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     const { renderFrames, snapshot } = await import('../export/render');
     const doc = useDoc.getState().doc;
     if (typeof p.surface === 'string') return renderSurface(p);
+    if (Array.isArray(p.compare)) return compareFrames(p);
     const clampT = (t: number) => Math.min(doc.timeline.duration, Math.max(0, t));
     const times = (Array.isArray(p.times) && p.times.length ? p.times.slice(0, 16).map((t) => clampT(n(t, 0))) : [clampT(n(p.time, usePlayhead.getState().time))]) as number[];
     const sheet = times.length > 1;
@@ -572,6 +629,37 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
       },
       note: sheet ? `${times.length} frames` : `${width}×${height} at ${times[0].toFixed(2)} s`,
     };
+  },
+
+  /** Stills (hero frames) as image files: one per scene (its middle, or start/end) or at given times. */
+  async export_stills(p, progress) {
+    if (serverBefore('0.9.0')) throw new Error('Writing stills needs facecast-mcp 0.9.0 or newer: ask the user to update it (Agent → download facecast.mcpb).');
+    const { renderFrames, snapshot } = await import('../export/render');
+    const doc = useDoc.getState().doc;
+    const at = p.at === 'start' ? 0 : p.at === 'end' ? 1 : 0.5;
+    const clampT = (t: number) => Math.min(doc.timeline.duration, Math.max(0, t));
+    const slug = (x: string) => x.replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'still';
+    let shots: { t: number; name: string }[];
+    if (Array.isArray(p.times) && p.times.length) shots = p.times.slice(0, 50).map((t) => clampT(n(t, 0))).map((t) => ({ t, name: `t_${t.toFixed(2)}s` }));
+    else if (doc.scenes.length) shots = doc.scenes.map((sc, i) => ({ t: clampT(sc.start + (sc.end - sc.start) * at - (at === 1 ? 1 / doc.timeline.fps : 0)), name: `${String(i + 1).padStart(2, '0')}_${slug(sc.name)}` }));
+    else shots = [0.1, 0.5, 0.9].map((k, i) => ({ t: clampT(doc.timeline.duration * k), name: `${i + 1}_t_${(doc.timeline.duration * k).toFixed(2)}s` }));
+    const width = Math.round(Math.min(3840, Math.max(64, n(p.width, 1920))));
+    const height = Math.round(Math.min(3840, Math.max(64, n(p.height, 1080))));
+    const png = p.format !== 'jpeg';
+    await settle(shots[0].t);
+    const pose = lookPose(p.camera, shots[0].t, width / height);
+    // Nested binary doesn't travel as raw bytes: base64, which the server decodes.
+    const files: { name: string; data: string }[] = [];
+    await renderFrames(
+      { width, height, fps: doc.timeline.fps, start: shots[0].t, frames: shots.length, times: shots.map((x) => x.t), transparent: !!p.transparent, followCamera: p.camera !== 'view', ...(pose ? { pose } : {}), onProgress: (d, total) => progress?.(d, total, `still ${d} of ${total}`) },
+      async (canvas, i) => {
+        const img = await encodeImage(snapshot(canvas), png || !!p.transparent);
+        let bin = '';
+        for (let k = 0; k < img.data.length; k += 0x8000) bin += String.fromCharCode(...img.data.subarray(k, k + 0x8000));
+        files.push({ name: `${shots[i].name}.${png || p.transparent ? 'png' : 'jpg'}`, data: btoa(bin) });
+      },
+    );
+    return { result: { files, message: shots.map((x) => `${x.name} at ${x.t.toFixed(2)} s`).join(', ') }, note: `${files.length} stills` };
   },
 
   async inspect(p, progress) {

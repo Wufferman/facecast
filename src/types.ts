@@ -38,6 +38,8 @@ export interface SceneObject {
   visible: boolean;
   upAxis: 'y' | 'z';
   tracks: Tracks;
+  /** A floor, backdrop or stage set: checks don't report it sinking below the floor or overlapping. */
+  ground?: boolean;
 }
 
 export type Projection = 'planar' | 'box' | 'cylindrical';

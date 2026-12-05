@@ -121,6 +121,10 @@ export interface SetupObject {
   parent?: string | null;
   /** Tracks: px, py, pz, rx, ry, rz (degrees), scale, visible. */
   keyframes?: Record<string, SetupKey[]>;
+  /** Shown only from start to end (s): shorthand for the visible keys. */
+  visible_range?: [number, number];
+  /** A floor, backdrop or stage set (checks ignore it sinking or overlapping). */
+  ground?: boolean;
 }
 
 export interface SetupCamera {
@@ -151,6 +155,8 @@ export interface MeshInfo {
   size: [number, number, number];
   /** Share of surface area facing each direction (front = +z, towards the default camera). */
   facing: Partial<Record<Facing, number>>;
+  /** The file's material: its name and base colour, e.g. "pcb_green #2e7d32". */
+  material?: string;
   /** Hidden internal part (not visible from outside). */
   internal?: boolean;
 }
@@ -211,6 +217,7 @@ export function docToSetup(doc: Doc): Setup {
       visible: o.visible,
       parent: (doc.objects ?? []).find((p) => p.id === o.parent)?.name ?? null,
       keyframes: keysOut(o.tracks ?? {}),
+      ...(o.ground ? { ground: true } : {}),
     })),
     surfaces: doc.surfaces.map((s) => ({
       name: s.name,
@@ -376,7 +383,7 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 - **animation**: \`turntable\`: { \`enabled\`, \`revolutions\` (per timeline, may be negative) }, \`clip\` (glTF clip name or null), \`clipSpeed\`.
 
 **Objects** — the 3D files in the scene (you can move and animate them, not add new ones). Each is scaled to fit a sphere of radius 1 and stands on the floor at its position:
-- \`name\` (existing object), \`position\` [x, y, z] in scene units (1 ≈ the object's radius; y is up, 0 = floor), \`rotation\` [x, y, z] in degrees, \`scale\` (1 = as loaded), \`visible\`, \`parent\` (name of an object to attach to: it then moves, turns and scales with the parent, and its position is relative to the parent), \`keyframes\`: tracks \`px\`, \`py\`, \`pz\`, \`rx\`, \`ry\`, \`rz\`, \`scale\`, \`visible\`.
+- \`name\` (existing object), \`position\` [x, y, z] in scene units (1 ≈ the object's radius; y is up, 0 = floor), \`rotation\` [x, y, z] in degrees, \`scale\` (1 = as loaded), \`visible\`, \`parent\` (name of an object to attach to: it then moves, turns and scales with the parent, and its position is relative to the parent), \`keyframes\`: tracks \`px\`, \`py\`, \`pz\`, \`rx\`, \`ry\`, \`rz\`, \`scale\`, \`visible\`. \`visible_range\`: [start, end] shows it only then (writes the visible keys; for flipbooks and lineups, step each object's range). \`ground\`: true marks a floor, backdrop or set piece, so checks don't report it sinking below the floor or overlapping.
 - Animate objects together: e.g. a phone sliding onto a charger (\`px\` keys), a lid opening (\`rx\`), a device dropping in (\`py\` from 2 to 0, ease "easeOut"), earbuds attached to their case (\`parent\`). The turntable spins everything.
 - Inserting one object into another (a card into a slot, a plug into a socket, a watch onto a dock): give the inserted object its final, seated \`position\`/\`rotation\` as the last keys, and start it outside along the insertion axis (e.g. 1–1.5 × its size above for a top slot). For a natural move, add a key where it is lined up just outside the opening (same rotation as seated), hold it ~0.1 s, then push straight in with "easeInOut"; the first key may come from the side, tilted 15–25°. Attaching it to the receiving object (\`parent\`) makes the axes follow that object.
 
@@ -384,7 +391,7 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 - \`name\` (unique), \`target\`: \`"existing"\` (keep the faces of the existing Surface with this name) or \`{ "mesh": "<mesh name>" }\` (whole mesh) or \`{ "mesh": "<mesh name>", "facing": "front" | "back" | "left" | "right" | "top" | "bottom", "tolerance": 25 }\` (only the faces of that mesh pointing that way; front = towards the default camera, +z). With several objects, mesh names read "Object › Mesh" (or add \`"object": "<name>"\`).
 - \`visible\` (bool), \`resolution\` (max texture px: 256/512/1024/2048).
 - \`material\`: \`baseColor\` (hex, shown where layers are transparent — the "screen off" colour), \`baseOpacity\` (0–1; 0 lets the original model show through), \`emissive\` (0–10; how strongly the content glows; screens ~1.5, LEDs 3–5), \`glass\` (bool, glossy cover), \`roughness\` (0–1), \`look\` ("none" | "lcd" | "oled" | "pixel"), \`pixelDensity\` (pixels across, for the looks).
-- \`uv\`: \`projection\` ("planar" | "box" | "cylindrical"), \`rotation\` (degrees), \`scale\`, \`offset\` [u, v], \`flipU\`, \`flipV\`, \`axis\` ("auto" | "x" | "y" | "z", cylindrical only).
+- \`uv\` (how the canvas lies on the faces): \`projection\` ("planar" default: flat onto the plane that best fits the faces, image up = world up, or for faces pointing up/down the direction away from the default camera | "box": each face from its main axis | "cylindrical": wrapped around \`axis\`, "auto" = the axis all normals are perpendicular to), \`rotation\` (degrees; + turns the content clockwise on the faces; the canvas is measured after rotating, so 90 makes a landscape canvas portrait and its aspect, which apply_setup reports, follows), \`scale\` (one number for both axes, around the canvas centre; 2 = content twice as big, cropped), \`offset\` [u, v] (fractions of the canvas; + moves the content right / up), \`flipU\`, \`flipV\` (mirror).
 - \`layers\`: bottom layer first (later layers draw on top).
 - \`keyframes\`: { "emissive": [keys], "press": [keys] }.
 - **Physical press** (buttons, keys, switches): the "press" track (0 = up, 1 = pushed in) moves the mesh this Surface sits on into the device by \`pressDepth\` (% of model size, default 1.2). A natural click: \`[{ "t": 2, "v": 0, "ease": "easeIn" }, { "t": 2.07, "v": 1, "ease": "linear" }, { "t": 2.22, "v": 1, "ease": "easeOut" }, { "t": 2.32, "v": 0 }]\`. Pair it with an emissive flash or with screen content whose clip starts right after (cause and effect).
@@ -729,7 +736,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       const v3 = (v: unknown, fb: [number, number, number], lo: number, hi: number): [number, number, number] =>
         Array.isArray(v) && v.length === 3 ? [clamp(v[0], lo, hi, fb[0]), clamp(v[1], lo, hi, fb[1]), clamp(v[2], lo, hi, fb[2])] : fb;
       // Keys get new ids on every apply: compare what they do, so only real changes are reported.
-      const state = () => JSON.stringify([o.position, o.rotation, o.scale, o.visible, o.parent, Object.entries(o.tracks).map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])])]);
+      const state = () => JSON.stringify([o.position, o.rotation, o.scale, o.visible, o.parent, !!o.ground, Object.entries(o.tracks).map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])])]);
       const before = state();
       o.position = v3(so.position, o.position, -100, 100);
       o.rotation = v3(so.rotation, o.rotation, -3600, 3600);
@@ -753,6 +760,22 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
                   ? { key: track, label: track, type: 'number', default: 1, min: 0.01, max: 100 }
                   : null,
         );
+      const vr = so.visible_range;
+      if (vr !== undefined) {
+        if (Array.isArray(vr) && vr.length === 2 && vr.every((x) => Number.isFinite(x)) && vr[1] > vr[0]) {
+          const [a, b] = [clampT(vr[0]), clampT(vr[1])];
+          const keys: Keyframe[] = [];
+          if (a > 0) keys.push({ id: uid('k'), t: 0, v: false, ease: 'step' });
+          keys.push({ id: uid('k'), t: a, v: true, ease: 'step' });
+          if (b < duration) keys.push({ id: uid('k'), t: b, v: false, ease: 'step' });
+          o.tracks = { ...o.tracks, visible: keys };
+          o.visible = true;
+        } else warnings.push(`Object "${so.name}": visible_range needs [start, end] in seconds with end after start; skipped.`);
+      }
+      if (typeof so.ground === 'boolean') {
+        if (so.ground) o.ground = true;
+        else delete o.ground;
+      }
       if (state() !== before)
         summary.push(`Object "${o.name}": ${Object.keys(o.tracks).length ? `animated (${Object.keys(o.tracks).join(', ')})` : 'moved'}`);
     }
