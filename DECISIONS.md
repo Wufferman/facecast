@@ -663,4 +663,15 @@ while dragging a slider, orbiting, scrubbing and playing, on the production buil
   timer, which there took ~1 s, twice per command. When the tab is hidden it now only yields
   (a MessageChannel message, which isn't throttled); nothing is drawn to a hidden tab, and
   renders for the agent are made explicitly.
+- Repeat reads by difference: the editor keeps the full setup the agent knows (its last
+  get_scene plus the effects of its own commands) and a version id for that read. get_scene
+  with `since` = that id answers with diffSetup(known, now) in the apply_setup patch format,
+  items it adds written compactly; any other id (an older read, or a new conversation after an
+  editor reload) gets the whole project with a note. Comparing full setups, not compact ones,
+  means a value set back to its default still shows as a change. The parts table is sent
+  again only when the model or assets changed. apply_setup treats a setup whose surfaces,
+  objects or scenes are objects keyed by name as a patch: that shape can't be a whole setup.
+- History entries get their message a moment after they are made (describing the change is
+  async). Sending or saving with history right after an edit exported the placeholder; it
+  now waits for pending descriptions (historySettled).
 

@@ -98,12 +98,23 @@ export function commitPending() {
   // The entry exists right away (so the order is right); what changed is filled in a moment later.
   const id = newId();
   push({ id, at: Date.now(), author: p.author, message: summary(p.author, []), changes: [], doc: p.last, parent: p.base });
-  void describe(p.base, p.last).then((changes) =>
+  const done = describe(p.base, p.last).then((changes) =>
     useHistory.setState((s) => {
       if (!changes.length) return { commits: s.commits.filter((c) => c.id !== id) };
       return { commits: s.commits.map((c) => (c.id === id ? { ...c, changes, message: c.fixed ? c.message : summary(p.author, changes) } : c)) };
     }),
   );
+  describing.add(done);
+  void done.finally(() => describing.delete(done));
+}
+
+/** Entries whose description (message, what changed) is still being worked out. */
+const describing = new Set<Promise<unknown>>();
+
+/** Commits pending changes and waits until every entry has its message: before saving or sending the history. */
+export async function historySettled() {
+  commitPending();
+  while (describing.size) await Promise.allSettled([...describing]);
 }
 
 function push(c: Commit) {

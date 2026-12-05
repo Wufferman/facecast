@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applySetup, buildPrompt, compactSetup, docToSetup, parseSetupText, type ApplyContext, type ModelInfo } from '../src/core/setup';
-import { rebaseSetup } from '../src/core/setupMerge';
+import { applySetup, buildPrompt, compactPatch, compactSetup, docToSetup, parseSetupText, type ApplyContext, type ModelInfo } from '../src/core/setup';
+import { diffSetup, rebaseSetup } from '../src/core/setupMerge';
 import { emptyDoc, migrateDoc } from '../src/core/docDefaults';
 import type { Doc } from '../src/types';
 import { defaultParams } from '../src/content/generators';
@@ -295,6 +295,19 @@ describe('compact setup (what agents read)', () => {
     expect(layers.find((l) => l.name === 'Clock')!.params.text).toBe('10:00');
     expect(layers.find((l) => l.name === 'UI')!.opacity).toBe(0.5);
     expect(noIds(layers.find((l) => l.name === 'Dot'))).toEqual(noIds(applySetup(d, docToSetup(d), ctx).doc.surfaces[0].layers.find((l) => l.name === 'Dot')));
+  });
+});
+
+describe('changes since the last read', () => {
+  it('lists new items compactly and keeps changed values, defaults included', () => {
+    const d = doc();
+    const after = structuredClone(d);
+    after.surfaces[0].layers[0].opacity = 1;
+    after.surfaces[0].layers.push({ id: 'l9', name: 'Badge', kind: 'label', visible: true, opacity: 1, blend: 'normal', fit: 'fill', params: { ...defaultParams('label'), text: 'New' }, tracks: {}, span: null, motion: [] } as never);
+    d.surfaces[0].layers[0].opacity = 0.5;
+    const base = docToSetup(d);
+    const patch = compactPatch(diffSetup(base, docToSetup(after))!, base);
+    expect(patch).toEqual({ surfaces: { Display: { layers: { UI: { opacity: 1 }, Badge: { name: 'Badge', kind: 'label', params: { text: 'New' } } } } } });
   });
 });
 

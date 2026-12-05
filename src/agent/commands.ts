@@ -116,12 +116,22 @@ let agentView: Record<string, unknown> | null = null;
 let viewHandled = false;
 /** The project right after the agent's last command (to notice the user's edits). */
 let lastAgentDoc: Doc | null = null;
+/**
+ * The full setup the agent knows: its last get_scene plus the effects of its own commands
+ * since. get_scene with `since` answers with the changes from this, not the whole project.
+ */
+let agentFull: Record<string, unknown> | null = null;
+/** Version id of the agent's last read; `since` must name it. */
+let readVersion = '';
+let readCount = 0;
+/** Model parts key at the agent's last read: the parts table is resent only when it changed. */
+let readPartsKey = '';
 
 const toSetup = async (doc: Doc) => (await import('../core/setup')).docToSetup(doc) as unknown as Record<string, unknown>;
 
 const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>> = {
   async get_scene(p) {
-    const { docToSetup, compactSetup } = await import('../core/setup');
+    const { docToSetup, compactSetup, compactPatch } = await import('../core/setup');
     const doc = useDoc.getState().doc;
     const ui = useUI.getState();
     const surface = doc.surfaces.find((s) => s.id === ui.selectedSurfaceId);
@@ -150,12 +160,28 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
         cameraKeys: doc.cameraKeys.length,
       };
     } else {
-      // Values at their defaults are left out: about half the tokens on layered projects.
-      result.setup = compactSetup(docToSetup(doc));
-      agentView = structuredClone(result.setup) as Record<string, unknown>;
+      const full = docToSetup(doc);
+      // Changes since the agent's last read (the version it names): only what is new to it.
+      const since = typeof p.since === 'string' && p.since === readVersion && agentFull ? agentFull : null;
+      if (since) {
+        const d = diffSetup(since, full);
+        result.changes = d ? compactPatch(d, since as never) : null;
+      } else {
+        if (typeof p.since === 'string' && p.since) result.since_unknown = `"${p.since}" is not your latest read (or the editor restarted): here is the whole project.`;
+        // Values at their defaults are left out: about half the tokens on layered projects.
+        result.setup = compactSetup(full);
+      }
+      agentFull = full as unknown as Record<string, unknown>;
+      agentView = compactSetup(full) as unknown as Record<string, unknown>;
       viewHandled = true;
+      readVersion = `v${++readCount}`;
+      result.version = readVersion;
     }
-    if (p.parts !== false && p.detail !== 'summary') {
+    const partsKey = `${engine.modelVersion}|${doc.assets.map((a) => a.id).join(',')}`;
+    const partsUnchanged = result.changes !== undefined && partsKey === readPartsKey && p.parts === undefined;
+    if (p.detail !== 'summary') readPartsKey = partsKey;
+    if (partsUnchanged) result.model = 'unchanged';
+    else if (p.parts !== false && p.detail !== 'summary') {
       const info = await modelParts();
       if (info && typeof p.parts === 'string' && p.parts) {
         const q = p.parts.toLowerCase();
@@ -184,7 +210,9 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     let kept: string[] = [];
     let conflicts: string[] = [];
     let agentPatch: Record<string, unknown> | null = null;
-    if (p.patch) full = { ...(mergeNamed(current, setup) as Record<string, unknown>), format: SETUP_FORMAT, version: 1 };
+    // Lists given as objects keyed by name can only be a patch: treat them as one even without patch:true.
+    const keyed = ['surfaces', 'objects', 'scenes'].some((k) => (setup as Record<string, unknown>)[k] && typeof (setup as Record<string, unknown>)[k] === 'object' && !Array.isArray((setup as Record<string, unknown>)[k]));
+    if (p.patch || (keyed && p.replace !== true)) full = { ...(mergeNamed(current, setup) as Record<string, unknown>), format: SETUP_FORMAT, version: 1 };
     else if (agentView && p.replace !== true) {
       // A whole setup, based on what the agent saw: apply only what it changed, on top of the
       // project as it is now (with whatever the user did in the editor meanwhile).
@@ -521,6 +549,8 @@ export async function runAgentCommand(method: string, params: Params, progress?:
       const d = diffSetup(await toSetup(before), await toSetup(after));
       // The agent knows the effect of its own commands.
       if (d && !viewHandled && agentView) agentView = mergeNamed(agentView, d) as Record<string, unknown>;
+      // What the agent knows includes the effect of its own command (not the user's edits).
+      if (d && agentFull && method !== 'get_scene') agentFull = mergeNamed(agentFull, d) as Record<string, unknown>;
       if (d) flashChanges(d, after);
     }
     lastAgentDoc = after;

@@ -440,6 +440,8 @@ export async function projectBytes(opts: { forViewer?: boolean; viewOnly?: boole
   let history: { data: unknown; assetIds: string[] } | undefined;
   if (opts.withHistory && !opts.forViewer) {
     const H = await import('./state/history');
+    // Entries made just now get their messages a moment later: wait for them.
+    await H.historySettled();
     const data = H.exportHistory();
     if (data) {
       const extra = [...H.historyAssets()].filter(([id]) => !doc.assets.some((a) => a.id === id));

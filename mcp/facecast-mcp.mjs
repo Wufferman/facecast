@@ -29,7 +29,7 @@ import dgram from 'node:dgram';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
-const VERSION = '0.6.1';
+const VERSION = '0.6.2';
 /** What this server can do beyond the basic bridge; the editor says what it can do in /hello. */
 const FEATURES = ['blobs', 'progress', 'catalog', 'share'];
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -985,7 +985,7 @@ const absPath = (p) => resolve(process.cwd(), String(p));
 const DEFAULT_TOOLS = [
   {
     "name": "get_scene",
-    "description": "The current project: its setup JSON (the facecast-setup format: surfaces and their layers, objects, scenes, camera, timeline), a table of the model parts (meshes with names, sizes, positions and facing), what the user has selected, the playhead, the soundtrack and the editor camera view. Fields at their default values (see get_setup_reference) are left out of the setup, and keyframes without \"ease\" use easeInOut. detail \"summary\" returns only names (objects, surfaces → layers, scenes): fast for checking state between edits. parts: false leaves out the parts table; a string keeps only parts whose name contains it.",
+    "description": "The current project: its setup JSON (the facecast-setup format: surfaces and their layers, objects, scenes, camera, timeline), a table of the model parts (meshes with names, sizes, positions and facing), what the user has selected, the playhead, the soundtrack and the editor camera view. Fields at their default values (see get_setup_reference) are left out of the setup, and keyframes without \"ease\" use easeInOut. Every read returns a version. After your first read, pass it as since: you get only \"changes\" since then, as a patch in the apply_setup patch format (your own commands are already counted, so it shows what the user changed; null = nothing), and model \"unchanged\" unless the 3D files changed. detail \"summary\" returns only names (objects, surfaces → layers, scenes). parts: false leaves out the parts table; a string keeps only parts whose name contains it.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1006,6 +1006,10 @@ const DEFAULT_TOOLS = [
               "type": "string"
             }
           ]
+        },
+        "since": {
+          "type": "string",
+          "description": "The version of your last get_scene: return only the changes since then."
         }
       }
     },
@@ -1038,7 +1042,7 @@ const DEFAULT_TOOLS = [
   },
   {
     "name": "apply_setup",
-    "description": "Applies a facecast-setup (JSON object) to the open project as one undo step — the same format get_scene returns. Fields you leave out are kept; if \"surfaces\" is left out the existing surfaces stay. Returns a summary, errors (nothing applied) and automatic adjustments. Use dry_run to only check.\nThe user may edit the project in the editor between your calls. A whole setup is therefore applied as the changes you made compared with what you last read (get_scene), on top of the project as it is now: their edits are kept (listed in kept_user_changes) and fields you both changed are listed in conflicts. replace: true applies your setup exactly instead.\npatch: true sends only the changes, merged into the current setup. Lists of named things (surfaces, layers, objects, scenes) take an object keyed by name: {\"surfaces\": {\"Screen\": {\"layers\": {\"Title\": {\"text\": \"Hello\"}, \"Old glow\": null, \"New ring\": {\"kind\": \"ring\", ...}}}}} updates Title, removes \"Old glow\" and adds \"New ring\". In those lists null removes the item; elsewhere null sets the field to none. Much shorter and faster than resending the whole setup.",
+    "description": "Changes the open project as one undo step. Send only what changes (patch): lists of named things (surfaces, layers, objects, scenes) are objects keyed by name — {\"surfaces\": {\"Screen\": {\"layers\": {\"Title\": {\"params\": {\"text\": \"Hello\"}}, \"Old glow\": null, \"New ring\": {\"kind\": \"shape\", ...}}}}} updates Title, removes \"Old glow\" and adds \"New ring\"; \"$order\": [names] reorders a list. In those lists null removes the item; elsewhere null sets the field to none. Fields you leave out are kept. Lists keyed by name are always read as a patch; patch: true also makes other partial setups one. A whole setup (lists as arrays, the format get_scene returns) is applied as the changes you made compared with what you last read, on top of the project as it is now: the user's edits in the editor are kept (kept_user_changes) and fields you both changed are listed in conflicts; replace: true applies it exactly instead. Prefer patches: much shorter and faster than whole setups. Returns a summary, errors (nothing applied) and automatic adjustments. Use dry_run to only check.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1843,7 +1847,7 @@ function outdatedNote() {
 
 const INSTRUCTIONS = `facecast puts live visuals on the faces of 3D models (screens, LEDs, light rings) and animates objects and the camera.
 Workflow: open_editor (if not connected) → get_scene → get_setup_reference → apply_setup / set_object / animate_insertion / camera_move → render_frame to check → save_project, export_html or export_video.
-Work fast: edit with apply_setup patch:true (only the changes, addressed by name), check state with get_scene detail:"summary", check motion with one render_frame using times (a contact sheet), and chain steps with batch.
+Work fast and lean: read the whole project once, then call get_scene with since: <the version it returned> to get only what changed. Edit with apply_setup patches (only the changes, lists keyed by name), never by resending the whole setup. Check motion with one render_frame using times (a contact sheet), and chain steps with batch.
 Every change is one undo step in the editor, and the user sees it live. The user can edit in the editor between your calls: results then list user_edits_since_last_command — build on those edits, never undo them unless asked. Keep existing surfaces unless asked; target mesh names from the parts table in get_scene.`;
 
 // ---------------------------------------------------------------- MCP over stdio (JSON-RPC, one message per line)

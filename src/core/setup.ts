@@ -251,6 +251,51 @@ export function docToSetup(doc: Doc): Setup {
   };
 }
 
+type Loose = Record<string, unknown>;
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** Copy of o without the fields equal to their default (and without undefined ones). */
+function dropDefaults(o: Loose, defaults: Loose): Loose {
+  const out: Loose = {};
+  for (const [k, v] of Object.entries(o)) if (v !== undefined && !(k in defaults && sameJson(v, defaults[k]))) out[k] = v;
+  return out;
+}
+/** Keyframes without the default ease; undefined when there are none. */
+function compactKeys(k: unknown): Loose | undefined {
+  if (!k || typeof k !== 'object' || !Object.keys(k).length) return undefined;
+  const out: Loose = {};
+  for (const [track, list] of Object.entries(k as Record<string, SetupKey[]>)) out[track] = Array.isArray(list) ? list.map((key) => (key.ease === 'easeInOut' ? { t: key.t, v: key.v } : key)) : list;
+  return out;
+}
+const nonEmpty = (o: Loose) => (Object.keys(o).length ? o : undefined);
+
+/** A setup object without its default values (see compactSetup). */
+export function compactObject(o: Loose): Loose {
+  return dropDefaults({ ...o, keyframes: compactKeys(o.keyframes) }, { rotation: [0, 0, 0], scale: 1, visible: true, parent: null });
+}
+
+/** A setup layer without its default values (see compactSetup). */
+export function compactLayer(l: Loose): Loose {
+  const kind = l.kind as string | undefined;
+  const gen: Loose = kind && isGenerator(kind) ? defaultParams(kind) : { start: 0, speed: 1, trimIn: 0, trimOut: 0, loop: true };
+  if ('font' in gen) gen.font = FONT_OPTIONS.find((o) => o.value === gen.font)?.label ?? gen.font;
+  const params = l.params && typeof l.params === 'object' ? nonEmpty(dropDefaults(l.params as Loose, gen)) : l.params;
+  return dropDefaults({ ...l, params, keyframes: compactKeys(l.keyframes) }, { visible: true, opacity: 1, blend: 'normal', fit: kind === 'image' ? 'fit' : 'fill', span: null });
+}
+
+/** A setup surface without its default values (see compactSetup). */
+export function compactSurface(s: Loose): Loose {
+  return dropDefaults(
+    {
+      ...s,
+      material: s.material && typeof s.material === 'object' ? nonEmpty(dropDefaults(s.material as Loose, DEFAULT_MATERIAL as unknown as Loose)) : s.material,
+      uv: s.uv && typeof s.uv === 'object' ? nonEmpty(dropDefaults(s.uv as Loose, DEFAULT_UV as unknown as Loose)) : s.uv,
+      keyframes: compactKeys(s.keyframes),
+      layers: Array.isArray(s.layers) ? s.layers.map((l) => compactLayer(l as Loose)) : s.layers,
+    },
+    { visible: true, target: 'existing' },
+  );
+}
+
 /**
  * A setup without the values that are at their defaults: what an agent reads (get_scene).
  * Leaving a field out of a setup means the same as its default (or keeps the current value,
@@ -258,45 +303,35 @@ export function docToSetup(doc: Doc): Setup {
  * with many layers reads in about half the tokens.
  */
 export function compactSetup(setup: Setup): Setup {
-  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-  const drop = <T extends Record<string, unknown>>(o: T, defaults: Record<string, unknown>): Partial<T> => {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(o)) if (v !== undefined && !(k in defaults && same(v, defaults[k]))) out[k] = v;
-    return out as Partial<T>;
-  };
-  const keys = (k: Record<string, SetupKey[]> | undefined) => {
-    if (!k || !Object.keys(k).length) return undefined;
-    const out: Record<string, SetupKey[]> = {};
-    for (const [track, list] of Object.entries(k)) out[track] = list.map((key) => (key.ease === 'easeInOut' ? { t: key.t, v: key.v } : key));
-    return out;
-  };
-  const fontLabel = (v: unknown) => FONT_OPTIONS.find((o) => o.value === v)?.label ?? v;
   return {
     ...setup,
-    objects: setup.objects?.map((o) => drop({ ...o, keyframes: keys(o.keyframes) }, { rotation: [0, 0, 0], scale: 1, visible: true, parent: null })) as Setup['objects'],
-    surfaces: setup.surfaces.map((s) => {
-      const material = drop(s.material ?? {}, DEFAULT_MATERIAL as unknown as Record<string, unknown>);
-      const uv = drop(s.uv ?? {}, DEFAULT_UV as unknown as Record<string, unknown>);
-      return drop(
-        {
-          ...s,
-          material: Object.keys(material).length ? material : undefined,
-          uv: Object.keys(uv).length ? uv : undefined,
-          keyframes: keys(s.keyframes),
-          layers: s.layers?.map((l) => {
-            const gen = l.kind && isGenerator(l.kind) ? defaultParams(l.kind) : { start: 0, speed: 1, trimIn: 0, trimOut: 0, loop: true };
-            if ('font' in gen) gen.font = fontLabel(gen.font) as string;
-            const params = drop(l.params ?? {}, gen);
-            return drop(
-              { ...l, params: Object.keys(params).length ? params : undefined, keyframes: keys(l.keyframes) },
-              { visible: true, opacity: 1, blend: 'normal', fit: l.kind === 'image' ? 'fit' : 'fill', span: null },
-            );
-          }),
-        },
-        { visible: true, target: 'existing' },
-      );
-    }) as Setup['surfaces'],
+    objects: setup.objects?.map((o) => compactObject(o as unknown as Loose)) as unknown as Setup['objects'],
+    surfaces: setup.surfaces.map((s) => compactSurface(s as unknown as Loose)) as unknown as Setup['surfaces'],
   };
+}
+
+/**
+ * A patch between two full setups (setupMerge's diffSetup), with the items it adds written
+ * compactly like get_scene writes them. Changed fields keep their values, defaults included:
+ * a value set back to its default is a change the reader must see.
+ */
+export function compactPatch(patch: Loose, base: Setup): Loose {
+  const out = { ...patch };
+  const isNew = (list: unknown, name: string) => !Array.isArray(list) || !list.some((x) => String((x as Loose).name).toLowerCase() === name.toLowerCase());
+  const each = (v: unknown, fn: (name: string, item: Loose) => Loose) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
+    const o: Loose = {};
+    for (const [name, item] of Object.entries(v as Loose)) o[name] = name === '$order' || !item || typeof item !== 'object' || Array.isArray(item) ? item : fn(name, item as Loose);
+    return o;
+  };
+  if (out.objects) out.objects = each(out.objects, (name, item) => (isNew(base.objects, name) ? compactObject(item) : item));
+  if (out.surfaces)
+    out.surfaces = each(out.surfaces, (name, item) => {
+      if (isNew(base.surfaces, name)) return compactSurface(item);
+      const layers = base.surfaces.find((s) => s.name.toLowerCase() === name.toLowerCase())?.layers;
+      return item.layers ? { ...item, layers: each(item.layers, (ln, l) => (isNew(layers, ln) ? compactLayer(l) : l)) } : item;
+    });
+  return out;
 }
 
 // ------------------------------------------------------------------ prompt

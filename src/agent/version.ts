@@ -2,7 +2,7 @@
  * The newest facecast-mcp this editor ships (mcp/facecast-mcp.mjs, served next to the app).
  * A connected server that is older is offered an update; a test keeps the two in step.
  */
-export const MCP_SERVER_VERSION = '0.6.1';
+export const MCP_SERVER_VERSION = '0.6.2';
 
 /** True when version a is newer than b (major.minor.patch). */
 export function isNewer(a: string, b: string): boolean {

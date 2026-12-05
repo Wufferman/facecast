@@ -1586,3 +1586,39 @@ test('viewers on one page take turns: only those on screen render, spread over d
   expect(Math.min(...n)).toBeGreaterThan(0);
   expect(Math.max(...n) - Math.min(...n)).toBeLessThanOrEqual(Math.max(2, Math.max(...n) * 0.25));
 });
+
+test('agents read only what changed since their last read, and edit with patches', async ({ page }) => {
+  const errors = await openApp(page);
+  const r = await page.evaluate(async () => {
+    const api = (window as any).__facecast;
+    const agent = async (m: string, p: Record<string, unknown> = {}) => (await api.agent(m, p)).result;
+    const first = await agent('get_scene');
+    const surface = first.setup.surfaces[0].name as string;
+    const layer = first.setup.surfaces[0].layers[0].name as string;
+    // Nothing changed: no changes, and the parts table isn't resent.
+    const same = await agent('get_scene', { since: first.version });
+    // The agent's own patch (a keyed list, without patch: true) is already known to it...
+    const applied = await agent('apply_setup', { setup: { surfaces: { [surface]: { layers: { [layer]: { opacity: 0.4 } } } } } });
+    const afterOwn = await agent('get_scene', { since: same.version });
+    // ...while the user's edit in the editor shows up, with its value.
+    api.store.getState().mutate((d: any) => {
+      d.scene.color = '#112233';
+      d.surfaces[0].layers[0].visible = false;
+    });
+    const afterUser = await agent('get_scene', { since: afterOwn.version });
+    // An outdated version gets the whole project.
+    const stale = await agent('get_scene', { since: first.version });
+    return { firstHasSetup: !!first.setup, same, applied, afterOwn, afterUser, stale, layerNow: api.doc().surfaces[0].layers[0].opacity, surface, layer };
+  });
+  expect(r.firstHasSetup).toBe(true);
+  expect(r.same.changes).toBeNull();
+  expect(r.same.model).toBe('unchanged');
+  expect(r.same.setup).toBeUndefined();
+  expect(r.applied.applied).toBe(true);
+  expect(r.layerNow).toBe(0.4);
+  expect(r.afterOwn.changes).toBeNull();
+  expect(r.afterUser.changes).toEqual({ scene: { color: '#112233' }, surfaces: { [r.surface]: { layers: { [r.layer]: { visible: false } } } } });
+  expect(r.stale.setup).toBeTruthy();
+  expect(r.stale.since_unknown).toContain('not your latest read');
+  expect(errors).toEqual([]);
+});
