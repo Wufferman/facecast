@@ -3,6 +3,7 @@ import type { Doc, ModelSource, Scene, SceneSettings, Surface, SurfacePart } fro
 import type { TriangleGraph } from '../core/meshGraph';
 import { evaluateCamera, trackOr, type CameraPose } from '../core/timeline';
 import { cameraRoll, setCameraRoll } from './cameraRoll';
+import { ScreenOverlay, framePoint } from './screenOverlay';
 import { MediaRegistry } from '../content/media';
 import { assetResolver, getAssetBlob } from '../state/assets';
 
@@ -134,6 +135,8 @@ export class Engine {
   /** Height of everything (for framing). */
   height = 1;
   media: MediaRegistry;
+  /** Screen Surfaces (captions, titles) drawn over the frame; PostFX draws it last. */
+  screen: ScreenOverlay;
   private surfaces = new Map<string, SurfaceEntry>();
   private highlights: THREE.Mesh[] = [];
   private highlightMat = new THREE.MeshBasicMaterial({
@@ -288,6 +291,7 @@ export class Engine {
 
   constructor(private assets: AssetSource = globalAssets) {
     this.media = new MediaRegistry({ url: (id) => this.assets.url(id) });
+    this.screen = new ScreenOverlay(this.media);
     this.media.onUpdate = () => {
       for (const e of this.surfaces.values()) e.visual.invalidate();
       this.invalidate();
@@ -566,6 +570,11 @@ export class Engine {
     for (const s of doc.surfaces) {
       seen.add(s.id);
       for (const l of s.layers) layerIds.add(l.id);
+      // Screen Surfaces have no faces: the overlay draws them.
+      if (s.screen) {
+        seen.delete(s.id);
+        continue;
+      }
       let entry = this.surfaces.get(s.id);
       if (!entry) {
         entry = { visual: new SurfaceVisual(this.media), geomKey: '', overlays: [], cull: [], lodRes: 0 };
@@ -613,6 +622,23 @@ export class Engine {
       }
     }
     this.media.retain(layerIds);
+  }
+
+  /** Where an object or Surface (by name) is in the frame now, % from left and top. */
+  locate(doc: Doc, name: string, camera: THREE.Camera | null = this.camera): [number, number] | null {
+    if (!camera) return null;
+    const key = name.toLowerCase();
+    const box = new THREE.Box3();
+    const o = doc.objects.find((x) => x.name.toLowerCase() === key);
+    const root = o && this.objects.get(o.id)?.root;
+    if (root) box.setFromObject(root);
+    else {
+      const s = doc.surfaces.find((x) => x.name.toLowerCase() === key);
+      for (const m of s ? this.surfaceOverlays(s.id) : []) box.expandByObject(m);
+    }
+    if (box.isEmpty()) return null;
+    camera.updateMatrixWorld();
+    return framePoint(box.getCenter(new THREE.Vector3()), camera);
   }
 
   surfaceVisual(id: string): SurfaceVisual | undefined {
@@ -949,6 +975,10 @@ export class Engine {
       visibleCount++;
       if (visual.update(s, surfaceT, duration, opts.playing, full)) this.stats.uploads++;
     }
+    if (this.gl && this.camera) {
+      const size = this.gl.getDrawingBufferSize(this.tmpV2);
+      this.screen.update(doc.surfaces, surfaceT, duration, opts.playing, size.x, size.y, (name) => this.locate(doc, name));
+    }
     this.stats.visibleSurfaces = visibleCount;
     this.stats.totalSurfaces = doc.surfaces.length;
     // Bloom only matters when something glowing is in view.
@@ -957,7 +987,7 @@ export class Engine {
 
   async prepareFrame(doc: Doc, t: number) {
     await fontsReady();
-    await Promise.all(doc.surfaces.map((s: Surface) => this.surfaces.get(s.id)?.visual.prepare(s, t)));
+    await Promise.all([...doc.surfaces.map((s: Surface) => this.surfaces.get(s.id)?.visual.prepare(s, t)), this.screen.prepare(doc.surfaces, t)]);
   }
 
   render() {

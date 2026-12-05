@@ -469,7 +469,7 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
         const { meshes, ...rest } = info;
         // Surface aspects change with their faces and uv (rotation turns a landscape canvas
         // portrait): read them now, not from the parts cache, which follows only the 3D files.
-        rest.surfaces = doc.surfaces.map((s) => ({ name: s.name, aspect: Math.round((engine.surfaceVisual(s.id)?.aspect ?? 1) * 1000) / 1000 }));
+        rest.surfaces = doc.surfaces.map((s) => (s.screen ? { name: s.name, aspect: 'frame' } : { name: s.name, aspect: Math.round((engine.surfaceVisual(s.id)?.aspect ?? 1) * 1000) / 1000 }));
         result.model = { ...rest, parts: partsTable(q ? meshes.filter((m) => m.name.toLowerCase().includes(q)) : meshes) };
       } else result.model = null;
     }

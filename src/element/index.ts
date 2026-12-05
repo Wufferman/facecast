@@ -854,6 +854,7 @@ export class FacecastViewerElement extends HTMLElement {
     e.camera = this.camera;
     e.stage = stage;
     e.postfx = this.postfx;
+    this.postfx.overlay = e.screen;
     this.controls = new OrbitControls(this.camera, this.canvas);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.1;

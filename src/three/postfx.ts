@@ -101,8 +101,12 @@ export class PostFX {
     this.composer.setSize(w, h, false);
   }
 
+  /** Drawn over the finished frame (screen Surfaces: captions, titles). */
+  overlay: { draw(r: THREE.WebGLRenderer): void } | null = null;
+
   render(delta = 0) {
     this.composer.render(delta);
+    this.overlay?.draw(this.renderer);
   }
 
   /**
@@ -119,6 +123,7 @@ export class PostFX {
     r.clear(true, true, true);
     r.render(this.scene, this.camera);
     r.toneMapping = prev;
+    this.overlay?.draw(r);
   }
 
   dispose() {

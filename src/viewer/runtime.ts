@@ -12,6 +12,7 @@ import { SurfaceVisual, autoResolution } from '../three/surfaceVisual';
 import { PressDriver } from '../three/press';
 import { applyObjectTransform } from '../three/sceneObject';
 import { MediaRegistry } from '../content/media';
+import { ScreenOverlay, framePoint } from '../three/screenOverlay';
 import { advancePlayback, evaluateCamera, findScene } from '../core/timeline';
 import { setCameraRoll } from '../three/cameraRoll';
 import { SceneBlend, transitionInto } from '../three/transition';
@@ -63,6 +64,9 @@ export async function mount(canvas: HTMLCanvasElement) {
   const media = new MediaRegistry({ url: (id) => assets[id] });
   media.audio = audioReader(doc);
   const visuals = new Map<string, SurfaceVisual>();
+  // Screen Surfaces (captions, titles) over the frame.
+  const screen = new ScreenOverlay(media);
+  postfx.overlay = screen;
   // Uploaded fonts; text redraws once each has loaded.
   ensureFonts(doc.assets, (id) => assets[id], () => {
     for (const v of visuals.values()) v.invalidate();
@@ -318,6 +322,21 @@ export async function mount(canvas: HTMLCanvasElement) {
     }
     const surfaceT = playing ? Math.floor(time * profile.surfaceFps) / profile.surfaceFps : time;
     for (const s of doc.surfaces) visuals.get(s.id)?.update(s, surfaceT, doc.timeline.duration, playing);
+    const buf = renderer.getDrawingBufferSize(new THREE.Vector2());
+    screen.update(doc.surfaces, surfaceT, doc.timeline.duration, playing, buf.x, buf.y, (name) => {
+      const key = name.toLowerCase();
+      const box = new THREE.Box3();
+      const o = doc.objects?.find((x) => x.name.toLowerCase() === key);
+      const r = o && objectRoots.get(o.id);
+      if (r) box.setFromObject(r);
+      else {
+        const s = doc.surfaces.find((x) => x.name.toLowerCase() === key);
+        for (const p of (s && overlayMeshes.get(s.id)) || []) box.expandByObject(p.mesh);
+      }
+      if (box.isEmpty()) return null;
+      camera.updateMatrixWorld();
+      return framePoint(box.getCenter(new THREE.Vector3()), camera);
+    });
     if (follow) {
       const scenePose = evaluateCamera(doc.cameraKeys, doc.shots, time);
       const pose = scenePose && blend && w !== null ? blend.blendPose(scenePose, w) : scenePose;

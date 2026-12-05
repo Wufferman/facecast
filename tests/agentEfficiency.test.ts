@@ -188,3 +188,60 @@ describe('quick batch', () => {
     expect(t.split('\n')[2]).toMatch(/\| —$/);
   });
 });
+
+describe('screen surfaces', () => {
+  it('target "screen" makes a surface without faces that keeps its layer options through setups', () => {
+    const r = applyPatch(doc(), {
+      surfaces: {
+        HUD: {
+          target: 'screen',
+          layers: [
+            { name: 'Caption', kind: 'label', params: { text: 'Hi', x: 50, y: 90 }, sizePx: 54, aspects: ['landscape'] },
+            { name: 'Tag', kind: 'label', params: { text: 'Phone' }, follow: 'Phone', followOffset: [0, -8] },
+          ],
+        },
+      },
+    });
+    expect(r.errors).toEqual([]);
+    const hud = r.doc.surfaces.find((s) => s.name === 'HUD')!;
+    expect(hud.screen).toBe(true);
+    expect(hud.parts).toEqual([]);
+    expect(hud.layers[0].params.size).toBeCloseTo(5);
+    expect(hud.layers[0].aspects).toEqual(['landscape']);
+    expect(hud.layers[1].follow).toBe('Phone');
+    const out = docToSetup(r.doc).surfaces.find((s) => s.name === 'HUD')!;
+    expect(out.target).toBe('screen');
+    expect(out.layers[1].followOffset).toEqual([0, -8]);
+    // Patched again by name, it stays a screen surface.
+    const again = applyPatch(r.doc, { surfaces: { HUD: { visible: false } } });
+    expect(again.doc.surfaces.find((s) => s.name === 'HUD')!.screen).toBe(true);
+  });
+
+  it('follow, aspects and sizePx only work on screen surfaces', () => {
+    const r = applyPatch(doc(), { surfaces: { Badge: { target: { mesh: 'Logo' }, layers: [{ name: 'A', kind: 'label', follow: 'Phone', sizePx: 20 }] } } });
+    expect(r.warnings.join('\n')).toMatch(/follow and aspects only work on screen/);
+    expect(r.warnings.join('\n')).toMatch(/sizePx only works on screen/);
+    expect(r.doc.surfaces.find((s) => s.name === 'Badge')!.layers[0].follow).toBeUndefined();
+  });
+
+  it('the stack keeps layers for the frame shape and moves followers', async () => {
+    const { screenStack } = await import('../src/three/screenOverlay');
+    const r = applyPatch(doc(), {
+      surfaces: {
+        HUD: {
+          target: 'screen',
+          layers: [
+            { name: 'Wide', kind: 'label', aspects: ['landscape'] },
+            { name: 'Tall', kind: 'label', aspects: ['portrait'] },
+            { name: 'Tag', kind: 'label', follow: 'Phone', followOffset: [2, -8] },
+          ],
+        },
+      },
+    });
+    const at = (aspect: number) => screenStack(r.doc.surfaces, aspect, (n) => (n === 'Phone' ? [40, 60] : null))!.layers;
+    expect(at(16 / 9).map((l) => l.name)).toEqual(['Wide', 'Tag']);
+    expect(at(9 / 16).map((l) => l.name)).toEqual(['Tall', 'Tag']);
+    expect([at(1)[0].params.x, at(1)[0].params.y]).toEqual([42, 52]);
+  });
+
+});

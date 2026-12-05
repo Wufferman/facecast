@@ -11,6 +11,7 @@ import type {
   Doc,
   EaseName,
   FitMode,
+  FrameShape,
   Keyframe,
   KeyValue,
   Layer,
@@ -46,6 +47,8 @@ export type Facing = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom';
 /** Where a Surface sits on the model. */
 export type SetupTarget =
   | 'existing'
+  /** The frame itself: captions and HUD drawn over the picture, unlit and exact in colour. */
+  | 'screen'
   | {
       /** Mesh name (see the model description). */
       mesh: string;
@@ -83,6 +86,14 @@ export interface SetupLayer {
   motion?: Motion[];
   /** Reactions to the soundtrack. */
   audio?: AudioLink[];
+  /** Screen Surfaces: keep this layer's x/y on an object or Surface (by name) as it moves in the frame. */
+  follow?: string | null;
+  /** Screen Surfaces: % of the frame added to the followed point. */
+  followOffset?: [number, number];
+  /** Screen Surfaces: only in frames of these shapes. */
+  aspects?: FrameShape[];
+  /** Screen Surfaces: size in pixels of a 1080 px short side (sets params.size). */
+  sizePx?: number;
 }
 
 export interface SetupSurface {
@@ -166,7 +177,7 @@ export interface ModelInfo {
   meshes: MeshInfo[];
   objects?: { name: string; file: string; parent: string | null }[];
   /** Canvas aspect (width / height) of each existing Surface, for precise layouts. */
-  surfaces?: { name: string; aspect: number }[];
+  surfaces?: { name: string; aspect: number | "frame" }[];
   clips: string[];
   assets: { name: string; kind: string }[];
   /** The project's soundtrack, if any. */
@@ -221,7 +232,7 @@ export function docToSetup(doc: Doc): Setup {
     })),
     surfaces: doc.surfaces.map((s) => ({
       name: s.name,
-      target: 'existing' as const,
+      target: s.screen ? ('screen' as const) : ('existing' as const),
       visible: s.visible,
       resolution: s.resolution,
       material: { ...s.material },
@@ -239,6 +250,8 @@ export function docToSetup(doc: Doc): Setup {
         span: l.span ? { ...l.span } : null,
         ...(l.motion?.length ? { motion: structuredClone(l.motion) } : {}),
         ...(l.audio?.length ? { audio: structuredClone(l.audio) } : {}),
+        ...(l.follow ? { follow: l.follow, ...(l.followOffset ? { followOffset: [...l.followOffset] as [number, number] } : {}) } : {}),
+        ...(l.aspects?.length ? { aspects: [...l.aspects] } : {}),
         keyframes: keysOut(l.tracks),
       })),
       keyframes: keysOut(s.tracks),
@@ -388,7 +401,7 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 - Inserting one object into another (a card into a slot, a plug into a socket, a watch onto a dock): give the inserted object its final, seated \`position\`/\`rotation\` as the last keys, and start it outside along the insertion axis (e.g. 1–1.5 × its size above for a top slot). For a natural move, add a key where it is lined up just outside the opening (same rotation as seated), hold it ~0.1 s, then push straight in with "easeInOut"; the first key may come from the side, tilted 15–25°. Attaching it to the receiving object (\`parent\`) makes the axes follow that object.
 
 **Surface** — an area of the model showing content:
-- \`name\` (unique), \`target\`: \`"existing"\` (keep the faces of the existing Surface with this name) or \`{ "mesh": "<mesh name>" }\` (whole mesh) or \`{ "mesh": "<mesh name>", "facing": "front" | "back" | "left" | "right" | "top" | "bottom", "tolerance": 25 }\` (only the faces of that mesh pointing that way; front = towards the default camera, +z). With several objects, mesh names read "Object › Mesh" (or add \`"object": "<name>"\`).
+- \`name\` (unique), \`target\`: \`"existing"\` (keep the faces of the existing Surface with this name) or \`{ "mesh": "<mesh name>" }\` (whole mesh) or \`{ "mesh": "<mesh name>", "facing": "front" | "back" | "left" | "right" | "top" | "bottom", "tolerance": 25 }\` (only the faces of that mesh pointing that way; front = towards the default camera, +z). With several objects, mesh names read "Object › Mesh" (or add \`"object": "<name>"\`). \`"screen"\`: captions and HUD over the frame (topic "screen").
 - \`visible\` (bool), \`resolution\` (max texture px: 256/512/1024/2048).
 - \`material\`: \`baseColor\` (hex, shown where layers are transparent — the "screen off" colour), \`baseOpacity\` (0–1; 0 lets the original model show through), \`emissive\` (0–10; how strongly the content glows; screens ~1.5, LEDs 3–5), \`glass\` (bool, glossy cover), \`roughness\` (0–1), \`look\` ("none" | "lcd" | "oled" | "pixel"), \`pixelDensity\` (pixels across, for the looks).
 - \`uv\`: \`projection\` ("planar": onto the best-fit plane, up = world up, or away from the camera on up/down faces | "box" | "cylindrical" around \`axis\`), \`rotation\` (degrees, + turns content clockwise; 90 makes a wide canvas tall, apply_setup reports the new aspect), \`scale\` (both axes, about the centre; 2 = content twice as big), \`offset\` [u, v] (canvas fractions, + moves content right / up), \`flipU\`, \`flipV\`.
@@ -460,17 +473,23 @@ ${MOTION_TYPES.map((t) => `  - \`${t}\` (${MOTION_INFO[t].group.toLowerCase()}):
 - Screens: kind "uimock" (its \`template\` param is a JSON string with \`theme\` and \`rows\`: types title, text, value, bar, chart, button, status, divider, spacer; values may be \`{ "from", "to", "decimals", "mode": "ramp" | "noise" }\` and text may use {time} and {battery}), or "text", "gradient", "bars", "linechart", "progress".
 - Glow comes from emissive × bright content; it only blooms above the bloom threshold.
 `;
-  return { gen, head, tail, composing, touch, tips };
+  const screen = `### Screen Surfaces (captions, HUD, callouts)
+- \`"target": "screen"\`: the canvas is the frame itself, drawn over the finished picture: never lit, blurred, bloomed or tone-mapped, so colours are exact and text stays sharp. Layer layout is the same (x, y in % of the frame; sizes in % of its short side). Several screen Surfaces stack in list order.
+- Per layer: \`sizePx\` sets \`size\` in pixels of a 1080 px short side (exact for label, shape, icon; text sizes by height). \`aspects\`: ["landscape" | "portrait" | "square"] shows the layer only in frames of those shapes, e.g. one caption layout per export format. \`follow\`: an object or Surface name; the layer's x, y track its centre in the frame, plus \`followOffset\` [dx, dy] (%): labels and callouts that stay on a moving part.
+- inspect and render_frame measure them like any Surface (px = frame pixels at 1080p).
+
+`;
+  return { gen, head, tail, composing, touch, tips, screen };
 }
 
 /** Markdown reference of everything a setup can contain. */
 export function setupReference(): string {
   const r = referenceParts();
-  return `${r.head}${GENERATOR_LIST.map(r.gen).join('\n')}\n${r.tail}${r.composing}${r.touch}${r.tips}`;
+  return `${r.head}${GENERATOR_LIST.map(r.gen).join('\n')}\n${r.tail}${r.composing}${r.touch}${r.screen}${r.tips}`;
 }
 
 /** Topics of the reference besides the generator kinds. */
-export const REFERENCE_TOPICS = ['composing', 'touch', 'tips', 'all'] as const;
+export const REFERENCE_TOPICS = ['composing', 'touch', 'screen', 'tips', 'all'] as const;
 
 /**
  * The reference for an agent: without topics the format and a one-line index of the generators
@@ -492,6 +511,7 @@ export function setupReferenceFor(topics: string[] = []): { text: string; unknow
     `\n${r.tail}`,
     want.has('composing') ? r.composing : '',
     want.has('touch') ? r.touch : '',
+    want.has('screen') ? r.screen : '',
     want.has('tips') ? r.tips : '',
   ];
   const missing = [...(REFERENCE_TOPICS as readonly string[])].filter((t) => t !== 'all' && !want.has(t));
@@ -533,7 +553,7 @@ ${model.objects && model.objects.length > 1 ? `Objects: ${model.objects.map((o) 
 |---|---|---|---|---|---|
 ${meshes}
 
-${model.surfaces?.length ? `Surface canvases (aspect = width / height, use it for basic-layer layouts): ${model.surfaces.map((s) => `"${s.name}" ${r3(s.aspect)}${s.aspect < 0.95 ? ' (portrait)' : s.aspect > 1.05 ? ' (landscape)' : ' (square)'}`).join(', ')}. New Surfaces get the aspect of their faces.\n` : ''}${model.soundtrack ? `Soundtrack: "${model.soundtrack.name}", ${r3(model.soundtrack.duration)} s, starting at ${r3(model.soundtrack.offset)} s on the timeline. Layers can react to it (see "audio" links).\n` : ''}Animation clips: ${model.clips.length ? model.clips.map((c) => `"${c}"`).join(', ') : 'none'}.
+${model.surfaces?.length ? `Surface canvases (aspect = width / height, use it for basic-layer layouts): ${model.surfaces.map((s) => (s.aspect === 'frame' ? `"${s.name}" = the frame (screen)` : `"${s.name}" ${r3(s.aspect)}${s.aspect < 0.95 ? ' (portrait)' : s.aspect > 1.05 ? ' (landscape)' : ' (square)'}`)).join(', ')}. New Surfaces get the aspect of their faces.\n` : ''}${model.soundtrack ? `Soundtrack: "${model.soundtrack.name}", ${r3(model.soundtrack.duration)} s, starting at ${r3(model.soundtrack.offset)} s on the timeline. Layers can react to it (see "audio" links).\n` : ''}Animation clips: ${model.clips.length ? model.clips.map((c) => `"${c}"`).join(', ') : 'none'}.
 Assets you may reference in media layers: ${model.assets.filter((a) => a.kind !== 'font').length ? model.assets.filter((a) => a.kind !== 'font').map((a) => `"${a.name}" (${a.kind})`).join(', ') : 'none'}.${model.assets.some((a) => a.kind === 'font') ? `\nUploaded fonts (use the file name as the "font" parameter of text and label layers): ${model.assets.filter((a) => a.kind === 'font').map((a) => `"${a.name}"`).join(', ')}.` : ''}`;
 }
 
@@ -601,7 +621,7 @@ function isDescendant(objects: Doc['objects'], id: string, ancestor: string): bo
 
 export interface ApplyContext {
   /** Resolves a mesh target to triangles; returns an error string when it can't. */
-  resolveTarget(target: Exclude<SetupTarget, 'existing'>): SurfacePart[] | string;
+  resolveTarget(target: Exclude<SetupTarget, 'existing' | 'screen'>): SurfacePart[] | string;
 }
 
 export interface ApplyResult {
@@ -625,7 +645,30 @@ const clamp = (n: unknown, lo: number, hi: number, fallback: number) => {
 /** Validates a setup against the project and builds the resulting document. Never throws. */
 const TOP_FIELDS = ['format', 'version', 'name', 'timeline', 'scene', 'animation', 'objects', 'surfaces', 'scenes', 'camera'] as const;
 const SURFACE_FIELDS = ['name', 'target', 'visible', 'resolution', 'material', 'uv', 'layers', 'keyframes', 'pressDepth'] as const;
-const LAYER_FIELDS = ['name', 'kind', 'visible', 'opacity', 'blend', 'fit', 'matte', 'asset', 'params', 'span', 'keyframes', 'motion', 'audio'] as const;
+const LAYER_FIELDS = ['name', 'kind', 'visible', 'opacity', 'blend', 'fit', 'matte', 'asset', 'params', 'span', 'keyframes', 'motion', 'audio', 'follow', 'followOffset', 'aspects', 'sizePx'] as const;
+const SHAPES: FrameShape[] = ['landscape', 'portrait', 'square'];
+
+/** follow / followOffset / aspects of a layer; only screen Surfaces have them. */
+function screenFields(where: string, sl: SetupLayer, screen: boolean, warnings: string[]): Partial<Layer> {
+  if (sl.follow == null && sl.followOffset == null && sl.aspects == null) return {};
+  if (!screen) {
+    warnings.push(`${where}: follow and aspects only work on screen Surfaces (target "screen"); skipped.`);
+    return {};
+  }
+  const out: Partial<Layer> = {};
+  if (typeof sl.follow === 'string' && sl.follow.trim()) {
+    out.follow = sl.follow.trim();
+    const o = sl.followOffset;
+    if (Array.isArray(o) && o.length === 2) out.followOffset = [clamp(o[0], -100, 100, 0), clamp(o[1], -100, 100, 0)];
+  }
+  if (Array.isArray(sl.aspects)) {
+    const bad = sl.aspects.filter((a) => !SHAPES.includes(a));
+    if (bad.length) warnings.push(`${where}: aspects ${bad.join(', ')} are not one of ${SHAPES.join(', ')}.`);
+    const ok = SHAPES.filter((a) => sl.aspects!.includes(a));
+    if (ok.length && ok.length < 3) out.aspects = ok;
+  }
+  return out;
+}
 
 export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResult {
   const errors: string[] = [];
@@ -794,7 +837,10 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
     const existing = doc.surfaces.find((s) => s.name === name);
     let parts: SurfacePart[];
     const target = ss.target ?? (existing ? 'existing' : undefined);
-    if (target === 'existing' || (!target && existing)) {
+    let screen = target === 'screen' || (target === 'existing' && !!existing?.screen);
+    if (target === 'screen') {
+      parts = [];
+    } else if (target === 'existing' || (!target && existing)) {
       if (!existing) {
         errors.push(`Surface "${name}" uses target "existing", but there is no Surface with that name. Use { "mesh": "…" } to create it.`);
         continue;
@@ -807,8 +853,9 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
         continue;
       }
       parts = res;
+      screen = false;
     } else {
-      errors.push(`Surface "${name}" needs a target ("existing" or { "mesh": "…" }).`);
+      errors.push(`Surface "${name}" needs a target ("existing", "screen" or { "mesh": "…" }).`);
       continue;
     }
 
@@ -873,6 +920,16 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
               params[k] = def.options!.find((o) => o.label.toLowerCase() === v.trim().toLowerCase())!.value;
             else warnings.push(`${where}: "${k}" ${JSON.stringify(v)} must be one of ${def.options!.map((o) => (k === 'font' ? o.label : o.value)).join(', ')}${typeof v === 'string' ? didYouMean(v, def.options!.map((o) => o.value)) : ''}; default used.`);
           } else params[k] = typeof v === 'string' ? v : JSON.stringify(v);
+        }
+        if (sl.sizePx !== undefined) {
+          const sizeDef = defs.find((d) => d.key === 'size');
+          if (!screen) warnings.push(`${where}: sizePx only works on screen Surfaces (target "screen"); use params.size.`);
+          else if (!sizeDef) warnings.push(`${where}: ${kind} has no size, so sizePx was skipped.`);
+          else {
+            // Sizes are % of the frame's short side (text: of its height, the short side in landscape).
+            params.size = clamp(Number(sl.sizePx) / 10.8, sizeDef.min ?? 0, sizeDef.max ?? 1000, Number(params.size));
+            if (kind === 'text') warnings.push(`${where}: text sizes are % of the frame height, so sizePx is exact in landscape frames only; "label" sizes by the short side.`);
+          }
         }
       } else if (kind && MEDIA.has(kind)) {
         const asset = doc.assets.find((a) => a.name === sl.asset);
@@ -944,6 +1001,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
         id: uid('l'),
         motion,
         ...(audio.length ? { audio } : {}),
+        ...screenFields(where, sl, screen, warnings),
         name: String(sl.name ?? kind).slice(0, 80),
         kind,
         visible: typeof sl.visible === 'boolean' ? sl.visible : true,
@@ -975,6 +1033,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       layers,
       tracks: surfTracks,
       ...(ss.pressDepth !== undefined ? { pressDepth: clamp(ss.pressDepth, 0.1, 8, 1.2) } : existing?.pressDepth !== undefined ? { pressDepth: existing.pressDepth } : {}),
+      ...(screen ? { screen: true } : {}),
     });
     if (!existing) summary.push(`New Surface "${name}" with ${layers.length} layer${layers.length === 1 ? '' : 's'}`);
     else {

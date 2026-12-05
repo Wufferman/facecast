@@ -192,7 +192,15 @@ export interface Layer {
   matte?: MatteMode | null;
   /** Values driven by the soundtrack (audio-reactive). */
   audio?: AudioLink[];
+  /** Screen Surfaces: keep the layer's x/y on this object or Surface as it moves in the frame. */
+  follow?: string;
+  /** With follow: offset from the followed point, % of the frame [x, y]. */
+  followOffset?: [number, number];
+  /** Screen Surfaces: show the layer only in frames of these shapes (per-format captions). */
+  aspects?: FrameShape[];
 }
+
+export type FrameShape = 'landscape' | 'portrait' | 'square';
 
 /** Frequency bands of the soundtrack analysis. */
 export type AudioBand = 'level' | 'bass' | 'mid' | 'treble';
@@ -259,6 +267,11 @@ export interface Surface {
   tracks: Tracks;
   /** How far a physical press pushes the part in, in % of the model size (default 1.2). */
   pressDepth?: number;
+  /**
+   * Drawn over the whole frame instead of on faces (captions, titles, logos): pinned to the
+   * picture, unlit and in exact colours. Has no parts.
+   */
+  screen?: boolean;
 }
 
 export interface CameraShot {

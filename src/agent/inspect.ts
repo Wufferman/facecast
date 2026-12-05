@@ -9,6 +9,7 @@
  * camera, objects, clips and press animations are exactly what the render shows.
  */
 import * as THREE from 'three';
+import { screenStack } from '../three/screenOverlay';
 import type { Doc, Layer, Surface } from '../types';
 import { engine } from '../three/engine';
 import { BLEND, SurfaceCompositor, layerState } from '../content/compositor';
@@ -417,7 +418,7 @@ function surfaceLayers(surface: Surface, doc: Doc, t: number, aspect: number, sh
         fg.push(luminance(mixc(0), mixc(1), mixc(2)));
         bg.push(luminance(below![k * 4], below![k * 4 + 1], below![k * 4 + 2]));
       }
-      if (seeThrough > fg.length) line.fields.push(['contrast', 'over the bare model']);
+      if (seeThrough > fg.length) line.fields.push(['contrast', surface.screen ? 'over the picture' : 'over the bare model']);
       else if (fg.length && bg.length) {
         const a = median(fg);
         const b = median(bg);
@@ -547,6 +548,17 @@ export function inspectMoment(doc: Doc, t: number, opts: InspectOptions): Moment
   const only = (opts.surfaces ?? []).map((s) => s.toLowerCase());
   for (const s of doc.surfaces) {
     if (only.length && !only.includes(s.name.toLowerCase())) continue;
+    if (s.screen) {
+      // Drawn over the frame: always in view, 1080 px on the short side of the frame.
+      const line: Line = { key: `S:${s.id}`, head: `screen surface ${q(s.name)}`, fields: [['frame', s.visible ? 'over the frame' : 'hidden']] };
+      lines.push(line);
+      const stack = s.visible ? screenStack([s], opts.aspect, (n) => engine.locate(doc, n, cam)) : null;
+      if (!stack) continue;
+      const rep = surfaceLayers(stack, doc, t, opts.aspect, 1080);
+      lines.push(...rep.lines);
+      warnings.push(...rep.warnings);
+      continue;
+    }
     const on = engine.objectName(s.parts[0]?.object ?? engine.main?.id ?? '');
     const name = `surface ${q(s.name)}${doc.objects.length > 1 && on ? ` on ${q(on)}` : ''}`;
     const line: Line = { key: `S:${s.id}`, head: name, fields: [] };

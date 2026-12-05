@@ -79,6 +79,8 @@ function fillLayer(l: Partial<Layer>): Layer {
     motion: l.motion ?? [],
     ...(l.matte === 'alpha' || l.matte === 'invert' ? { matte: l.matte } : {}),
     ...(l.audio?.length ? { audio: l.audio } : {}),
+    ...(l.follow ? { follow: l.follow, ...(l.followOffset ? { followOffset: l.followOffset } : {}) } : {}),
+    ...(l.aspects?.length ? { aspects: l.aspects } : {}),
   };
 }
 
@@ -93,6 +95,8 @@ function fillSurface(s: Partial<Surface>): Surface {
     resolution: s.resolution ?? 1024,
     layers: (s.layers ?? []).map(fillLayer),
     tracks: s.tracks ?? {},
+    ...(s.pressDepth !== undefined ? { pressDepth: s.pressDepth } : {}),
+    ...(s.screen ? { screen: true } : {}),
   };
 }
 

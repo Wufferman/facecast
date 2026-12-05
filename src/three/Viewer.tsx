@@ -39,6 +39,7 @@ function SceneSetup() {
     engine.camera = camera;
     engine.stage = stage;
     engine.postfx = postfx;
+    postfx.overlay = engine.screen;
     stage.onChange = () => engine.invalidate();
     void engine.refreshInternalParts();
     engine.setProfile(useQuality.getState().profile);

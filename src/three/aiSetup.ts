@@ -138,7 +138,7 @@ export function modelInfo(engine: Engine, doc: Doc): ModelInfo {
 export function targetResolver(engine: Engine): ApplyContext {
   const names = meshNames(engine);
   return {
-    resolveTarget(target: Exclude<SetupTarget, 'existing'>): SurfacePart[] | string {
+    resolveTarget(target: Exclude<SetupTarget, 'existing' | 'screen'>): SurfacePart[] | string {
       const wanted = String(target.mesh ?? '').trim().toLowerCase();
       const objectName = (target as { object?: string }).object?.trim().toLowerCase();
       // Match "Object › Mesh", or the plain mesh name (optionally limited to `object`).

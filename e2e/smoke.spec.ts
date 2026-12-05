@@ -1929,3 +1929,87 @@ test('quick agent helpers: canvas aspect after uv changes, frame compare, stills
     await mcp.stop();
   }
 });
+
+test('screen surfaces: captions over the frame in exact colours, per frame shape, following objects', async ({ page, baseURL }) => {
+  const errors = await openApp(page);
+  const mcp = startMcp(baseURL!, undefined, undefined, 47630);
+  const text = (r: any) => r.content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n');
+  try {
+    await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    const link = /(http\S+#agent=\d+:\S+)/.exec((await mcp.tool('open_editor', { launch: false, wait_seconds: 0.2 })).content[0].text)![1];
+    await page.goto(link);
+    await expect(page.getByTestId('agent-open')).toContainText('Agent connected');
+    await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+    const scene = JSON.parse(text(await mcp.tool('get_scene', { parts: false })));
+    const object = scene.setup.objects[0].name;
+    expect(text(await mcp.tool('get_setup_reference', { topics: ['screen'] }))).toContain('### Screen Surfaces');
+
+    const applied = JSON.parse(
+      text(
+        await mcp.tool('apply_setup', {
+          setup: {
+            scene: { bloom: { enabled: true, strength: 2, threshold: 0 } },
+            surfaces: {
+              HUD: {
+                target: 'screen',
+                layers: [
+                  { name: 'Patch', kind: 'shape', params: { shape: 'rect', x: 8, y: 12, w: 12, h: 12, fill: '#d4145a' } },
+                  { name: 'Wide caption', kind: 'label', params: { text: 'Measured in seconds', y: 88 }, sizePx: 48, aspects: ['landscape'] },
+                  { name: 'Tall caption', kind: 'label', params: { text: 'Seconds', y: 80 }, sizePx: 64, aspects: ['portrait'] },
+                  { name: 'Tag', kind: 'label', params: { text: 'Here' }, follow: object, followOffset: [0, -10] },
+                ],
+              },
+            },
+          },
+        }),
+      ),
+    );
+    expect(applied.applied).toBe(true);
+    expect(text(await mcp.tool('get_scene', { surfaces: ['HUD'] }))).toContain('"target":"screen"');
+
+    // The patch is exactly its colour, though the scene tone-maps and blooms.
+    const dir = mkdtempSync(join(tmpdir(), 'facecast-hud-'));
+    await mcp.tool('export_stills', { dir, times: [1], width: 640, height: 360 });
+    const png = readFileSync(join(dir, readdirSync(dir)[0])).toString('base64');
+    const px = await page.evaluate(async (b64) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${b64}`;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.width;
+      c.height = img.height;
+      const ctx = c.getContext('2d')!;
+      ctx.drawImage(img, 0, 0);
+      return [...ctx.getImageData(Math.round(0.08 * img.width), Math.round(0.12 * img.height), 1, 1).data.slice(0, 3)];
+    }, png);
+    const want = [0xd4, 0x14, 0x5a];
+    expect(px.every((v, i) => Math.abs(v - want[i]) <= 2), `pixel ${px}`).toBe(true);
+
+    // One caption per frame shape; the tag sits above the object.
+    const wide = text(await mcp.tool('inspect', { aspect: 16 / 9 }));
+    expect(wide).toContain('screen surface "HUD"');
+    expect(wide).toContain('Wide caption');
+    expect(wide).not.toContain('Tall caption');
+    const tall = text(await mcp.tool('inspect', { aspect: 9 / 16 }));
+    expect(tall).toContain('Tall caption');
+    expect(tall).not.toContain('Wide caption');
+
+    // The tag follows the object: centred on it, 10% of the frame above its centre.
+    const range = (line: string, axis: 'x' | 'y') => {
+      const m = new RegExp(`${axis} (\\d+)–(\\d+)%`).exec(line)!;
+      return (Number(m[1]) + Number(m[2])) / 2;
+    };
+    const objLine = wide.split('\n').find((l: string) => l.startsWith(`object "${object}"`))!;
+    const tagLine = wide.split('\n').find((l: string) => l.includes('"Tag" label'))!;
+    expect(Math.abs(range(tagLine, 'x') - range(objLine, 'x'))).toBeLessThan(3);
+    expect(Math.abs(range(tagLine, 'y') - (range(objLine, 'y') - 10))).toBeLessThan(3);
+    expect(tagLine).toContain('over the picture');
+
+    // Removing the object keeps the captions.
+    await page.evaluate(() => (window as any).__facecast.actions.removeObject((window as any).__facecast.doc().objects[0].id));
+    expect(await page.evaluate(() => (window as any).__facecast.doc().surfaces.some((s: any) => s.name === 'HUD' && s.screen))).toBe(true);
+    expect(errors).toEqual([]);
+  } finally {
+    await mcp.stop();
+  }
+});

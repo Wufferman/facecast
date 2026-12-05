@@ -608,7 +608,7 @@ export function removeObject(id: string) {
     d.objects = d.objects.filter((o) => o.id !== id).map((o) => (o.parent === id ? { ...o, parent: null } : o));
     d.surfaces = d.surfaces
       .map((s) => ({ ...s, parts: s.parts.filter((p) => (p.object ?? mainId) !== id) }))
-      .filter((s) => s.parts.length > 0);
+      .filter((s) => s.screen || s.parts.length > 0);
     // The first object is the main one; faces without an object id belong to it.
     const newMain = d.objects[0]?.id;
     if (newMain !== mainId) d.surfaces.forEach((s) => s.parts.forEach((p) => (p.object = p.object ?? mainId)));
