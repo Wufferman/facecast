@@ -66,6 +66,8 @@ export interface UVSettings {
   flipV: boolean;
   /** Cylinder axis for cylindrical projection. */
   axis: 'auto' | 'x' | 'y' | 'z';
+  /** Crop: this region of the projected canvas ([x0, y0, x1, y1] in %, y from the top) becomes the whole canvas. */
+  window?: [number, number, number, number];
 }
 
 export type ScreenLook = 'none' | 'lcd' | 'oled' | 'pixel';

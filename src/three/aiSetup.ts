@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import { CoverTest, canvasCoverage, lattice } from './coverage';
+import { buildSurfaceGeometry } from './overlay';
 import { isFontAsset } from '../content/fonts';
 import type { Engine } from './engine';
-import type { Doc, SurfacePart } from '../types';
+import type { Doc, SurfacePart, UVSettings } from '../types';
 import { facingVector, type ApplyContext, type Facing, type MeshInfo, type ModelInfo, type SetupTarget } from '../core/setup';
 
 const FACINGS: [Facing, THREE.Vector3][] = [
@@ -154,10 +156,16 @@ export function targetResolver(engine: Engine): ApplyContext {
       const mesh = engine.meshes[index];
       const ref = engine.meshRefs[index];
       const meshKey = ref.meshKey;
+      const finish = (triangles: number[]): SurfacePart[] | string => {
+        if (!target.uncovered) return [{ object: ref.object, meshKey, triangles }];
+        const open = atRest(engine, () => uncoveredTriangles(engine, mesh, triangles));
+        if (!open.length) return `every face of "${names[index]}"${target.facing ? ` pointing ${typeof target.facing === 'string' ? target.facing : JSON.stringify(target.facing)}` : ''} lies under another part (big faces); use "uv": { "fit": "visible" } instead.`;
+        return [{ object: ref.object, meshKey, triangles: open }];
+      };
       if (!target.facing) {
         const g = mesh.geometry as THREE.BufferGeometry;
         const tris = (g.getIndex()?.count ?? g.getAttribute('position').count) / 3;
-        return [{ object: ref.object, meshKey, triangles: Array.from({ length: tris }, (_, i) => i) }];
+        return finish(Array.from({ length: tris }, (_, i) => i));
       }
       let dirArr: [number, number, number];
       try {
@@ -171,7 +179,76 @@ export function targetResolver(engine: Engine): ApplyContext {
       const triangles: number[] = [];
       atRest(engine, () => triangleNormals(mesh, (t, n) => n.dot(dir) >= cos && triangles.push(t)));
       if (!triangles.length) return `no faces of "${names[index]}" point ${typeof target.facing === 'string' ? target.facing : JSON.stringify(target.facing)} (within ${target.tolerance ?? 25}°).`;
-      return [{ object: ref.object, meshKey, triangles }];
+      return finish(triangles);
+    },
+    visibleWindow(parts, uv) {
+      return atRest(engine, () => visibleWindow(engine, parts, uv));
     },
   };
+}
+
+/** The canvas region of these faces that no other part covers, edges snapped to the canvas. */
+function visibleWindow(engine: Engine, parts: SurfacePart[], uv: UVSettings): [number, number, number, number] | string {
+  const partMeshes: THREE.Mesh[] = [];
+  const local = parts.flatMap((p) => {
+    const m = engine.meshOf(p);
+    if (!m) return [];
+    partMeshes.push(m);
+    return [{ meshKey: partMeshes.length - 1, triangles: p.triangles }];
+  });
+  if (!local.length) return 'the Surface has no faces.';
+  const { parts: geoms } = buildSurfaceGeometry(local, partMeshes, engine.pivot, { ...uv, window: undefined }, 1);
+  const temps = geoms.map((g) => {
+    const m = new THREE.Mesh(g.geometry);
+    partMeshes[g.meshKey].add(m);
+    return m;
+  });
+  try {
+    const cover = canvasCoverage(engine, temps, new Set(partMeshes), 1500);
+    if (!cover.samples) return 'the Surface has no faces on its canvas.';
+    if (cover.covered / cover.samples < 0.02) return 'no other part lies on it, so the canvas already fits.';
+    const v = cover.visible;
+    if (!v) return 'other parts cover all of it.';
+    const lo = (x: number) => (x < 3 ? 0 : Math.round(x * 10) / 10);
+    const hi = (x: number) => (x > 97 ? 100 : Math.round(x * 10) / 10);
+    const w: [number, number, number, number] = [lo(v.x0), lo(v.y0), hi(v.x1), hi(v.y1)];
+    if (w[0] === 0 && w[1] === 0 && w[2] === 100 && w[3] === 100) return 'the covered part is inside the canvas, not along an edge, so no crop helps; keep content clear of it (see inspect).';
+    return w;
+  } finally {
+    for (const m of temps) {
+      m.parent?.remove(m);
+      m.geometry.dispose();
+    }
+  }
+}
+
+/** The triangles of a mesh that no other part lies on top of anywhere. */
+function uncoveredTriangles(engine: Engine, mesh: THREE.Mesh, triangles: number[]): number[] {
+  mesh.updateWorldMatrix(true, false);
+  const g = mesh.geometry as THREE.BufferGeometry;
+  const pos = g.getAttribute('position');
+  const nrm = g.getAttribute('normal');
+  const index = g.getIndex();
+  const vi = (k: number) => (index ? index.getX(k) : k);
+  const m = mesh.matrixWorld;
+  const normalMatrix = new THREE.Matrix3().getNormalMatrix(m);
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), sn = new THREE.Vector3(), p = new THREE.Vector3();
+  const test = new CoverTest(engine, new Set([mesh]));
+  try {
+    return triangles.filter((t) => {
+      const [ia, ib, ic] = [vi(t * 3), vi(t * 3 + 1), vi(t * 3 + 2)];
+      a.fromBufferAttribute(pos, ia).applyMatrix4(m);
+      b.fromBufferAttribute(pos, ib).applyMatrix4(m);
+      c.fromBufferAttribute(pos, ic).applyMatrix4(m);
+      n.subVectors(b, a).cross(sn.subVectors(c, a));
+      if (n.lengthSq() === 0) return false;
+      n.normalize();
+      if (nrm && sn.fromBufferAttribute(nrm, ia).applyMatrix3(normalMatrix).dot(n) < 0) n.negate();
+      // Points every ~0.02 units over the face: partly covered faces go too.
+      const L = Math.min(16, Math.max(1, Math.ceil(Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a)) / 0.02)));
+      return !lattice(L).some(([wb, wc]) => test.covered(p.set(0, 0, 0).addScaledVector(a, 1 - wb - wc).addScaledVector(b, wb).addScaledVector(c, wc), n));
+    });
+  } finally {
+    test.done();
+  }
 }

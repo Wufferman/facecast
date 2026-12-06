@@ -59,6 +59,8 @@ export type SetupTarget =
       facing?: Facing | [number, number, number];
       /** Degrees of tolerance for `facing` (default 25). */
       tolerance?: number;
+      /** Leave out faces another part lies on top of (glass under a bezel). */
+      uncovered?: boolean;
     };
 
 export interface SetupKey {
@@ -103,7 +105,7 @@ export interface SetupSurface {
   visible?: boolean;
   resolution?: number;
   material?: Partial<Surface['material']>;
-  uv?: Partial<Omit<UVSettings, 'offset'>> & { offset?: [number, number] };
+  uv?: Partial<Omit<UVSettings, 'offset' | 'window'>> & { offset?: [number, number]; window?: [number, number, number, number] | null; fit?: 'visible' };
   layers: SetupLayer[];
   /** Surface tracks: emissive, press (0 = up, 1 = pressed in). */
   keyframes?: Record<string, SetupKey[]>;
@@ -405,10 +407,10 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 - Inserting one object into another (a card into a slot, a plug into a socket, a watch onto a dock): give the inserted object its final, seated \`position\`/\`rotation\` as the last keys, and start it outside along the insertion axis (e.g. 1–1.5 × its size above for a top slot). For a natural move, add a key where it is lined up just outside the opening (same rotation as seated), hold it ~0.1 s, then push straight in with "easeInOut"; the first key may come from the side, tilted 15–25°. Attaching it to the receiving object (\`parent\`) makes the axes follow that object.
 
 **Surface** — an area of the model showing content:
-- \`name\` (unique), \`target\`: \`"existing"\` (keep the faces of the existing Surface with this name) or \`{ "mesh": "<mesh name>" }\` (whole mesh) or \`{ "mesh": "<mesh name>", "facing": "front" | "back" | "left" | "right" | "top" | "bottom", "tolerance": 25 }\` (only the faces of that mesh pointing that way; front = towards the default camera, +z). With several objects, mesh names read "Object › Mesh" (or add \`"object": "<name>"\`). \`"screen"\`: captions and HUD over the frame (topic "screen").
+- \`name\` (unique), \`target\`: \`"existing"\` (keep the faces of the existing Surface with this name) or \`{ "mesh": "<mesh name>" }\` (whole mesh) or \`{ "mesh": "<mesh name>", "facing": "front" | "back" | "left" | "right" | "top" | "bottom", "tolerance": 25 }\` (only the faces of that mesh pointing that way; front = towards the default camera, +z). With several objects, mesh names read "Object › Mesh" (or add \`"object": "<name>"\`). Add \`"uncovered": true\` to leave out faces another part lies on (glass under a bezel): the canvas then fits what is visible. \`"screen"\`: captions and HUD over the frame (topic "screen").
 - \`visible\` (bool), \`resolution\` (max texture px: 256/512/1024/2048).
 - \`material\`: \`baseColor\` (hex, shown where layers are transparent — the "screen off" colour), \`baseOpacity\` (0–1; 0 lets the original model show through), \`emissive\` (0–10; how strongly the content glows; screens ~1.5, LEDs 3–5), \`glass\` (bool, glossy cover), \`roughness\` (0–1), \`look\` ("none" | "lcd" | "oled" | "pixel"), \`pixelDensity\` (pixels across, for the looks).
-- \`uv\`: \`projection\` ("planar": onto the best-fit plane, up = world up, or away from the camera on up/down faces | "box" | "cylindrical" around \`axis\`), \`rotation\` (degrees, + turns content clockwise; 90 makes a wide canvas tall, apply_setup reports the new aspect), \`scale\` (both axes, about the centre; 2 = content twice as big), \`offset\` [u, v] (canvas fractions, + moves content right / up), \`flipU\`, \`flipV\`.
+- \`uv\`: \`projection\` ("planar": onto the best-fit plane, up = world up, or away from the camera on up/down faces | "box" | "cylindrical" around \`axis\`), \`rotation\` (degrees, + turns content clockwise; 90 makes a wide canvas tall, apply_setup reports the new aspect), \`scale\` (both axes, about the centre; 2 = content twice as big), \`offset\` [u, v] (canvas fractions, + moves content right / up), \`flipU\`, \`flipV\`. \`window\` [x0, y0, x1, y1] (% of the canvas, y down) crops: that region becomes the whole canvas. \`"fit": "visible"\` sets the window to what no other part covers (a bezel); inspect reports covered canvas.
 - \`layers\`: bottom layer first (later layers draw on top).
 - \`keyframes\`: { "emissive": [keys], "press": [keys] }.
 - **Physical press** (buttons, keys, switches): the "press" track (0 = up, 1 = pushed in) moves the mesh this Surface sits on into the device by \`pressDepth\` (% of model size, default 1.2). A natural click: \`[{ "t": 2, "v": 0, "ease": "easeIn" }, { "t": 2.07, "v": 1, "ease": "linear" }, { "t": 2.22, "v": 1, "ease": "easeOut" }, { "t": 2.32, "v": 0 }]\`. Pair it with an emissive flash or with screen content whose clip starts right after (cause and effect).
@@ -626,6 +628,8 @@ function isDescendant(objects: Doc['objects'], id: string, ancestor: string): bo
 export interface ApplyContext {
   /** Resolves a mesh target to triangles; returns an error string when it can't. */
   resolveTarget(target: Exclude<SetupTarget, 'existing' | 'screen'>): SurfacePart[] | string;
+  /** The region of a Surface's canvas no other part lies on ([x0, y0, x1, y1] in %), or an error. */
+  visibleWindow?(parts: SurfacePart[], uv: UVSettings): [number, number, number, number] | string;
 }
 
 export interface ApplyResult {
@@ -920,6 +924,23 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       flipV: typeof u.flipV === 'boolean' ? u.flipV : ubase.flipV,
       axis: ['auto', 'x', 'y', 'z'].includes(u.axis as string) ? (u.axis as UVSettings['axis']) : ubase.axis,
     };
+    const win = (u as { window?: unknown }).window;
+    if (Array.isArray(win) && win.length === 4 && win.every((x) => Number.isFinite(Number(x)))) {
+      const [x0, y0, x1, y1] = win.map((x) => clamp(x, -100, 200, 0));
+      if (x1 - x0 >= 1 && y1 - y0 >= 1) uv.window = [x0, y0, x1, y1];
+      else warnings.push(`Surface "${name}": uv.window needs [x0, y0, x1, y1] with x1 > x0 and y1 > y0; skipped.`);
+    } else if (win === undefined && ubase.window) uv.window = [...ubase.window];
+    else if (win != null) warnings.push(`Surface "${name}": uv.window needs [x0, y0, x1, y1] in % of the canvas; skipped.`);
+    const fit = (u as { fit?: unknown }).fit;
+    if (fit === 'visible') {
+      delete uv.window;
+      const w = ctx.visibleWindow?.(parts, uv);
+      if (typeof w === 'string') warnings.push(`Surface "${name}": uv fit "visible": ${w}`);
+      else if (w) {
+        uv.window = w;
+        summary.push(`"${name}": canvas fitted to its visible region x ${w[0]}–${w[2]}% y ${w[1]}–${w[3]}% of the faces`);
+      }
+    } else if (fit !== undefined) warnings.push(`Surface "${name}": uv fit must be "visible"; skipped.`);
 
     const layers: Layer[] = [];
     for (const [li, sl] of (Array.isArray(ss.layers) ? ss.layers : []).entries()) {

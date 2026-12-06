@@ -1646,7 +1646,7 @@ test('agents read only what changed since their last read, and edit with patches
   expect(r.same.changes).toBeNull();
   expect(r.same.model).toBe('unchanged');
   expect(r.same.setup).toBeUndefined();
-  expect(r.applied.applied).toBe(true);
+  expect(r.applied.applied, JSON.stringify(r.applied)).toBe(true);
   expect(r.layerNow).toBe(0.4);
   expect(r.afterOwn.changes).toBeNull();
   expect(r.afterUser.changes).toEqual({ scene: { color: '#112233' }, surfaces: { [r.surface]: { layers: { [r.layer]: { visible: false } } } } });
@@ -2025,4 +2025,43 @@ test('screen surfaces and material overrides: captions over the frame in exact c
   } finally {
     await mcp.stop();
   }
+});
+
+test('covered canvas: inspect says which part of a canvas lies under another part, and fit "visible" crops the canvas to the rest', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+  const r = await page.evaluate(async () => {
+    const f = (window as any).__facecast;
+    const msg = async (surfaces: string[]) => (await f.agent('inspect', { surfaces })).result.message as string;
+    const before = await msg(['Main display']);
+    f.actions.addSampleObject('dock');
+    await new Promise((res) => setTimeout(res, 500));
+    const dock = f.doc().objects[1].id;
+    const place = async (position: number[], scale: number) => {
+      f.store.getState().mutate((d: any) => Object.assign(d.objects.find((o: any) => o.id === dock), { position, scale, rotation: [90, 0, 0] }));
+      await new Promise((res) => setTimeout(res, 300));
+    };
+    // Across the middle of the display: no crop helps.
+    await place([0, 1.25, 0.12], 0.35);
+    const middle = await msg(['Main display']);
+    const noCrop = (await f.agent('apply_setup', { setup: { surfaces: { 'Main display': { uv: { fit: 'visible' } } } } })).result;
+    // Along the top edge, like a bezel: fit crops the canvas to the rest.
+    await place([0, 1.62, 0.12], 0.6);
+    const edge = await msg(['Main display']);
+    const fit = (await f.agent('apply_setup', { setup: { surfaces: { 'Main display': { uv: { fit: 'visible' } } } } })).result;
+    const after = await msg(['Main display']);
+    const win = f.doc().surfaces.find((s: any) => s.name === 'Main display').uv.window;
+    return { before, middle, noCrop, edge, fit, after, win };
+  });
+  expect(r.before).not.toContain('under');
+  expect(r.middle).toMatch(/Main display" on "Handheld".* · \d+% under "Dock \/ Base"; covered canvas x \d+–\d+% y \d+–\d+%/);
+  expect(r.middle).toContain('Keep content clear of it');
+  expect(r.noCrop.adjusted.join('\n')).toContain('no crop helps');
+  expect(r.edge).toMatch(/under "Dock \/ Base"; canvas visible x 0–100% y \d+–100%/);
+  expect(r.edge).toContain('"fit": "visible"');
+  expect(r.fit.summary.join('\n')).toMatch(/canvas fitted to its visible region x 0–100% y [\d.]+–100%/);
+  expect(r.fit.summary.join('\n')).toMatch(/canvas aspect 0\.6\d+ → 0\.\d+/);
+  expect(r.win[1]).toBeGreaterThan(15);
+  expect(r.after).not.toContain('under');
+  expect(errors).toEqual([]);
 });

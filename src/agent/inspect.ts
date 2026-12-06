@@ -10,6 +10,7 @@
  */
 import * as THREE from 'three';
 import { screenStack } from '../three/screenOverlay';
+import { canvasCoverage, type Box } from '../three/coverage';
 import type { Doc, Layer, Surface } from '../types';
 import { engine } from '../three/engine';
 import { BLEND, SurfaceCompositor, layerState } from '../content/compositor';
@@ -589,6 +590,21 @@ export function inspectMoment(doc: Doc, t: number, opts: InspectOptions): Moment
     const who = [...view.blockers.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([n]) => q(n)).join(', ');
     if (!away && share > 0) line.fields.push(['hidden', `${pct(share)}% hidden by ${who}`]);
     if (away) continue;
+    // Parts lying on top of the Surface (a bezel over the glass) hide part of the canvas from every angle.
+    const cover = canvasCoverage(engine, engine.surfaceOverlays(s.id), new Set(s.parts.map((p) => engine.meshOf(p))));
+    const covered = cover.samples ? cover.covered / cover.samples : 0;
+    if (covered >= 0.03) {
+      const by = [...cover.by.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([m]) => q(meshLabel(m))).join(', ');
+      const lo = (x: number) => (x < 3 ? 0 : Math.floor(x));
+      const hi = (x: number) => (x > 97 ? 100 : Math.ceil(x));
+      const box = (b: Box) => `x ${lo(b.x0)}–${hi(b.x1)}% y ${lo(b.y0)}–${hi(b.y1)}%`;
+      const v = cover.visible;
+      // The window that stays visible, when the cover is along the edges (a bezel); else where the cover is.
+      const edge = v && (v.x1 - v.x0) * (v.y1 - v.y0) < 8500;
+      const region = !v ? 'no canvas visible' : edge ? `canvas visible ${box(v)}` : `covered canvas ${box(cover.hidden!)}`;
+      line.fields.push(['covered', `${pct(covered)}% under ${by}; ${region}`]);
+      if (covered >= 0.1) warnings.push(`${name}: ${pct(covered)}% of its canvas lies under ${by} (${region}). ${edge ? 'Keep content inside, or fit the canvas to it with "uv": { "fit": "visible" }' : 'Keep content clear of it'}`);
+    }
     const vis = engine.surfaceVisual(s.id);
     const aspect = vis ? vis.compositor.canvas.width / Math.max(1, vis.compositor.canvas.height) : 1;
     const rep = surfaceLayers(s, doc, t, aspect || 1, view.shortPx);

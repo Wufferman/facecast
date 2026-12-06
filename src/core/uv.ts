@@ -249,14 +249,23 @@ export function cylindricalUV(positions: ArrayLike<number>, settings: UVSettings
 
 export function projectUV(positions: ArrayLike<number>, settings: UVSettings): UVResult {
   if (positions.length < 9) return { uvs: new Float32Array((positions.length / 3) * 2), aspect: 1 };
-  switch (settings.projection) {
-    case 'box':
-      return boxUV(positions, settings);
-    case 'cylindrical':
-      return cylindricalUV(positions, settings);
-    default:
-      return planarUV(positions, settings);
+  const r = settings.projection === 'box' ? boxUV(positions, settings) : settings.projection === 'cylindrical' ? cylindricalUV(positions, settings) : planarUV(positions, settings);
+  return settings.window ? cropUV(r, settings.window) : r;
+}
+
+/** Maps a region of the canvas ([x0, y0, x1, y1] in %, y from the top) to the whole canvas. */
+export function cropUV(r: UVResult, [x0, y0, x1, y1]: [number, number, number, number]): UVResult {
+  const w = Math.max(0.01, (x1 - x0) / 100);
+  const h = Math.max(0.01, (y1 - y0) / 100);
+  // Canvas y runs down from the top, texture v up from the bottom.
+  const u0 = x0 / 100;
+  const v0 = 1 - y1 / 100;
+  const uvs = r.uvs;
+  for (let i = 0; i < uvs.length; i += 2) {
+    uvs[i] = (uvs[i] - u0) / w;
+    uvs[i + 1] = (uvs[i + 1] - v0) / h;
   }
+  return { uvs, aspect: (r.aspect * w) / h };
 }
 
 /** Canvas size for a surface: longest side = resolution, matching the region's aspect. */

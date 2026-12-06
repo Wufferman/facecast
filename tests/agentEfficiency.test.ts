@@ -258,3 +258,28 @@ describe('material overrides', () => {
     expect(applyPatch(next.doc, { objects: { Phone: { materials: null } } }).doc.objects[0].materials).toBeUndefined();
   });
 });
+
+describe('canvas window', () => {
+  it('crops a region of the canvas to the whole canvas and changes the aspect with it', async () => {
+    const { projectUV, DEFAULT_UV } = await import('../src/core/uv');
+    // A 2 × 1 rectangle facing the camera: left-bottom, right-bottom, right-top, left-top as two triangles.
+    const quad = [-1, -0.5, 0, 1, -0.5, 0, 1, 0.5, 0, -1, -0.5, 0, 1, 0.5, 0, -1, 0.5, 0];
+    // Keep the lower 70% (the top 30% is under a bezel).
+    const r = projectUV(quad, { ...DEFAULT_UV, window: [0, 30, 100, 100] });
+    expect(r.aspect).toBeCloseTo(2 / 0.7);
+    // The bottom edge stays v 0; the top edge (canvas y 0%) is now above the canvas.
+    expect(r.uvs[1]).toBeCloseTo(0);
+    expect(r.uvs[5]).toBeCloseTo(1 / 0.7);
+  });
+
+  it('is kept through setups, removed with null, and checked', () => {
+    const r = applyPatch(doc(), { surfaces: { Badge: { target: { mesh: 'Logo' }, uv: { window: [0, 30, 100, 100] }, layers: [] } } });
+    expect(r.doc.surfaces.find((s) => s.name === 'Badge')!.uv.window).toEqual([0, 30, 100, 100]);
+    const kept = applyPatch(r.doc, { surfaces: { Badge: { uv: { rotation: 0 } } } });
+    expect(kept.doc.surfaces.find((s) => s.name === 'Badge')!.uv.window).toEqual([0, 30, 100, 100]);
+    const gone = applyPatch(r.doc, { surfaces: { Badge: { uv: { window: null } } } });
+    expect(gone.doc.surfaces.find((s) => s.name === 'Badge')!.uv.window).toBeUndefined();
+    const bad = applyPatch(doc(), { surfaces: { Badge: { target: { mesh: 'Logo' }, uv: { window: [50, 0, 40, 100] }, layers: [] } } });
+    expect(bad.warnings.join('\n')).toMatch(/uv.window needs/);
+  });
+});

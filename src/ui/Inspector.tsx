@@ -372,6 +372,14 @@ function SurfaceInspector({ surface }: { surface: Surface }) {
           >
             Reset UV transform
           </button>
+          {surface.uv.window && (
+            <p className="hint">
+              Cropped to x {surface.uv.window[0]}–{surface.uv.window[2]}%, y {surface.uv.window[1]}–{surface.uv.window[3]}% of the faces (the rest is under another part).{' '}
+              <button className="mini-btn" onClick={() => u((s) => void delete s.uv.window)}>
+                Remove crop
+              </button>
+            </p>
+          )}
         </Section>
       )}
     </>
