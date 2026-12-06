@@ -603,3 +603,62 @@ describe('touch on a turned canvas', () => {
     expect(r(deviceToCanvas({ rotation: 0, flipX: true, flipY: false }, 1, 0))).toEqual([-1, 0]);
   });
 });
+
+describe('layer groups (precomps)', () => {
+  it('gathers flat layers into a group in one patch, keeping their order and place in the stack', () => {
+    const d = doc();
+    let r = applyPatch(d, {
+      surfaces: {
+        Display: {
+          target: { mesh: 'Logo' },
+          layers: [
+            { name: 'Bg', kind: 'solid', params: { color: '#102030' } },
+            { name: 'Title [1]', kind: 'label', params: { text: 'Hi' } },
+            { name: 'Logo [1]', kind: 'icon' },
+            { name: 'Badge', kind: 'shape' },
+          ],
+        },
+      },
+    });
+    expect(r.errors).toEqual([]);
+    r = applyPatch(r.doc, { surfaces: { Display: { layers: { Intro: { kind: 'group', gather: ['Title [1]', 'Logo [1]', 'Nope'], span: { start: 1, end: 3 }, params: { scale: 80 } } } } } });
+    expect(r.errors).toEqual([]);
+    expect(r.warnings.join(' ')).toContain('gather: no layer named "Nope"');
+    expect(r.summary.join(' ')).toContain('"Display": 2 layers (Title [1], Logo [1]) gathered into group "Intro", played by layer "Intro"');
+    const display = r.doc.surfaces.find((s) => s.name === 'Display')!;
+    const intro = r.doc.surfaces.find((s) => s.name === 'Intro')!;
+    expect(intro.state).toBe(true);
+    expect(intro.layers.map((l) => l.name)).toEqual(['Title [1]', 'Logo [1]']);
+    // The group takes the topmost gathered layer's place: below Badge.
+    expect(display.layers.map((l) => l.name)).toEqual(['Bg', 'Intro', 'Badge']);
+    const g = display.layers[1];
+    expect(g.group).toBe(intro.id);
+    expect(g.params.scale).toBe(80);
+
+    // A copy ("final screen") is one more layer playing the same contents.
+    r = applyPatch(r.doc, { surfaces: { Display: { layers: { Final: { kind: 'group', group: 'intro', span: { start: 4, end: 6 }, params: { offset: 1.5 } } } } } });
+    expect(r.errors).toEqual([]);
+    expect(r.warnings).toEqual([]);
+    const d2 = r.doc.surfaces.find((s) => s.name === 'Display')!;
+    expect(d2.layers.find((l) => l.name === 'Final')!.group).toBe(intro.id);
+    // It round-trips by name.
+    const out = docToSetup(r.doc).surfaces.find((s) => s.name === 'Display')!.layers;
+    expect(out.find((l) => l.name === 'Final')!.group).toBe('Intro');
+
+    // Mistakes are explained.
+    r = applyPatch(r.doc, { surfaces: { Display: { layers: { Bad: { kind: 'group', group: 'Display' }, Worse: { kind: 'group', group: 'Intr' }, Empty: { kind: 'group' } } } } });
+    const w = r.warnings.join(' ');
+    expect(w).toContain('"Display" is not a state Surface');
+    expect(w).toContain('no state Surface named "Intr" (did you mean "Intro"?)');
+    expect(w).toContain('needs "group"');
+  });
+
+  it('a group runs on its own clock: from its span start, plus offset, at its speed, looping', async () => {
+    const { groupTime } = await import('../src/content/generators/basic');
+    expect(groupTime({}, 2)).toBe(2);
+    expect(groupTime({ offset: 1.5 }, 2)).toBe(3.5);
+    expect(groupTime({ speed: 2 }, 2)).toBe(4);
+    expect(groupTime({ loop: 1.5 }, 2)).toBeCloseTo(0.5);
+    expect(groupTime({}, -1)).toBe(0);
+  });
+});

@@ -8,6 +8,7 @@
  * Must run while the engine is posed at time t (inside renderFrames' frame callback), so the
  * camera, objects, clips and press animations are exactly what the render shows.
  */
+import { groupTime } from '../content/generators/basic';
 import * as THREE from 'three';
 import { screenStack } from '../three/screenOverlay';
 import { canvasCoverage, type Box } from '../three/coverage';
@@ -369,6 +370,10 @@ function surfaceLayers(surface: Surface, doc: Doc, t: number, aspect: number, sh
     const label = `${q(layer.name)} ${kind}${txt && layer.name !== txt ? ` ${q(txt)}` : ''}`;
     const line: Line = { key: `L:${surface.id}:${layer.id}`, head: label, fields: [], indent: true, parent: `S:${surface.id}` };
     lines.set(layer, line);
+    if (layer.kind === 'group') {
+      const contents = doc.surfaces.find((x) => x.id === layer.group);
+      line.fields.push(['group', contents ? `plays ${q(contents.name)} at ${r2(groupTime(params, st.localT))} s` : 'plays nothing (no contents)']);
+    }
     if (!drawn) {
       // Blinking or pulsing lights are dark at some moments: check around t before calling it a problem.
       const lit = Array.from({ length: 24 }, (_, k) => (k % 2 ? -1 : 1) * 0.09 * (1 + (k >> 1))).some((dt) => {

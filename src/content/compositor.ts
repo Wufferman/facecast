@@ -7,6 +7,17 @@ import type { MediaRegistry } from './media';
 import { evaluateMotion, isIdentity, motionKey, type MotionState } from './motion';
 import type { AudioFrame } from './types';
 import { linkValue, type AudioReader } from '../core/audio';
+import { groupTime } from './generators/basic';
+import type { Params } from './types';
+
+/** Finds the Surface a group layer plays (set by whoever holds the document). */
+let groupSource: (id: string) => Surface | undefined = () => undefined;
+export function setGroupSource(find: (id: string) => Surface | undefined) {
+  groupSource = find;
+}
+
+/** Groups inside groups go this deep at most. */
+const MAX_GROUP_DEPTH = 6;
 
 /** Clips to a motion's reveal and applies its translation, rotation and scale. */
 function applyMotion(target: CanvasRenderingContext2D, mo: MotionState, w: number, h: number) {
@@ -101,6 +112,14 @@ export class SurfaceCompositor {
   private scratch: HTMLCanvasElement;
   private sctx: CanvasRenderingContext2D;
   private caches = new Map<string, LayerCache>();
+  /** Compositors that draw the contents of this stack's group layers, by layer id. */
+  private children = new Map<string, SurfaceCompositor>();
+  /** Groups being drawn around this one (to stop a group playing itself). */
+  private within: string[] = [];
+  /** Timeline time minus this compositor's time (inside a group), for the soundtrack. */
+  private shift = 0;
+  /** The timeline length of the stack being drawn (a group's contents run on it too). */
+  private length = Infinity;
 
   /** Draw layers straight onto the surface where that gives the same pixels. Off only to compare in tests. */
   static direct = true;
@@ -129,12 +148,76 @@ export class SurfaceCompositor {
 
   /** Waits for media to be decoded and seeked exactly — used for offline rendering. */
   async prepare(surface: Surface, t: number) {
+    await this.prepareLayers(surface.layers, t, [surface.id]);
+  }
+
+  private async prepareLayers(layers: Layer[], t: number, within: string[]): Promise<void> {
     await Promise.all(
-      surface.layers.map(async (layer) => {
+      layers.map(async (layer) => {
+        if (layer.kind === 'group') {
+          const comp = this.groupOf(layer, within);
+          const st = layerState(layer, t);
+          if (comp && st.visible) await this.prepareLayers(comp.layers, groupTime(evaluateParams(layer.params, layer.tracks, t), st.localT), [...within, comp.id]);
+          return;
+        }
         const src = this.media.get(layer);
         if (src) await src.seek(layerState(layer, t).localT, layer);
       }),
     );
+  }
+
+  /** The contents a group layer plays, unless that would loop back into itself or nest too deep. */
+  private groupOf(layer: Layer, within = this.within): Surface | null {
+    const comp = layer.group ? groupSource(layer.group) : undefined;
+    if (!comp || within.includes(comp.id) || within.length > MAX_GROUP_DEPTH) return null;
+    return comp;
+  }
+
+  /** The compositor that draws a group layer's contents at this canvas size. */
+  private child(layer: Layer, comp: Surface, t: number, tc: number): SurfaceCompositor {
+    let c = this.children.get(layer.id);
+    if (!c) this.children.set(layer.id, (c = new SurfaceCompositor(this.media)));
+    c.resize(this.canvas.width, this.canvas.height);
+    c.within = [...this.within, comp.id];
+    c.orient = this.orient;
+    c.shift = this.shift + t - tc;
+    return c;
+  }
+
+  /**
+   * Draws a group layer into ctx: its contents at their own time, placed, scaled and turned
+   * as a whole around the layer's centre.
+   */
+  private drawGroup(ctx: CanvasRenderingContext2D, layer: Layer, t: number, localT: number, duration: number, playing: boolean, params: Params): boolean {
+    const comp = this.groupOf(layer);
+    if (!comp) return false;
+    const tc = groupTime(params, localT);
+    const c = this.child(layer, comp, t, tc);
+    c.renderStack(comp.layers, tc, duration, playing);
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    const sc = (Number(params.scale ?? 100) || 100) / 100;
+    const rot = Number(params.rotation ?? 0) || 0;
+    ctx.save();
+    ctx.translate((Number(params.x ?? 50) / 100) * w, (Number(params.y ?? 50) / 100) * h);
+    if (rot) ctx.rotate((rot * Math.PI) / 180);
+    ctx.scale(sc, sc);
+    ctx.drawImage(c.canvas, -w / 2, -h / 2);
+    ctx.restore();
+    return true;
+  }
+
+  /** Clears the canvas and draws a stack of layers on it, bottom first (a group's contents). */
+  private renderStack(layers: Layer[], t: number, duration: number, playing: boolean) {
+    const { ctx } = this;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    this.length = duration;
+    layers.forEach((_, i) => this.drawLayer(ctx, layers, i, t, duration, playing));
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
   }
 
   /** Extra canvases for track mattes, created on first use. */
@@ -168,12 +251,17 @@ export class SurfaceCompositor {
     sctx.globalAlpha = 1;
     sctx.setTransform(1, 0, 0, 1, 0, 0);
     sctx.clearRect(0, 0, w, h);
+    if (layer.kind === 'group') {
+      const params = evaluateParams(layer.params, layer.tracks, t);
+      if (paramMods) Object.assign(params, paramMods);
+      return this.drawGroup(sctx, layer, t, localT, this.length, playing, params);
+    }
     if (isGenerator(layer.kind)) {
       const params = evaluateParams(layer.params, layer.tracks, t);
       if (paramMods) Object.assign(params, paramMods);
       sctx.save();
       try {
-        GENERATORS[layer.kind].draw(sctx, w, h, { t: localT, duration: localDuration, audio: audioFrame(this.media.audio, t) }, params, this.cache(layer.id));
+        GENERATORS[layer.kind].draw(sctx, w, h, { t: localT, duration: localDuration, audio: audioFrame(this.media.audio, t + this.shift), ...(this.orient ? { orient: this.orient } : {}) }, params, this.cache(layer.id));
       } catch (e) {
         console.warn('Generator failed', layer.kind, e);
       }
@@ -202,6 +290,7 @@ export class SurfaceCompositor {
    * Returns false when the layer needs the scratch route.
    */
   private drawDirect(target: CanvasRenderingContext2D, layer: Layer, t: number, localT: number, localDuration: number, playing: boolean, paramMods: Record<string, number> | null, opacity: number, op: GlobalCompositeOperation, scale: number): boolean {
+    if (layer.kind === 'group') return false;
     let mo = evaluateMotion(layer.motion, localT, localDuration);
     if (scale !== 1) mo = { ...mo, sx: mo.sx * scale, sy: mo.sy * scale };
     const alpha = opacity * mo.alpha;
@@ -230,7 +319,7 @@ export class SurfaceCompositor {
       const params = evaluateParams(layer.params, layer.tracks, t);
       if (paramMods) Object.assign(params, paramMods);
       try {
-        def.draw(target, w, h, { t: localT, duration: localDuration, audio: audioFrame(this.media.audio, t), ...(this.orient ? { orient: this.orient } : {}) }, params, this.cache(layer.id));
+        def.draw(target, w, h, { t: localT, duration: localDuration, audio: audioFrame(this.media.audio, t + this.shift), ...(this.orient ? { orient: this.orient } : {}) }, params, this.cache(layer.id));
       } catch (e) {
         console.warn('Generator failed', layer.kind, e);
       }
@@ -283,6 +372,9 @@ export class SurfaceCompositor {
       ctx.fillStyle = rgba(m.baseColor, m.baseOpacity);
       ctx.fillRect(0, 0, w, h);
     }
+    this.within = [surface.id];
+    this.shift = 0;
+    this.length = duration;
     surface.layers.forEach((_, i) => this.drawLayer(ctx, surface.layers, i, t, duration, playing));
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
@@ -294,11 +386,12 @@ export class SurfaceCompositor {
    */
   drawLayer(ctx: CanvasRenderingContext2D, layers: Layer[], i: number, t: number, duration: number, playing: boolean): boolean {
     const layer = layers[i];
+    this.length = duration;
     // A layer used as the matte of the one above is not drawn by itself.
     if (layers[i + 1]?.matte) return false;
     const state = layerState(layer, t, duration);
     const { visible, localT, localDuration } = state;
-    const mods = audioMods(layer, this.media.audio, t);
+    const mods = audioMods(layer, this.media.audio, t + this.shift);
     const opacity = state.opacity * Math.min(1, mods.opacity);
     if (!visible || opacity <= 0) return false;
     const matte = i > 0 ? layer.matte : null;
@@ -316,7 +409,7 @@ export class SurfaceCompositor {
     const b = this.matteCtx('B');
     const ml = layers[i - 1];
     const ms = layerState(ml, t, duration);
-    const mm = audioMods(ml, this.media.audio, t);
+    const mm = audioMods(ml, this.media.audio, t + this.shift);
     const mOpacity = ms.opacity * Math.min(1, mm.opacity);
     if (ms.visible && mOpacity > 0 && this.renderContent(ml, t, ms.localT, ms.localDuration, playing, mm.params)) this.stamp(b, ml, mOpacity, ms.localT, ms.localDuration, 'source-over', mm.scale);
     a.globalCompositeOperation = matte === 'invert' ? 'destination-out' : 'destination-in';
@@ -333,17 +426,30 @@ export class SurfaceCompositor {
    * Surface can skip redrawing and re-uploading its texture.
    */
   frameKey(surface: Surface, t: number, duration: number, playing: boolean): string | null {
+    this.within = [surface.id];
+    this.shift = 0;
+    return this.stackKey(surface.layers, t, duration, playing);
+  }
+
+  private stackKey(layers: Layer[], t: number, duration: number, playing: boolean): string | null {
     const w = this.canvas.width;
     const h = this.canvas.height;
     let key = `${w}x${h}`;
-    for (const layer of surface.layers) {
+    for (const layer of layers) {
       const { visible, opacity, localT, localDuration } = layerState(layer, t, duration);
       if (!visible || opacity <= 0) {
         key += '|-';
         continue;
       }
       let k: string | number;
-      if (isGenerator(layer.kind)) {
+      if (layer.kind === 'group') {
+        const comp = this.groupOf(layer);
+        const params = evaluateParams(layer.params, layer.tracks, t);
+        const tc = groupTime(params, localT);
+        const inner = comp ? this.child(layer, comp, t, tc).stackKey(comp.layers, tc, duration, playing) : '';
+        if (inner === null) return null;
+        k = `${JSON.stringify(params)}{${inner}}`;
+      } else if (isGenerator(layer.kind)) {
         const def = GENERATORS[layer.kind];
         if (!def.key) return null;
         const params = evaluateParams(layer.params, layer.tracks, t);
@@ -371,6 +477,8 @@ export class SurfaceCompositor {
 
   dispose() {
     this.caches.clear();
+    for (const c of this.children.values()) c.dispose();
+    this.children.clear();
     this.canvas.width = this.canvas.height = 0;
     this.scratch.width = this.scratch.height = 0;
     for (const c of [this.matteA, this.matteB]) if (c) c.canvas.width = c.canvas.height = 0;

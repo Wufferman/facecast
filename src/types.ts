@@ -128,6 +128,7 @@ export type MediaKind = 'image' | 'video' | 'gif' | 'lottie';
 export type GeneratorKind =
   | 'callout'
   | 'subtitle'
+  | 'group'
   | 'shape'
   | 'label'
   | 'icon'
@@ -236,6 +237,11 @@ export interface Layer {
   aspects?: FrameShape[];
   /** Generated from this screen state (by a play); rebuilt from the state, not edited here. */
   fromState?: string;
+  /**
+   * Group layers (a precomp): the state Surface whose layers this layer plays as one clip,
+   * on its own clock (from the layer's span start, plus params.offset).
+   */
+  group?: string;
 }
 
 export type FrameShape = 'landscape' | 'portrait' | 'square';

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { setGroupSource } from '../content/compositor';
 import type { Doc, ModelSource, Scene, SceneSettings, Surface, SurfacePart, Vec3 } from '../types';
 import type { TriangleGraph } from '../core/meshGraph';
 import { evaluateCamera, trackOr, type CameraPose } from '../core/timeline';
@@ -572,6 +573,7 @@ export class Engine {
 
   syncSurfaces(doc: Doc) {
     this.invalidate();
+    this.groupDoc(doc);
     for (const o of doc.objects ?? []) {
       const e = this.objects.get(o.id);
       if (e?.model) e.looks.apply(e.meshes, o.materials);
@@ -941,7 +943,17 @@ export class Engine {
     return !!this.blend;
   }
 
+  /** Group layers find their contents in this document. */
+  private groupDoc(doc: Doc) {
+    if (this.groupsOf === doc.surfaces) return;
+    this.groupsOf = doc.surfaces;
+    const byId = new Map(doc.surfaces.map((s) => [s.id, s]));
+    setGroupSource((id) => byId.get(id));
+  }
+  private groupsOf: Surface[] | null = null;
+
   applyTime(doc: Doc, t: number, opts: { playing: boolean; followCamera: boolean; full?: boolean }) {
+    this.groupDoc(doc);
     const { duration } = doc.timeline;
     const blend = this.blend;
     const w = blend?.weight(t) ?? null;
@@ -1041,6 +1053,7 @@ export class Engine {
   }
 
   async prepareFrame(doc: Doc, t: number) {
+    this.groupDoc(doc);
     await fontsReady();
     await Promise.all([...doc.surfaces.map((s: Surface) => this.surfaces.get(s.id)?.visual.prepare(s, t)), this.screen.prepare(withCaptions(doc), t)]);
   }

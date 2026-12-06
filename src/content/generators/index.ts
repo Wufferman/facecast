@@ -5,7 +5,7 @@ import { text } from './text';
 import { bars, linechart, progress, spinner, waveform } from './data';
 import { uimock } from './uimock';
 import { shader } from './shader';
-import { callout, icon, label, path, pattern, shape, subtitle, touch } from './basic';
+import { callout, group, icon, label, path, pattern, shape, subtitle, touch } from './basic';
 
 export const GENERATORS: Record<GeneratorKind, GeneratorDef> = {
   shape,
@@ -16,6 +16,7 @@ export const GENERATORS: Record<GeneratorKind, GeneratorDef> = {
   touch,
   callout,
   subtitle,
+  group,
   blink,
   breathing,
   solid,

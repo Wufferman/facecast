@@ -2617,6 +2617,62 @@ test('screen states: designed once, played on a Surface over time with a push, e
   expect(errors).toEqual([]);
 });
 
+test('groups (precomps): a group layer plays a state on its own clock, placed and scaled as a whole', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+  const r = await page.evaluate(async () => {
+    const api = (window as any).__facecast;
+    const agent = async (m: string, p: Record<string, unknown> = {}) => api.agent(m, p);
+    const applied = (
+      await agent('apply_setup', {
+        setup: {
+          surfaces: {
+            Card: { target: 'state', layers: [{ name: 'White', kind: 'solid', params: { color: '#ffffff' } }, { name: 'Late', kind: 'solid', params: { color: '#ff0000' }, span: { start: 1 } }] },
+            'Main display': { layers: [{ name: 'Bg', kind: 'solid', params: { color: '#000000' } }, { name: 'Intro', kind: 'group', group: 'Card', span: { start: 2 }, params: { x: 25, y: 25, scale: 50 } }] },
+          },
+        },
+      })
+    ).result;
+    // Colour at (x %, y %) of the flat render of the display at time t.
+    const at = async (time: number, pts: [number, number][]) => {
+      const res = (await agent('render_frame', { surface: 'Main display', time, width: 200, format: 'png' })).result;
+      const img = new Image();
+      img.src = URL.createObjectURL(new Blob([res.image], { type: res.mime }));
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.width;
+      c.height = img.height;
+      const ctx = c.getContext('2d')!;
+      ctx.drawImage(img, 0, 0);
+      return pts.map(([x, y]) => {
+        const d = ctx.getImageData(Math.round((x / 100) * (img.width - 1)), Math.round((y / 100) * (img.height - 1)), 1, 1).data;
+        return d[0] > 200 && d[1] > 200 ? 'white' : d[0] > 200 ? 'red' : d[0] < 40 && d[1] < 40 ? 'black' : `${d[0]},${d[1]},${d[2]}`;
+      });
+    };
+    const inside: [number, number] = [25, 25];
+    const outside: [number, number] = [75, 75];
+    const before = await at(1, [inside, outside]);
+    const early = await at(2.5, [inside, outside]);
+    const late = await at(3.5, [inside, outside]);
+    const inspect = (await agent('inspect', { time: 2.5 })).result;
+    return { warnings: applied.warnings ?? [], before, early, late, inspect: (inspect as unknown as { message: string }).message };
+  });
+  expect(r.warnings).toEqual([]);
+  // Not started yet; then the contents from their own start (white), and 1 s in (red), in the top-left quarter only.
+  expect(r.before).toEqual(['black', 'black']);
+  expect(r.early).toEqual(['white', 'black']);
+  expect(r.late).toEqual(['red', 'black']);
+  expect(r.inspect).toContain('plays "Card" at 0.5 s');
+
+  // The editor shows what a group plays and opens it.
+  await page.getByText('Intro', { exact: true }).first().click();
+  const picker = page.getByTestId('group-contents');
+  await expect(picker.locator('select')).toHaveValue(/.+/);
+  await page.getByTestId('group-open').click();
+  await expect(page.getByTestId('surface-kind')).toContainText('Group layers playing it: “Intro” on Main display');
+  expect(errors).toEqual([]);
+});
+
 test('touch: a swipe and the finger follow the device, whichever way the canvas is turned on it', async ({ page }) => {
   const errors = await openApp(page);
   await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);

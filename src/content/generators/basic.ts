@@ -806,3 +806,31 @@ function drawFinger(ctx: CanvasRenderingContext2D, x: number, y: number, r: numb
 function rgbaHex(hex: string, a: number) {
   return rgbaColor(hex, a);
 }
+
+/**
+ * A group (precomp): plays the layers of a state Surface as one layer, on its own clock, moved
+ * and scaled as a whole. The compositor draws it; this definition gives its parameters.
+ */
+export const group: GeneratorDef = {
+  kind: 'group',
+  label: 'Group (precomp)',
+  category: 'Basic',
+  description: 'Plays the layers of a state Surface as one clip: its own span, time offset, position, scale and motion. Several group layers can play the same contents.',
+  params: [
+    { key: 'x', label: 'Centre X (% of width)', type: 'number', default: 50, min: -100, max: 200, step: 0.5 },
+    { key: 'y', label: 'Centre Y (% of height)', type: 'number', default: 50, min: -100, max: 200, step: 0.5 },
+    { key: 'scale', label: 'Scale (%)', type: 'number', default: 100, min: 1, max: 1000, step: 1 },
+    rotation,
+    { key: 'offset', label: 'Start at (s into the contents)', type: 'number', default: 0, min: -3600, max: 3600, step: 0.05, hint: 'Time in the contents shown when the layer starts.' },
+    { key: 'speed', label: 'Speed', type: 'number', default: 1, min: 0, max: 10, step: 0.05 },
+    { key: 'loop', label: 'Loop every (s, 0 = off)', type: 'number', default: 0, min: 0, max: 3600, step: 0.05, animatable: false },
+  ],
+  draw() {},
+};
+
+/** Time in a group's contents at local time localT (seconds since the layer started). */
+export function groupTime(p: Params, localT: number): number {
+  const run = Math.max(0, localT) * num(p, 'speed', 1);
+  const loop = num(p, 'loop', 0);
+  return (loop > 0 ? run % loop : run) + num(p, 'offset', 0);
+}

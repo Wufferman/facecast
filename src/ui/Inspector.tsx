@@ -45,6 +45,7 @@ function SurfaceInspector({ surface }: { surface: Surface }) {
   const flat = surface.screen || surface.state;
   const allSurfaces = useDoc((s) => s.doc.surfaces);
   const players = surface.state ? allSurfaces.filter((x) => x.plays?.some((p) => p.state === surface.id)).map((x) => x.name) : [];
+  const groups = surface.state ? allSurfaces.flatMap((x) => x.layers.filter((l) => l.kind === 'group' && l.group === surface.id && !l.fromState).map((l) => `“${l.name}” on ${x.name}`)) : [];
   return (
     <>
       <Section
@@ -69,7 +70,7 @@ function SurfaceInspector({ surface }: { surface: Surface }) {
         </Field>
         <div className="muted small" data-testid="surface-kind">
           {surface.state
-            ? `Screen state: a reusable screen, not drawn itself. ${players.length ? `Played on ${players.join(', ')}.` : 'Play it on a Surface under “Screen states”.'}`
+            ? `Screen state: a reusable screen, not drawn itself. ${players.length ? `Played on ${players.join(', ')}.` : groups.length ? '' : 'Play it on a Surface under “Screen states”, or from a group layer.'}${groups.length ? ` Group layers playing it: ${groups.join(', ')}.` : ''}`
             : surface.screen
               ? 'Screen: drawn over the frame (captions, HUD), unlit and in exact colours'
               : `${tris} triangles`}
@@ -228,6 +229,30 @@ function EmissiveControl({ surface }: { surface: Surface }) {
  * Screen states this Surface plays (boot, ready, result…), and turning its current layers
  * into a new state that other Surfaces can play too.
  */
+/** Which state Surface a group layer plays, and a way to open it. */
+function GroupContents({ surface, layer }: { surface: Surface; layer: Layer }) {
+  const all = useDoc((s) => s.doc.surfaces);
+  const states = all.filter((s) => s.state && s.id !== surface.id);
+  const { updateLayer } = useDoc.getState();
+  const current = states.find((s) => s.id === layer.group);
+  return (
+    <Field label="Plays" title="The state Surface whose layers this group plays as one clip. Edit its layers by opening it; every group playing it updates.">
+      <span data-testid="group-contents" style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+        <Select
+          value={current?.id ?? ''}
+          onChange={(v) => updateLayer(surface.id, layer.id, (l) => void (l.group = v || undefined))}
+          options={[{ value: '', label: states.length ? 'Nothing' : 'Nothing (make a state Surface first)' }, ...states.map((s) => ({ value: s.id, label: s.name }))]}
+        />
+        {current && (
+          <button className="small" data-testid="group-open" onClick={() => useUI.getState().selectSurface(current.id)}>
+            Open
+          </button>
+        )}
+      </span>
+    </Field>
+  );
+}
+
 function StatesSection({ surface }: { surface: Surface }) {
   const allSurfaces = useDoc((s) => s.doc.surfaces);
   const states = allSurfaces.filter((x) => x.state);
@@ -406,6 +431,7 @@ function LayerInspector({ surface, layer }: { surface: Surface; layer: Layer }) 
         <Field label="Name">
           <TextInput value={layer.name} onChange={(v) => ul((l) => void (l.name = v))} />
         </Field>
+        {layer.kind === 'group' && <GroupContents surface={surface} layer={layer} />}
         <Field label="Visible" extra={<KeyButton keys={layer.tracks.visible} onAdd={(t) => ul((l) => trackKeyOps(l.tracks, 'visible', fps).add(t, (evaluateTrack(l.tracks.visible, t) as boolean) ?? l.visible))} onRemove={(id) => ul((l) => trackKeyOps(l.tracks, 'visible', fps).remove(id))} />}>
           <Toggle
             value={layer.visible}

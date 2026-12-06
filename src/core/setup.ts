@@ -116,6 +116,13 @@ export interface SetupLayer {
   aspects?: FrameShape[];
   /** Screen Surfaces: size in pixels of a 1080 px short side (sets params.size). */
   sizePx?: number;
+  /** Group layers: the state Surface (by name) whose layers this layer plays as one clip. */
+  group?: string;
+  /**
+   * Group layers: names of layers of this Surface to move into a new state Surface (named by
+   * `group`, or after this layer) that this layer then plays: grouping in one call.
+   */
+  gather?: string[];
 }
 
 export interface SetupSurface {
@@ -316,6 +323,7 @@ export function docToSetup(doc: Doc): Setup {
         ...(l.anchor ? { anchor: l.anchor.map(r3) as [number, number, number] } : {}),
         ...(l.occlude ? { occlude: true } : {}),
         ...(l.aspects?.length ? { aspects: [...l.aspects] } : {}),
+        ...(l.kind === 'group' && doc.surfaces.some((x) => x.id === l.group) ? { group: doc.surfaces.find((x) => x.id === l.group)!.name } : {}),
         keyframes: keysOut(l.tracks),
       })),
       keyframes: keysOut(s.tracks),
@@ -488,7 +496,7 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 - Inserting one object into another (a card into a slot, a plug into a socket, a watch onto a dock): give the inserted object its final, seated \`position\`/\`rotation\` as the last keys, and start it outside along the insertion axis (e.g. 1–1.5 × its size above for a top slot). For a natural move, add a key where it is lined up just outside the opening (same rotation as seated), hold it ~0.1 s, then push straight in with "easeInOut"; the first key may come from the side, tilted 15–25°. Attaching it to the receiving object (\`parent\`) makes the axes follow that object.
 
 **Surface** — an area of the model showing content:
-- \`name\` (unique), \`target\`: \`"existing"\` (keep the faces of the existing Surface with this name) or \`{ "mesh": "<mesh name>" }\` (whole mesh) or \`{ "mesh": "<mesh name>", "facing": "front" | "back" | "left" | "right" | "top" | "bottom", "tolerance": 25 }\` (only the faces of that mesh pointing that way; front = towards the default camera, +z). With several objects, mesh names read "Object › Mesh" (or add \`"object": "<name>"\`). Add \`"uncovered": true\` to leave out faces another part lies on (glass under a bezel): the canvas then fits what is visible. \`"screen"\`: captions and HUD over the frame (topic "screen"). \`"state"\`: a reusable screen state (boot, ready, result…), played by other Surfaces' \`plays\` (topic "composing").
+- \`name\` (unique), \`target\`: \`"existing"\` (keep the faces of the existing Surface with this name) or \`{ "mesh": "<mesh name>" }\` (whole mesh) or \`{ "mesh": "<mesh name>", "facing": "front" | "back" | "left" | "right" | "top" | "bottom", "tolerance": 25 }\` (only the faces of that mesh pointing that way; front = towards the default camera, +z). With several objects, mesh names read "Object › Mesh" (or add \`"object": "<name>"\`). Add \`"uncovered": true\` to leave out faces another part lies on (glass under a bezel): the canvas then fits what is visible. \`"screen"\`: captions and HUD over the frame (topic "screen"). \`"state"\`: a reusable screen state (boot, ready, result…), played by other Surfaces' \`plays\`, or the contents of a group layer (precomp) (topic "composing").
 - \`visible\` (bool), \`resolution\` (max texture px: 256/512/1024/2048).
 - \`material\`: \`baseColor\` (hex, shown where layers are transparent — the "screen off" colour), \`baseOpacity\` (0–1; 0 lets the original model show through), \`emissive\` (0–10; how strongly the content glows; screens ~1.5, LEDs 3–5), \`glass\` (bool, glossy cover), \`roughness\` (0–1), \`look\` ("none" | "lcd" | "oled" | "pixel"), \`pixelDensity\` (pixels across, for the looks).
 - \`uv\`: \`projection\` ("planar": onto the best-fit plane, up = world up, or away from the camera on up/down faces | "box" | "cylindrical" around \`axis\`), \`rotation\` (degrees, + turns content clockwise; 90 makes a wide canvas tall, apply_setup reports the new aspect), \`scale\` (both axes, about the centre; 2 = content twice as big), \`offset\` [u, v] (canvas fractions, + moves content right / up), \`flipU\`, \`flipV\`. \`window\` [x0, y0, x1, y1] (% of the canvas, y down) crops: that region becomes the whole canvas. \`"fit": "visible"\` sets the window to what no other part covers (a bezel); inspect reports covered canvas.
@@ -553,7 +561,8 @@ ${MOTION_TYPES.map((t) => `  - \`${t}\` (${MOTION_INFO[t].group.toLowerCase()}):
 \`\`\`
 
 
-- **Screen states** (a UI library for the device): design each screen once as a Surface with \`"target": "state"\` (layers as usual, timed from the state's start; not drawn itself), then let any Surface play them: \`"plays": [{ "state": "Boot", "at": 0 }, { "state": "Ready", "at": 3, "transition": "push-left" }]\`. A state shows until the next starts. Transitions: "cut", "fade", "slide" (in over the old), "push" (both move, a swipe), with -left/-right/-up/-down, or { "type", "duration" (0.4), "direction" }. The playing Surface's own layers (status bar, finger) draw on top. Editing a state updates every Surface playing it. render_frame with \`surface\` set to a state shows it flat (time = seconds into the state).`;
+- **Screen states** (a UI library for the device): design each screen once as a Surface with \`"target": "state"\` (layers as usual, timed from the state's start; not drawn itself), then let any Surface play them: \`"plays": [{ "state": "Boot", "at": 0 }, { "state": "Ready", "at": 3, "transition": "push-left" }]\`. A state shows until the next starts. Transitions: "cut", "fade", "slide" (in over the old), "push" (both move, a swipe), with -left/-right/-up/-down, or { "type", "duration" (0.4), "direction" }. The playing Surface's own layers (status bar, finger) draw on top. Editing a state updates every Surface playing it. render_frame with \`surface\` set to a state shows it flat (time = seconds into the state).
+- **Groups (precomps)**: a layer \`"kind": "group"\` with \`"group": "<state name>"\` plays that state's layers as one clip: its own \`span\`, \`motion\`, opacity, keyframes, and params \`x\`, \`y\` (centre, %), \`scale\` (%), \`rotation\`, \`offset\` (s into the contents when the layer starts), \`speed\`, \`loop\` (s, 0 = off). The contents run on the group's clock from its span start. Several group layers can play the same contents (a "final screen" copy is one more layer). To group existing layers in one call: \`{ "Intro": { "kind": "group", "gather": ["Title [1]", "Logo [1]"] } }\` moves them into a new state named after the layer (or \`group\`) and puts the group where the topmost of them was; their timing is unchanged.`;
   const touch = `### Touches on screens
 - Layer kind **touch** draws a fingertip that approaches, presses at \`x\`, \`y\` (% of canvas), holds for \`hold\` seconds and lifts with a ripple, at \`at\` seconds after the layer clip starts. Set \`toX\`/\`toY\` for a swipe (it glides during \`hold\`), or \`swipe\` ("left" | "right" | "up" | "down", as seen on the device even when the canvas is turned by uv rotation) with \`distance\` (% of the short side); \`style\` "hand" draws a finger that stays upright on the device, \`repeat\` to tap every N seconds. Put it on top of the screen layers, at the position of the button being pressed.
 - Choreograph cause and effect: the touch at the button's position, then the button reacting (motion "pulse" or a colour keyframe) and the next screen appearing (a clip starting ~0.15 s after the tap, with an entrance motion).
@@ -815,7 +824,7 @@ const clamp = (n: unknown, lo: number, hi: number, fallback: number) => {
 /** Validates a setup against the project and builds the resulting document. Never throws. */
 const TOP_FIELDS = ['format', 'version', 'name', 'timeline', 'scene', 'animation', 'objects', 'surfaces', 'scenes', 'edits', 'captions', 'camera'] as const;
 const SURFACE_FIELDS = ['name', 'target', 'visible', 'resolution', 'material', 'uv', 'layers', 'keyframes', 'pressDepth', 'plays'] as const;
-const LAYER_FIELDS = ['name', 'kind', 'visible', 'opacity', 'blend', 'fit', 'matte', 'asset', 'params', 'span', 'keyframes', 'motion', 'audio', 'follow', 'followOffset', 'anchor', 'occlude', 'aspects', 'sizePx'] as const;
+const LAYER_FIELDS = ['name', 'kind', 'visible', 'opacity', 'blend', 'fit', 'matte', 'asset', 'params', 'span', 'keyframes', 'motion', 'audio', 'follow', 'followOffset', 'anchor', 'occlude', 'aspects', 'sizePx', 'group', 'gather'] as const;
 const SHAPES: FrameShape[] = ['landscape', 'portrait', 'square'];
 
 const OVERRIDE_FIELDS = ['color', 'roughness', 'metalness', 'opacity', 'emissive', 'emissiveIntensity'] as const;
@@ -1149,6 +1158,9 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
   const surfaces: Surface[] = [];
   const names = new Set<string>();
   const pendingPlays: [Surface, NonNullable<SetupSurface['plays']>][] = [];
+  /** Group layers and the state (by name) each plays, resolved once all Surfaces exist. */
+  const pendingGroups: { layer: Layer; comp: string; where: string; host: string }[] = [];
+  const setupNames = new Set(setup.surfaces.map((x) => String(x?.name ?? '').trim()));
   for (const [si, ss] of setup.surfaces.entries()) {
     const name = String(ss?.name ?? `Surface ${si + 1}`).trim() || `Surface ${si + 1}`;
     if (names.has(name)) {
@@ -1338,6 +1350,8 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
         const dflt = target === 'scale' ? [1, 1.2] : target === 'opacity' ? [0.3, 1] : [lo, hi];
         audio.push({ band, target: target as AudioLink['target'], min: clamp(a.min, lo, hi, dflt[0]), max: clamp(a.max, lo, hi, dflt[1]) });
       }
+      const grouped = kind === 'group' && (sl.group != null || sl.gather !== undefined);
+      if (kind === 'group' && !grouped) warnings.push(`${where}: a group layer needs "group" (a state Surface's name) or "gather" (layers to move into it); it shows nothing yet.`);
       layers.push({
         id: uid('l'),
         motion,
@@ -1355,6 +1369,56 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
         tracks,
         span,
       });
+      if (grouped) pendingGroups.push({ layer: layers[layers.length - 1], comp: typeof sl.group === 'string' ? sl.group : '', where, host: name });
+    }
+    // gather: move the named layers into a new state Surface the group layer plays.
+    const gathered: Surface[] = [];
+    for (const [li, sl] of (Array.isArray(ss.layers) ? ss.layers : []).entries()) {
+      if (sl?.kind !== 'group' || sl.gather === undefined) continue;
+      const g = pendingGroups.find((x) => x.host === name && x.layer.name === String(sl.name ?? sl.kind).slice(0, 80));
+      if (!g) continue;
+      const where = `Surface "${name}", layer "${sl.name ?? li + 1}"`;
+      const compName = (typeof sl.group === 'string' && sl.group.trim()) || g.layer.name;
+      g.comp = compName;
+      if (!Array.isArray(sl.gather) || !sl.gather.length) {
+        warnings.push(`${where}: gather needs a list of this Surface's layer names; nothing moved.`);
+        continue;
+      }
+      if (names.has(compName) || setupNames.has(compName) || compName === name) {
+        // Gathering into an existing state adds nothing new: the layers stay where they are.
+        warnings.push(`${where}: there is already a Surface named "${compName}", so nothing was gathered; pick another "group" name, or drop "gather" to play that state.`);
+        continue;
+      }
+      const pulled: Layer[] = [];
+      for (const n of sl.gather) {
+        const l = layers.find((x) => x.name === n && x !== g.layer);
+        if (!l) warnings.push(`${where}: gather: no layer named "${n}" on "${name}"${didYouMean(String(n), layers.map((x) => x.name))}; skipped.`);
+        else if (!pulled.includes(l)) pulled.push(l);
+      }
+      if (!pulled.length) continue;
+      // Like precomposing: the group takes the place of the topmost gathered layer.
+      const top = Math.max(...pulled.map((l) => layers.indexOf(l)));
+      const kept = layers.filter((l) => l !== g.layer);
+      const at = kept.indexOf(layers[top]);
+      kept.splice(at + 1, 0, g.layer);
+      const order = kept.filter((l) => !pulled.includes(l));
+      layers.splice(0, layers.length, ...order);
+      // The contents keep their stacking order.
+      pulled.sort((a, b) => kept.indexOf(a) - kept.indexOf(b));
+      gathered.push({
+        id: uid('s'),
+        name: compName,
+        visible: true,
+        parts: [],
+        uv: { ...DEFAULT_UV },
+        material: { ...DEFAULT_MATERIAL },
+        resolution: 1024,
+        layers: pulled,
+        tracks: {},
+        state: true,
+      });
+      names.add(compName);
+      summary.push(`"${name}": ${pulled.length} layer${pulled.length === 1 ? '' : 's'} (${pulled.map((l) => l.name).join(', ')}) gathered into group "${compName}", played by layer "${g.layer.name}"`);
     }
     const surfTracks = keysIn(`Surface "${name}"`, ss.keyframes, (track) =>
       track === 'emissive'
@@ -1380,6 +1444,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       ...(existing?.plays && ss.plays === undefined ? { plays: existing.plays } : {}),
     });
     if (Array.isArray(ss.plays) || ss.plays === null) pendingPlays.push([surfaces[surfaces.length - 1], ss.plays ?? []]);
+    surfaces.push(...gathered);
     if (!existing) summary.push(`New ${state ? 'screen state' : 'Surface'} "${name}" with ${layers.length} layer${layers.length === 1 ? '' : 's'}`);
     else {
       const ownBefore = existing.layers.filter((l) => !l.fromState);
@@ -1431,6 +1496,22 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
     const before = JSON.stringify(doc.surfaces.find((x) => x.id === surface.id)?.plays ?? []);
     if (before !== JSON.stringify(plays))
       summary.push(`"${surface.name}" plays ${plays.map((p) => `${surfaces.find((x) => x.id === p.state)!.name} at ${r3(p.at)} s${p.transition ? ` (${p.transition.type}${p.transition.direction ? ` ${p.transition.direction}` : ''})` : ''}`).join(', ') || 'no states'}`);
+  }
+  // Group layers: the state Surface each plays.
+  for (const g of pendingGroups) {
+    if (!g.comp) continue;
+    const st = surfaces.find((x) => x.name.toLowerCase() === g.comp.toLowerCase());
+    if (!st || !st.state) {
+      const states = surfaces.filter((x) => x.state).map((x) => x.name);
+      warnings.push(`${g.where}: ${st ? `"${st.name}" is not a state Surface (only a Surface with "target": "state" can be a group's contents)` : `no state Surface named "${g.comp}"${didYouMean(g.comp, states)}`}${states.length ? `. States: ${states.join(', ')}` : ''}; the group shows nothing.`);
+      continue;
+    }
+    const host = surfaces.find((x) => x.name === g.host);
+    if (host === st) {
+      warnings.push(`${g.where}: a group can't play the Surface it is on; the group shows nothing.`);
+      continue;
+    }
+    g.layer.group = st.id;
   }
   out.surfaces = surfaces;
 
