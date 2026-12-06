@@ -23,7 +23,7 @@ Pick a display, a button or an LED, give it images, video or procedural animatio
   <a href="https://wufferman.github.io/facecast/embed.html#example-macropad"><img src="docs/examples/macropad.gif" width="270" alt="A macro keypad assembles itself; its OLED shows a menu and the keys light up in a rainbow"></a>
   <a href="https://wufferman.github.io/facecast/embed.html#example-keyboard"><img src="docs/examples/keyboard.gif" width="270" alt="A keyboard assembles from its case, plate and keycaps, then a rainbow wave runs across the keys"></a>
 </p>
-<p align="center"><a href="https://wufferman.github.io/facecast/teaser.html"><b>▶ See the Aster One teaser and launch page</b></a> (or <a href="docs/examples/teaser.mp4">watch the film with sound</a>): a made-up phone that comes apart, with a camera fly-through, all from one project.</p>
+<p align="center"><a href="https://wufferman.github.io/facecast/teaser.html"><b>▶ See the Aster One teaser and launch page</b></a> (or <a href="docs/examples/teaser.mp4">watch the film with sound</a>): a made-up concept phone with satellite internet built in, that comes apart, flies through its circuit board and connects to a satellite in orbit, all from one project.</p>
 <p align="center"><sub>Made from real open-hardware CAD files: <a href="#real-cad-files-parts-that-fit-together">a laptop, a macro keypad and a keyboard</a>. Click one to play it live.</sub></p>
 
 ---
@@ -411,21 +411,26 @@ are demonstrations, not endorsed by or affiliated with the products' makers.
 
 #### A product teaser and its launch page
 
-<a href="https://wufferman.github.io/facecast/teaser.html"><img src="docs/examples/teaser.gif" width="480" alt="A made-up phone: its camera halo lights up, it turns to show its screen, comes apart into seven layers, the camera flies between the display and the circuit board, the phone rebuilds itself, runs its apps and camera, and ends on a title card"></a>
+<a href="https://wufferman.github.io/facecast/teaser.html"><img src="docs/examples/teaser.gif" width="480" alt="A made-up concept phone: its camera halo lights up, it comes apart into seven layers, the camera flies over the circuit board to a tiny satellite receiver, the phone rebuilds itself, runs its apps and camera, connects to a satellite in orbit over the night side of the Earth, and ends on a title card"></a>
 
-**Aster One** is a made-up phone, built to show everything at once in a 34-second teaser:
+**Aster One** is a made-up concept phone, built to show everything at once in a 46-second launch film.
+Its pitch is satellite internet built in, through a patent-pending receiver chip of 1.6 mm. None of it is real: the phone, the
+receiver, the AsterLink network and the speeds are fiction, invented for this example.
 
 - **Awaken.** The camera halo draws itself, and the power button presses in to wake the screen behind a circular mask.
-- **Inside.** The phone comes apart into seven layers (the insertion helper in reverse), and the camera flies up the gap between the display and the glowing circuit board. Then the parts slide back in.
+- **Inside.** The phone fans apart into seven layers, the camera drives across the circuit board (solder mask, vias, shields, silkscreen) and racks focus onto the satellite receiver. Then the parts slide back in.
 - **Display.** A Lottie unlock, icons that pop in, finger taps and a swipe, a camera app with a masked video viewfinder, live widgets and a notification.
-- **Camera.** The action button fires a double flash while the halo spins.
-- **Finale.** A title card in an uploaded font.
+- **Camera.** The action button fires a double flash while the halo spins, and a periscope rig shows the 5× telephoto.
+- **Everywhere.** The phone loses signal under a night sky, the camera cuts to orbit over the Earth's night side, a satellite (foil, solar cells, dish) locks on, and a beam of data packets comes down to the phone, which runs a speed test.
+- **Finale.** A hero turn and an end card.
 
-The charging coil, the speaker and the lens coatings follow a synthesized soundtrack.
-Watch the [full film with sound](docs/examples/teaser.mp4) (720p MP4, 34 s), exported from the editor with `export_media`.
+The charging coil, the speaker and the lens coatings follow a synthesized soundtrack. Titles are layers on a screen surface with portrait variants.
+Watch the [full film with sound](docs/examples/teaser.mp4) (720p MP4, 46 s), or the cut-downs exported from the same timeline's edits:
+[30 s](docs/examples/aster-one/aster-one-30s.mp4), [15 s](docs/examples/aster-one/aster-one-15s.mp4),
+[6 s](docs/examples/aster-one/aster-one-6s.mp4) and [vertical 15 s](docs/examples/aster-one/aster-one-vertical-15s.mp4), each with an SRT caption file.
 
 The [launch page](https://wufferman.github.io/facecast/teaser.html) ([`public/teaser.html`](public/teaser.html)) plays the same
-file in one `<facecast-viewer>`: scrolling plays its five scenes, and hotspots follow the buttons and the halo.
+file in one `<facecast-viewer>`: scrolling plays its six scenes, and hotspots follow the buttons and the halo.
 The parts come from [`scripts/examples/phone-models.mjs`](scripts/examples/phone-models.mjs) and the project from
 [`scripts/examples/teaser.mjs`](scripts/examples/teaser.mjs).
 

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aster One — a product teaser made with facecast</title>
-<meta name="description" content="A scroll-driven product launch page for Aster One, a made-up phone, built from one facecast project: live screens, an exploded view, a fly-through and a soundtrack.">
+<meta name="description" content="A scroll-driven launch page for Aster One, a made-up concept phone with built-in satellite internet, built from one facecast project: live screens, an exploded view, a fly-through, an orbit shot and a soundtrack.">
 <link rel="icon" type="image/svg+xml" href="./favicon.svg">
 <script src="./facecast-viewer.min.js"></script>
 <style>
@@ -41,6 +41,7 @@
   .specs div { border-top: 1px solid var(--line); padding-top: 10px; }
   .specs b { display: block; font-size: 24px; font-weight: 600; }
   .specs span { color: var(--muted); font-size: 13px; }
+  .fine { margin-top: 16px; font-size: 12px; color: var(--muted); }
   @media (max-width: 720px) {
     .chapter, .chapter.right { align-items: flex-end; justify-content: center; padding: 0 14px 10vh; min-height: 150vh; }
     .chapter .card { max-width: none; width: 100%; padding: 20px 22px; }
@@ -101,7 +102,7 @@
 </nav>
 
 <div class="stage" id="top">
-  <facecast-viewer id="phone" src="./samples/teaser.facecast" scene="Awaken" autoplay ar loading="eager" interaction-prompt="none" alt="Aster One, a made-up phone: its camera halo lights up, it turns to show its screen, comes apart layer by layer and back together, shows its apps and camera, and ends on a title card">
+  <facecast-viewer id="phone" src="./samples/teaser.facecast" scene="Awaken" autoplay ar loading="eager" interaction-prompt="none" alt="Aster One, a made-up concept phone: its camera halo lights up, it turns to show its screen, comes apart layer by layer to show a tiny satellite receiver on its board, shows its apps and camera, connects to a satellite in orbit, and ends on a title card">
     <button class="hs" slot="hotspot-halo" data-chapter="Awaken Camera" data-position="0.017 0.125 -0.0075" data-normal="0 0 -1" tabindex="-1"><i></i><span>Halo light ring</span></button>
     <button class="hs left" slot="hotspot-power" data-chapter="Awaken Finale" data-position="0.0365 0.104 0" data-normal="1 0 0" tabindex="-1"><i></i><span>Power button</span></button>
     <button class="hs" slot="hotspot-action" data-chapter="Camera" data-position="-0.0365 0.127 0" data-normal="-1 0 0" tabindex="-1"><i></i><span>Action button: one press, one photo</span></button>
@@ -110,13 +111,13 @@
 </div>
 
 <div class="dots" aria-hidden="true">
-  <a href="#top" data-for="Awaken"></a><a href="#inside" data-for="Inside"></a><a href="#display" data-for="Display"></a><a href="#camera" data-for="Camera"></a><a href="#finale" data-for="Finale"></a>
+  <a href="#top" data-for="Awaken"></a><a href="#inside" data-for="Inside"></a><a href="#display" data-for="Display"></a><a href="#camera" data-for="Camera"></a><a href="#everywhere" data-for="Everywhere"></a><a href="#finale" data-for="Finale"></a>
 </div>
 
 <main>
   <section class="hero chapter-trigger" data-scene="Awaken">
     <h1>Aster One</h1>
-    <p>Every layer, reconsidered.</p>
+    <p>Satellite internet. Built in.</p>
     <div class="actions">
       <button class="btn primary" id="film" type="button">▶ Watch the film</button>
       <button class="btn ghost" id="ar" type="button" hidden>View in your room</button>
@@ -128,11 +129,11 @@
     <div class="card">
       <div class="eyebrow">Inside</div>
       <h2>Take it apart. Then fly through it.</h2>
-      <p>Seven layers, from the cover glass to the camera. The X1 processor, a 5,200 mAh battery and the charging coil sit packed between them.</p>
+      <p>Seven layers, from the cover glass to the camera. On the board, next to the X1 processor, sits the AsterLink receiver: a patent-pending satellite receiver of 1.6 mm, smaller than a grain of rice.</p>
       <div class="specs">
         <div><b>X1</b><span>Processor</span></div>
+        <div><b>1.6 mm</b><span>Satellite receiver</span></div>
         <div><b>2 days</b><span>Battery life</span></div>
-        <div><b>7</b><span>Layers</span></div>
         <div><b>8.2 mm</b><span>Thin</span></div>
       </div>
     </div>
@@ -154,17 +155,30 @@
     <div class="card">
       <div class="eyebrow">Camera</div>
       <h2>Three lenses. One halo.</h2>
-      <p>Press the action button and the flash fires twice while the halo spins: you can see from across the room that a photo is being taken.</p>
+      <p>Press the action button and the flash fires twice while the halo spins. The 5× periscope telephoto folds its light sideways, so it fits in a phone this thin.</p>
       <div class="specs">
-        <div><b>3</b><span>Lenses</span></div>
+        <div><b>5×</b><span>Periscope telephoto</span></div>
         <div><b>1 press</b><span>To shoot</span></div>
       </div>
     </div>
   </section>
 
+  <section class="chapter right chapter-trigger" id="everywhere" data-scene="Everywhere">
+    <div class="card">
+      <div class="eyebrow">AsterLink</div>
+      <h2>No towers. No dead zones.</h2>
+      <p>When there is no mobile network, Aster One talks straight to the AsterLink satellites, 550 km overhead. Mountains, open sea, the middle of nowhere: fast internet, everywhere.</p>
+      <div class="specs">
+        <div><b>942 Mbps</b><span>Download</span></div>
+        <div><b>24 ms</b><span>Latency</span></div>
+      </div>
+      <p class="fine">Concept specs for a fictional phone. No real satellite network is involved.</p>
+    </div>
+  </section>
+
   <section class="hero chapter-trigger" id="finale" data-scene="Finale">
-    <h1 style="font-size: clamp(40px, 7vw, 96px)">Coming soon.</h1>
-    <p>Aster One. Every layer, reconsidered.</p>
+    <h1 style="font-size: clamp(40px, 7vw, 96px)">Coming 2027.</h1>
+    <p>Aster One. Satellite internet, built in.</p>
     <div class="actions">
       <button class="btn primary" id="again" type="button">▶ Watch again</button>
       <a class="btn ghost" href="#made-with">How this page was made</a>
@@ -176,14 +190,16 @@
   <div class="inner">
     <div class="eyebrow">Made with facecast</div>
     <h2>One project file. No video editor, no 3D package.</h2>
-    <p class="lede">Aster One isn't real: it was invented to show what <a href="./">facecast</a> can do. Everything above plays live in your browser from a single 1 MB <code>.facecast</code> file, inside one <code>&lt;facecast-viewer&gt;</code> element. Scrolling plays the project's scenes. The same file exports a 1080p film, and you can open it in the editor and change any part of it.</p>
+    <p class="lede">Aster One isn't real: it was invented to show what <a href="./">facecast</a> can do. Everything above plays live in your browser from a single 2 MB <code>.facecast</code> file, inside one <code>&lt;facecast-viewer&gt;</code> element. Scrolling plays the project's scenes. The same file exports a 1080p film, and you can open it in the editor and change any part of it.</p>
     <div class="grid">
       <div><h3>Exploded view</h3><p>Each part is its own object attached to the frame. The <b>insertion helper</b> pulls the parts out along the phone's axis, then puts them back in.</p></div>
       <div><h3>Fly-through</h3><p>The camera enters the gap between the display and the board from the side and flies up past the processor. It is a path of <b>camera shots</b> between ready-made <b>camera moves</b>: push, reveal, orbit, close-up, crane.</p></div>
       <div><h3>A live screen</h3><p>Shapes, labels and icons with <b>motion presets</b>. A <b>Touch</b> layer for taps and swipes, a <b>video</b> showing through a rounded <b>mask</b>, a <b>Lottie</b> unlock animation, live widgets from a <b>UI mock</b>, and a <b>GLSL</b> wallpaper.</p></div>
       <div><h3>Buttons that move</h3><p><b>Physical presses</b> push the power, volume and action buttons into the frame. Each press is timed with what happens on screen, such as the screen waking.</p></div>
       <div><h3>Light that follows the sound</h3><p>The charging coil, the speaker, the lens coatings and the logo pulse with the <b>soundtrack</b>, through <b>audio reactions</b>. Glowing parts get <b>selective bloom</b>.</p></div>
-      <div><h3>Type and scenes</h3><p>An <b>uploaded font</b> (Inter Display) travels inside the file. Five <b>scenes</b> with <b>blend-in transitions</b> are what this page switches between while you scroll.</p></div>
+      <div><h3>An orbit shot</h3><p>A generated <b>satellite</b>, <b>Earth</b> and <b>star field</b> share the project with the phone. A <b>GLSL</b> night side, a foil and solar-cell shader and a data beam of moving packets are <b>surfaces</b>; <b>stage keyframes</b> dim the studio lights for space.</p></div>
+      <div><h3>Titles and cuts</h3><p>Headlines are layers on a <b>screen surface</b> with <b>portrait variants</b>, and <b>edits</b> cut a 30, 15 and 6 second version and a vertical 9:16 one from the same timeline, each with <b>captions</b>.</p></div>
+      <div><h3>Type and scenes</h3><p>An <b>uploaded font</b> (Inter Display) travels inside the file. Six <b>scenes</b> with <b>blend-in transitions</b> are what this page switches between while you scroll.</p></div>
     </div>
     <div class="actions" style="justify-content: flex-start">
       <a class="btn primary" href="./?example=teaser.facecast">Open it in the editor</a>
