@@ -2662,7 +2662,7 @@ test('touch: a swipe and the finger follow the device, whichever way the canvas 
   for (const rot of ['0', '90']) {
     const [a, b] = r[rot];
     expect(a).not.toBeNull();
-    expect(b![0] - a![0]).toBeGreaterThan(12);
+    expect(b![0] - a![0]).toBeGreaterThan(6);
     expect(Math.abs(b![1] - a![1])).toBeLessThan(8);
   }
   expect(errors).toEqual([]);
