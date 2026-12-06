@@ -83,6 +83,88 @@ export interface UVSettings {
   window?: [number, number, number, number];
 }
 
+/**
+ * Where a part material applies: a whole mesh of an object, or only some of its triangles
+ * (`triangles`, for models that come as one mesh, like most STL files).
+ */
+export interface MaterialPart {
+  object?: string;
+  meshKey: number;
+  /** Triangle indices; missing = the whole mesh. */
+  triangles?: number[];
+}
+
+/**
+ * A physical material for parts of the model itself (the body, buttons, the glass), replacing
+ * whatever the 3D file had: CAD exports usually come in flat grey. Tracks: color, metalness,
+ * roughness, opacity.
+ */
+export interface PartMaterial {
+  id: string;
+  name: string;
+  parts: MaterialPart[];
+  color: string;
+  metalness: number;
+  roughness: number;
+  /** Clear lacquer layer on top (car paint, glossy plastic). */
+  clearcoat: number;
+  /** Light passing through (glass, clear plastic). */
+  transmission: number;
+  /** Below 1 the part is see-through without refraction. */
+  opacity: number;
+  /** Library entry it was made from (informational). */
+  preset?: string;
+  tracks: Tracks;
+}
+
+export type Axis = 'x' | 'y' | 'z';
+
+export type RigMotionType = 'breathe' | 'float' | 'bounce' | 'wiggle' | 'spin' | 'shake';
+
+/** A looping motion on a rig, without keyframes (an idle "alive" feel). */
+export interface RigMotion {
+  type: RigMotionType;
+  /** Strength: breathe = extra stretch (0.2 = 20 %), float/bounce/shake = distance (scene units), wiggle = degrees. */
+  amount: number;
+  /** Cycles per second (spin: turns per second). */
+  speed: number;
+  /** Seconds before it starts. */
+  delay: number;
+}
+
+/**
+ * Parts of a model that move over time, without separate 3D files.
+ * - 'move': the parts move, turn and stretch (along `axis`) around `pivot` as one piece: a lid,
+ *   a dial, a button, a bellows that is its own part.
+ * - 'stretch': a zone across the object (between `zone[0]` and `zone[1]` along `axis`) stretches;
+ *   what lies beyond it moves along rigidly. Works on one-mesh models (STL): a bellows, a
+ *   telescoping antenna, a spring.
+ * Coordinates are in the object's own space: radius-1 units, floor at y = 0, before the object's
+ * position, rotation and scale. Tracks: px, py, pz, rx, ry, rz (degrees), stretch.
+ */
+export interface Rig {
+  id: string;
+  name: string;
+  kind: 'move' | 'stretch';
+  /** move: the meshes that move. stretch: the parts the zone was measured from (for reference). */
+  parts: MaterialPart[];
+  /** The object a stretch applies to (missing = the main object). */
+  object?: string;
+  axis: Axis;
+  pivot: Vec3;
+  /** stretch: the stretching section along `axis`. */
+  zone: [number, number];
+  /** stretch: which end stays put. */
+  anchor: 'start' | 'center' | 'end';
+  offset: Vec3;
+  /** Degrees around the pivot (XYZ). */
+  rotation: Vec3;
+  /** move: scale along the axis; stretch: how much the zone stretches (1 = as modelled). */
+  stretch: number;
+  motion: RigMotion[];
+  tracks: Tracks;
+}
+
 export type ScreenLook = 'none' | 'lcd' | 'oled' | 'pixel';
 
 export interface SurfaceMaterial {
@@ -538,6 +620,10 @@ export interface Doc {
   /** All 3D objects in the scene; the first one is the main object. */
   objects: SceneObject[];
   surfaces: Surface[];
+  /** Materials of the model's own parts (missing in older projects = none). */
+  materials?: PartMaterial[];
+  /** Parts that move or stretch over time (missing in older projects = none). */
+  rigs?: Rig[];
   timeline: TimelineSettings;
   shots: CameraShot[];
   cameraKeys: CameraKey[];

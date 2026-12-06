@@ -81,7 +81,9 @@ let partsCache: { key: string; meshes: unknown } | null = null;
 async function modelParts() {
   const { modelInfo } = await import('../three/aiSetup');
   const doc = useDoc.getState().doc;
-  const key = `${engine.modelVersion}|${doc.assets.map((a) => a.id).join(',')}`;
+  // The material column follows the project's materials (which parts, not their values).
+  const mats = (doc.materials ?? []).map((m) => `${m.name}:${m.parts.map((p) => `${p.object ?? ''}.${p.meshKey}.${p.triangles?.length ?? ''}`).join(',')}`).join(';');
+  const key = `${engine.modelVersion}|${doc.assets.map((a) => a.id).join(',')}|${mats}`;
   if (partsCache?.key !== key) partsCache = { key, meshes: engine.model ? modelInfo(engine, doc) : null };
   return partsCache.meshes as ReturnType<typeof modelInfo> | null;
 }
@@ -505,7 +507,7 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     let conflicts: string[] = [];
     let agentPatch: Record<string, unknown> | null = null;
     // Lists given as objects keyed by name can only be a patch: treat them as one even without patch:true.
-    const keyed = ['surfaces', 'objects', 'scenes'].some((k) => (setup as Record<string, unknown>)[k] && typeof (setup as Record<string, unknown>)[k] === 'object' && !Array.isArray((setup as Record<string, unknown>)[k]));
+    const keyed = ['surfaces', 'objects', 'materials', 'rigs', 'scenes'].some((k) => (setup as Record<string, unknown>)[k] && typeof (setup as Record<string, unknown>)[k] === 'object' && !Array.isArray((setup as Record<string, unknown>)[k]));
     let patchNotes: string[] = [];
     if (p.patch || (keyed && p.replace !== true)) {
       // Misspelled names and lists that would replace whole lists are caught before merging.

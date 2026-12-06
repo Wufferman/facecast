@@ -228,8 +228,8 @@ describe('quick batch', () => {
     const { partsTable } = await import('../src/core/partsTable');
     const m = { name: 'Board', triangles: 10, center: [0, 0, 0] as [number, number, number], size: [1, 1, 1] as [number, number, number], facing: { top: 1 } };
     expect(partsTable([m])).not.toContain('material');
-    const t = partsTable([{ ...m, material: 'pcb_green #2e7d32' }, { ...m, name: 'Bare' }]);
-    expect(t.split('\n')[0]).toMatch(/\| material$/);
+    const t = partsTable([{ ...m, fileMaterial: 'pcb_green #2e7d32' }, { ...m, name: 'Bare' }]);
+    expect(t.split('\n')[0]).toMatch(/\| file material$/);
     expect(t).toContain('| pcb_green #2e7d32');
     expect(t.split('\n')[2]).toMatch(/\| —$/);
   });

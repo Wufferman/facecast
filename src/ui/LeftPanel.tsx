@@ -16,6 +16,8 @@ import { engine } from '../three/engine';
 import { useEffect, useRef, useState } from 'react';
 import type { BackgroundMode, FloorSettings, SampleId, SceneObject, StageLight } from '../types';
 import { detectLowEnd, useQuality, type QualityMode } from '../three/quality';
+import { MaterialsSection } from './MaterialsPanel';
+import { MotionSection } from './MotionPanel';
 
 function useModelVersion() {
   const [v, setV] = useState(engine.modelVersion);
@@ -778,6 +780,8 @@ export function LeftPanel() {
     <aside className="panel left">
       <SelectionSection />
       <SurfacesSection />
+      <MaterialsSection />
+      <MotionSection />
       <ObjectsSection />
       <SoundtrackSection />
       <SceneSection />

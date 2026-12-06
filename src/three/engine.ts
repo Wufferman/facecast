@@ -27,6 +27,8 @@ import { ObjectEntry, applyObjectTransform, disposeObject3D } from './sceneObjec
 import { createSample } from './samples';
 import { findHiddenMeshes } from './hiddenParts';
 import { PressDriver } from './press';
+import { PartMaterialDriver } from './partMaterials';
+import { RigDriver, type RigHost } from './rigDriver';
 import { SceneBlend, transitionInto } from './transition';
 import type { Stage } from './stage';
 import type { PostFX } from './postfx';
@@ -178,6 +180,10 @@ export class Engine {
   stats = { renders: 0, cpuMs: 0, uploads: 0, visibleSurfaces: 0, totalSurfaces: 0, calls: 0, triangles: 0 };
 
   private press = new PressDriver();
+  /** Materials of the model's own parts (doc.materials). */
+  readonly partMaterials = new PartMaterialDriver();
+  /** Parts that move and stretch over time (doc.rigs). */
+  readonly rigs = new RigDriver();
 
   /** Don't draw internal parts (no rendering, no shadow casting). */
   hideInternal = true;
@@ -233,6 +239,8 @@ export class Engine {
       e.hidden = hidden;
       changed = true;
     }
+    // Detection swaps materials while it draws: make sure part materials are back on.
+    this.partMaterials.reassert();
     if (changed) {
       this.applyInternalVisibility();
       this.emit();
@@ -299,6 +307,7 @@ export class Engine {
   editMode = false;
 
   constructor(private assets: AssetSource = globalAssets) {
+    this.partMaterials.beforeBuild = () => this.rigs.toRest();
     this.media = new MediaRegistry({ url: (id) => this.assets.url(id) });
     this.screen = new ScreenOverlay(this.media);
     this.media.onUpdate = () => {
@@ -438,6 +447,7 @@ export class Engine {
     this.surfaces.clear();
     this.clearHighlights();
     this.press.reset();
+    this.rigs.reset();
     this.modelVersion++;
     this.shadowKey = '';
     this.updateBounds();
@@ -571,13 +581,37 @@ export class Engine {
     entry.visual.dispose();
   }
 
+  /** Puts the project's part materials on the meshes (cheap when nothing changed). */
+  syncMaterials(doc: Doc) {
+    if (this.partMaterials.sync(doc.materials, this.modelVersion, (p) => this.meshOf(p), () => this.meshes)) this.invalidate();
+  }
+
+  /** Takes the project's rigs (cheap when nothing changed). */
+  syncRigs(doc: Doc) {
+    let roots: Map<THREE.Mesh, THREE.Object3D> | null = null;
+    const host: RigHost = {
+      meshesOf: (r) => r.parts.map((p) => this.meshOf(p)).filter((m): m is THREE.Mesh => !!m),
+      objectMeshes: (r) => (r.object ? this.objects.get(r.object) : this.main)?.meshes ?? [],
+      basePosition: (mesh) => this.press.baseOf(mesh),
+      rootOf: (mesh) => {
+        if (!roots) {
+          roots = new Map();
+          for (const e of this.objects.values()) for (const m of e.meshes) roots.set(m, e.root);
+        }
+        return roots.get(mesh) ?? null;
+      },
+    };
+    if (this.rigs.sync(doc.rigs, this.modelVersion, host)) {
+      this.shadowKey = '';
+      this.invalidate();
+    }
+  }
+
   syncSurfaces(doc: Doc) {
     this.invalidate();
     this.groupDoc(doc);
-    for (const o of doc.objects ?? []) {
-      const e = this.objects.get(o.id);
-      if (e?.model) e.looks.apply(e.meshes, o.materials);
-    }
+    this.syncRigs(doc);
+    this.syncMaterials(doc);
     const reader = audioReader(doc);
     if (reader !== this.media.audio) {
       this.media.audio = reader;
@@ -610,6 +644,8 @@ export class Engine {
       const key = `${this.modelVersion}|${partsKey(s.parts)}|${JSON.stringify(s.uv)}`;
       if (key !== entry.geomKey) {
         entry.geomKey = key;
+        // Overlays are built from the meshes at rest; the rig pose comes back on the next frame.
+        this.rigs.toRest();
         for (const o of entry.overlays) {
           o.parent?.remove(o);
           o.geometry.dispose();
@@ -727,6 +763,7 @@ export class Engine {
   setSelection(parts: SurfacePart[]) {
     this.invalidate();
     this.clearHighlights();
+    if (parts.length) this.rigs.toRest();
     for (const p of parts) {
       const mesh = this.meshOf(p);
       if (!mesh || !p.triangles.length) continue;
@@ -1013,13 +1050,17 @@ export class Engine {
       // that holds still (a lid that stays open) doesn't redraw the shadow every frame.
       if (clip && e.model) clipPose = mix32(clipPose, clipPoseKey(e.model, clip));
     }
+    // Keyframed part materials (nothing to do for static ones).
+    if (this.partMaterials.animated) this.partMaterials.applyTime(t);
     // Physical button presses move parts of the model.
     this.press.apply(
       doc.surfaces.filter((s) => s.tracks.press?.length).map((s) => ({ surface: s, overlays: this.surfaceOverlays(s.id) })),
       t,
     );
+    // Moving and stretching parts (after presses: a pressed part can also be rigged).
+    const rigKey = this.rigs.active ? this.rigs.apply(t, !opts.playing) : '';
     // The shadow map only needs re-rendering when the model moves.
-    const shadowKey = `${this.pivot.rotation.y}|${clipPose}|${this.modelVersion}|${this.press.key}|${objectKey}`;
+    const shadowKey = `${this.pivot.rotation.y}|${clipPose}|${this.modelVersion}|${this.press.key}|${objectKey}|${rigKey}`;
     if (shadowKey !== this.shadowKey && this.gl) {
       this.shadowKey = shadowKey;
       this.gl.shadowMap.needsUpdate = true;
@@ -1087,6 +1128,11 @@ export class Engine {
       // Count draw calls over all passes of this frame, not just the last one.
       gl.info.autoReset = false;
       gl.info.reset();
+    }
+    // Something put the rigged parts at rest since the last applyTime: pose them again.
+    if (this.rigs.dirty && this.rigs.active) {
+      this.rigs.reapply(false);
+      if (gl) gl.shadowMap.needsUpdate = true;
     }
     const hidden: THREE.Object3D[] = [];
     if (this.exporting) for (const o of this.editorOnly) if (o.visible) hidden.push(o);

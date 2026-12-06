@@ -75,6 +75,11 @@ export class PressDriver {
     this.key = key;
   }
 
+  /** Where a mesh sits unpressed (undefined when no press ever moved it). */
+  baseOf(mesh: THREE.Object3D): THREE.Vector3 | undefined {
+    return this.base.get(mesh);
+  }
+
   /** Puts every pressed mesh back (e.g. before the model is replaced). */
   reset() {
     for (const [mesh, base] of this.base) {

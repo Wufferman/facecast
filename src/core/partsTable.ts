@@ -5,8 +5,10 @@ import type { MeshInfo } from './setup';
  * and without a key name and brackets repeated on every part it is ~40 % fewer tokens.
  */
 export function partsTable(meshes: MeshInfo[]): string {
-  const withMaterial = meshes.some((m) => m.material);
-  const head = `name | triangles | center x y z | size x y z | facing (% of area)${withMaterial ? ' | material' : ''}`;
+  // The file's own material (name and colour) and the part material applied, when there are any.
+  const files = meshes.some((m) => m.fileMaterial);
+  const mats = meshes.some((m) => m.material);
+  const head = `name | triangles | center x y z | size x y z | facing (% of area)${files ? ' | file material' : ''}${mats ? ' | material' : ''}`;
   const rows = meshes.map((m) =>
     [
       m.name,
@@ -16,7 +18,8 @@ export function partsTable(meshes: MeshInfo[]): string {
       Object.entries(m.facing)
         .map(([k, v]) => `${k} ${Math.round((v ?? 0) * 100)}`)
         .join(' '),
-      ...(withMaterial ? [m.material ?? '—'] : []),
+      ...(files ? [m.fileMaterial ?? '—'] : []),
+      ...(mats ? [m.material ?? ''] : []),
     ].join(' | ') + (m.internal ? ' | internal (hidden inside)' : ''),
   );
   return [head, ...rows].join('\n');

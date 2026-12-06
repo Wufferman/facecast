@@ -5,7 +5,7 @@
  * as is would undo those edits. Instead we work out what the assistant changed compared with
  * what it saw, and apply only that on top of the current project.
  *
- * Lists of named things (surfaces, layers, objects, scenes) are matched by name, so a patch is
+ * Lists of named things (surfaces, layers, objects, materials, rigs, scenes) are matched by name, so a patch is
  * an object keyed by name: {"surfaces": {"Screen": {"layers": {"Title": {"opacity": 0.5}}}}}.
  * In such a list null removes the item and "$order" gives the new order of the names.
  */
@@ -196,6 +196,30 @@ export function preparePatch(current: Obj, patch: Obj): { patch: Obj; errors: st
   const find = (list: Json, name: string) => (isNamed(list) ? list.find((x) => key(x.name) === key(name)) : undefined);
   const out: Obj = { ...patch };
   for (const k of ['objects', 'scenes'] as const) if (out[k] !== undefined) out[k] = keyed(out[k], k);
+  if (out.rigs !== undefined) {
+    const rigs = keyed(out.rigs, 'rigs');
+    if (isObj(rigs))
+      for (const [rname, rv] of Object.entries(rigs)) {
+        if (rname.startsWith('$') || rv === null || !isObj(rv) || find(current.rigs, rname)) continue;
+        if (rv.parts === undefined) {
+          errors.push(`No rig named "${rname}"${didYouMean(rname, names(current.rigs))}. Rigs: ${names(current.rigs).join(', ') || 'none'}. To create one, give it "parts" (mesh names).`);
+          delete (rigs as Obj)[rname];
+        }
+      }
+    out.rigs = rigs;
+  }
+  if (out.materials !== undefined) {
+    const materials = keyed(out.materials, 'materials');
+    if (isObj(materials))
+      for (const [mname, mv] of Object.entries(materials)) {
+        if (mname.startsWith('$') || mv === null || !isObj(mv) || find(current.materials, mname)) continue;
+        if (mv.parts === undefined) {
+          errors.push(`No material named "${mname}"${didYouMean(mname, names(current.materials))}. Materials: ${names(current.materials).join(', ') || 'none'}. To create one, give it "parts" (mesh names).`);
+          delete (materials as Obj)[mname];
+        }
+      }
+    out.materials = materials;
+  }
   if (out.surfaces !== undefined) {
     const surfaces = keyed(out.surfaces, 'surfaces');
     if (isObj(surfaces)) {

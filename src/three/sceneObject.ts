@@ -9,15 +9,29 @@ import { collectMeshes } from './meshes';
 /** Transform tracks of a scene object. */
 export const OBJECT_TRACKS = ['px', 'py', 'pz', 'rx', 'ry', 'rz', 'scale', 'visible'] as const;
 
+/**
+ * The file's own material of a mesh that wears a part material (see PartMaterialDriver), so
+ * it can be put back and disposed with the model.
+ */
+export const originalMaterials = new WeakMap<THREE.Mesh, THREE.Material | THREE.Material[]>();
+
+/** The file's own geometry of a mesh a stretch rig deformed a copy of (see RigDriver). */
+export const originalGeometries = new WeakMap<THREE.Mesh, THREE.BufferGeometry>();
+
 export function disposeObject3D(o: THREE.Object3D) {
   o.traverse((c) => {
     const m = c as THREE.Mesh;
     if (m.isMesh) {
       if (m.geometry?.boundsTree) m.geometry.disposeBoundsTree?.();
       m.geometry?.dispose();
-      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      originalGeometries.get(m)?.dispose();
+      originalGeometries.delete(m);
+      const own = originalMaterials.get(m);
+      originalMaterials.delete(m);
+      const mats = [...(Array.isArray(m.material) ? m.material : [m.material]), ...(own ? (Array.isArray(own) ? own : [own]) : [])];
       for (const mat of mats) {
-        if (!mat) continue;
+        // Part materials are shared by several meshes and owned by their driver.
+        if (!mat || mat.userData.facecastShared) continue;
         for (const v of Object.values(mat)) if (v instanceof THREE.Texture) v.dispose();
         mat.dispose();
       }
@@ -170,7 +184,8 @@ export class ObjectEntry {
     if (!mesh) return null;
     let g = this.graphs.get(meshKey);
     if (!g) {
-      const geo = mesh.geometry as THREE.BufferGeometry;
+      // The file's geometry, also while a rig stretches the mesh (selections refer to it).
+      const geo = (originalGeometries.get(mesh) ?? mesh.geometry) as THREE.BufferGeometry;
       const pos = geo.getAttribute('position');
       const positions =
         pos.array instanceof Float32Array && pos.itemSize === 3 && !(pos as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute

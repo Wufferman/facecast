@@ -3,7 +3,7 @@
   "tools": [
     {
       "name": "get_scene",
-      "description": "The current project: its setup JSON (the facecast-setup format: surfaces and their layers, objects, scenes, camera, timeline), a text table of the model parts (one line each: name, triangles, center, size, facing shares), what the user has selected, the playhead, the soundtrack and the editor camera view. Fields at their default values (see get_setup_reference) are left out of the setup, and keyframes without \"ease\" use easeInOut. Every read returns a version. After your first read, pass it as since: you get only \"changes\" since then, as a patch in the apply_setup patch format (your own commands are already counted, so it shows what the user changed; null = nothing), and model \"unchanged\" unless the 3D files changed. detail \"summary\" returns only names (objects, surfaces → layers, scenes). parts: false leaves out the parts table; a string keeps only parts whose name contains it.",
+      "description": "The current project: its setup JSON (the facecast-setup format: surfaces and their layers, objects, part materials, rigs (moving and stretching parts), scenes, camera, timeline), a text table of the model parts (one line each: name, triangles, center, size, facing shares, and the file colour and part material where there are any), what the user has selected, the playhead, the soundtrack and the editor camera view. Fields at their default values (see get_setup_reference) are left out of the setup, and keyframes without \"ease\" use easeInOut. Every read returns a version. After your first read, pass it as since: you get only \"changes\" since then, as a patch in the apply_setup patch format (your own commands are already counted, so it shows what the user changed; null = nothing), and model \"unchanged\" unless the 3D files changed. detail \"summary\" returns only names (objects, surfaces → layers, scenes). parts: false leaves out the parts table; a string keeps only parts whose name contains it.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -54,7 +54,7 @@
     },
     {
       "name": "get_setup_reference",
-      "description": "The reference for the facecast-setup format. Without topics: every field, scenes, camera and a one-line index of the generators (layer kinds). Ask in the same call for what you will use: topics with the generator kinds whose parameters you need and \"composing\" (layout units, motion presets, recipes) before building screens; \"all\" for everything. Read it before apply_setup.",
+      "description": "The reference for the facecast-setup format. Without topics: every field, scenes, camera and a one-line index of the generators (layer kinds). Ask in the same call for what you will use: topics with the generator kinds whose parameters you need and \"composing\" (layout units, motion presets, recipes) before building screens, \"materials\" (what parts are made of) and \"rigs\" (moving and stretching parts) before using those; \"all\" for everything. Read it before apply_setup.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -63,7 +63,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Generator kinds whose parameters you need (e.g. \"label\", \"shape\", \"icon\"), \"composing\" (layout units, motion presets, recipes), \"touch\", \"screen\" (captions and HUD over the frame), \"lighting\" (presets, key and extra lights), \"tips\", or \"all\". Without: the format and a one-line index of generators."
+            "description": "Generator kinds whose parameters you need (e.g. \"label\", \"shape\", \"icon\"), \"composing\" (layout units, motion presets, recipes), \"materials\", \"rigs\", \"touch\", \"screen\" (captions and HUD over the frame), \"lighting\" (presets, key and extra lights), \"tips\", or \"all\". Without: the format and a one-line index of generators."
           }
         }
       },
@@ -178,7 +178,7 @@
     },
     {
       "name": "apply_setup",
-      "description": "Changes the open project as one undo step. Send only what changes (patch): lists of named things (surfaces, layers, objects, scenes) are objects keyed by name — {\"surfaces\": {\"Screen\": {\"layers\": {\"Title\": {\"params\": {\"text\": \"Hello\"}}, \"Old glow\": null, \"New ring\": {\"kind\": \"shape\", ...}}}}} updates Title, removes \"Old glow\" and adds \"New ring\"; \"$order\": [names] reorders a list. In those lists null removes the item; elsewhere null sets the field to none. Fields you leave out are kept. Lists keyed by name are always read as a patch; patch: true also makes other partial setups one. A whole setup (lists as arrays, the format get_scene returns) is applied as the changes you made compared with what you last read, on top of the project as it is now: the user's edits in the editor are kept (kept_user_changes) and fields you both changed are listed in conflicts; replace: true applies it exactly instead. Prefer patches: much shorter and faster than whole setups. Returns a summary, errors (nothing applied) and automatic adjustments. Use dry_run to only check.",
+      "description": "Changes the open project as one undo step. Send only what changes (patch): lists of named things (surfaces, layers, objects, materials, rigs, scenes) are objects keyed by name — {\"surfaces\": {\"Screen\": {\"layers\": {\"Title\": {\"params\": {\"text\": \"Hello\"}}, \"Old glow\": null, \"New ring\": {\"kind\": \"shape\", ...}}}}} updates Title, removes \"Old glow\" and adds \"New ring\"; \"$order\": [names] reorders a list. In those lists null removes the item; elsewhere null sets the field to none. Fields you leave out are kept. Lists keyed by name are always read as a patch; patch: true also makes other partial setups one. A whole setup (lists as arrays, the format get_scene returns) is applied as the changes you made compared with what you last read, on top of the project as it is now: the user's edits in the editor are kept (kept_user_changes) and fields you both changed are listed in conflicts; replace: true applies it exactly instead. Prefer patches: much shorter and faster than whole setups. Returns a summary, errors (nothing applied) and automatic adjustments. Use dry_run to only check.",
       "inputSchema": {
         "type": "object",
         "properties": {

@@ -1,6 +1,8 @@
-import type { Doc, EaseName, LayerKind, SampleId, SceneObject } from './types';
+import * as THREE from 'three';
+import type { Doc, EaseName, LayerKind, MaterialPart, SampleId, SceneObject } from './types';
 import { explodeMoves, type ExplodeMode, type ExplodeMove } from './core/explode';
 import type { Vec3 } from './core/insertion';
+import { MATERIAL_PRESETS, nextMaterialName, presetById } from './core/materials';
 import { insertionKeys, type InsertOptions } from './core/insertion';
 import { CAMERA_MOVES, cameraMoveKeys, type CameraMoveOptions, type Focus } from './core/cameraMoves';
 import { useDoc, keyAt, upsertKey, type LoadOptions } from './state/store';
@@ -13,7 +15,7 @@ import { createAsset, getAssetBlob, putAsset, clearAssets } from './state/assets
 import { engine } from './three/engine';
 import { formatFromName } from './three/loaders';
 import { demoSurfaces, sampleDoc } from './demo';
-import { emptyDoc, makeObject, setMainSource } from './core/docDefaults';
+import { MAIN_OBJECT, emptyDoc, makeObject, setMainSource } from './core/docDefaults';
 import { emptyBrief } from './core/brief';
 import type { AssetBytes } from './core/project';
 
@@ -757,4 +759,176 @@ export function addBriefModel(fileId: string): string {
     return id;
   }
   return addObject(source);
+}
+
+// ---------------------------------------------------------------- part materials
+
+/**
+ * Turns the face selection into material parts: whole meshes ('parts'), or only the selected
+ * triangles ('faces', for models that are one mesh, like most STL files).
+ */
+function selectionParts(mode: 'parts' | 'faces'): MaterialPart[] {
+  return useUI.getState().selection
+    .filter((p) => p.triangles.length)
+    .map((p) => ({ ...(p.object ? { object: p.object } : {}), meshKey: p.meshKey, ...(mode === 'faces' ? { triangles: [...p.triangles] } : {}) }));
+}
+
+const samePart = (a: MaterialPart, b: MaterialPart) => (a.object ?? MAIN_OBJECT) === (b.object ?? MAIN_OBJECT) && a.meshKey === b.meshKey;
+
+/** Adds parts to a material, and takes them off any other material (a part wears one). */
+function assignParts(d: Doc, id: string, parts: MaterialPart[]) {
+  const whole = parts.filter((p) => !p.triangles);
+  for (const m of d.materials ?? []) {
+    if (m.id === id) continue;
+    m.parts = m.parts.filter((x) => x.triangles || !whole.some((w) => samePart(w, x)));
+  }
+  const target = d.materials?.find((m) => m.id === id);
+  if (!target) return;
+  for (const p of parts) {
+    if (!p.triangles && target.parts.some((x) => !x.triangles && samePart(x, p))) continue;
+    target.parts.push(p);
+  }
+}
+
+/** A new part material on the selected parts (or faces), from a library finish. */
+export function createMaterialFromSelection(mode: 'parts' | 'faces', presetId = 'aluminium'): string | null {
+  const parts = selectionParts(mode);
+  if (!parts.length) {
+    toast('Click a part of the model first.', 'error');
+    return null;
+  }
+  const preset = presetById(presetId) ?? MATERIAL_PRESETS[0];
+  const id = uid('m');
+  useDoc.getState().mutate((d) => {
+    d.materials ??= [];
+    const { color, metalness, roughness, clearcoat, transmission, opacity } = preset;
+    d.materials.push({ id, name: nextMaterialName(d.materials, preset.label), parts: [], color, metalness, roughness, clearcoat, transmission, opacity, preset: preset.id, tracks: {} });
+    assignParts(d, id, parts);
+  });
+  useUI.getState().set({ selection: [], selectedMaterialId: id });
+  return id;
+}
+
+/** Adds the selected parts (or faces) to a material. */
+export function addSelectionToMaterial(id: string, mode: 'parts' | 'faces') {
+  const parts = selectionParts(mode);
+  if (!parts.length) return toast('Click a part of the model first.', 'error');
+  useDoc.getState().mutate((d) => assignParts(d, id, parts));
+  useUI.getState().set({ selection: [] });
+}
+
+/** Adds every part with the same colour in the file as the material's parts (CAD colour groups). */
+export async function addSameColourParts(id: string): Promise<number> {
+  const { fileColor } = await import('./three/aiSetup');
+  const doc = useDoc.getState().doc;
+  const mat = doc.materials?.find((m) => m.id === id);
+  if (!mat) return 0;
+  const colours = new Set(mat.parts.map((p) => engine.meshOf(p)).filter((m): m is NonNullable<typeof m> => !!m).map(fileColor));
+  const parts: MaterialPart[] = [];
+  engine.meshes.forEach((m, i) => {
+    const ref = engine.meshRefs[i];
+    if (colours.has(fileColor(m)) && !mat.parts.some((x) => !x.triangles && samePart(x, ref))) parts.push({ object: ref.object, meshKey: ref.meshKey });
+  });
+  if (parts.length) useDoc.getState().mutate((d) => assignParts(d, id, parts));
+  toast(parts.length ? `Added ${parts.length} part${parts.length === 1 ? '' : 's'} of the same colour.` : 'No other parts have that colour.', parts.length ? 'success' : 'info');
+  return parts.length;
+}
+
+// ---------------------------------------------------------------- rigs (moving and stretching parts)
+
+/** Bounds of the selection at rest in its object's space, and that object. */
+async function selectionBounds(withFaces: boolean) {
+  const { restBounds } = await import('./three/rigDriver');
+  const sel = useUI.getState().selection.filter((p) => p.triangles.length);
+  const box = new THREE.Box3();
+  for (const p of sel) {
+    const mesh = engine.meshOf(p);
+    const root = engine.entryOf(p)?.root;
+    if (!mesh || !root) continue;
+    // A whole mesh selected: its box. Part of one (an STL): only those faces.
+    const tris = (mesh.geometry.getIndex()?.count ?? mesh.geometry.getAttribute('position').count) / 3;
+    restBounds(mesh, root, withFaces && p.triangles.length < tris ? p.triangles : undefined, box);
+  }
+  return { sel, box, object: sel[0]?.object ?? engine.main?.id };
+}
+
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+
+/**
+ * A rig from the selection. 'move': the selected parts move as one, around their centre.
+ * 'stretch': the selected section stretches along its longest side and the rest of the object
+ * beyond it follows; it starts breathing so the effect shows at once.
+ */
+export async function createRigFromSelection(kind: 'move' | 'stretch'): Promise<string | null> {
+  const { sel, box, object } = await selectionBounds(kind === 'stretch');
+  if (!sel.length || box.isEmpty()) {
+    toast('Click a part of the model first.', 'error');
+    return null;
+  }
+  const { fillRig, nextRigName, AXES } = await import('./core/rigs');
+  const size = box.getSize(new THREE.Vector3()).toArray();
+  const k = size.indexOf(Math.max(...size));
+  const axis = kind === 'stretch' ? AXES[k] : 'y';
+  const centre = box.getCenter(new THREE.Vector3()).toArray().map(r3) as [number, number, number];
+  const id = uid('r');
+  const parts: MaterialPart[] = sel.map((p) => {
+    const mesh = engine.meshOf(p);
+    const tris = mesh ? (mesh.geometry.getIndex()?.count ?? mesh.geometry.getAttribute('position').count) / 3 : 0;
+    return { ...(p.object ? { object: p.object } : {}), meshKey: p.meshKey, ...(kind === 'stretch' && p.triangles.length < tris ? { triangles: [...p.triangles] } : {}) };
+  });
+  const firstName = (engine.meshOf(sel[0])?.name || '').trim();
+  useDoc.getState().mutate((d) => {
+    d.rigs ??= [];
+    const base = kind === 'stretch' ? 'Stretch' : firstName || 'Moving part';
+    d.rigs.push(
+      fillRig({
+        id,
+        name: nextRigName(d.rigs, base),
+        kind,
+        parts,
+        ...(kind === 'stretch' && object ? { object } : {}),
+        axis,
+        pivot: centre,
+        zone: [r3(box.min.getComponent(k)), r3(box.max.getComponent(k))],
+        motion: kind === 'stretch' ? [{ type: 'breathe', amount: 0.3, speed: 0.5, delay: 0 }] : [],
+      }),
+    );
+  });
+  useUI.getState().set({ selection: [], selectedRigId: id });
+  return id;
+}
+
+/** Puts a move rig's pivot at the centre, start or end of its parts along its axis. */
+export async function setRigPivot(id: string, where: 'center' | 'start' | 'end') {
+  const { restBounds } = await import('./three/rigDriver');
+  const rig = useDoc.getState().doc.rigs?.find((r) => r.id === id);
+  if (!rig) return;
+  const box = new THREE.Box3();
+  for (const p of rig.parts) {
+    const mesh = engine.meshOf(p);
+    const root = engine.entryOf(p)?.root;
+    if (mesh && root) restBounds(mesh, root, p.triangles, box);
+  }
+  if (box.isEmpty()) return;
+  const k = rig.axis === 'x' ? 0 : rig.axis === 'y' ? 1 : 2;
+  const pivot = box.getCenter(new THREE.Vector3()).toArray().map(r3) as [number, number, number];
+  if (where === 'start') pivot[k] = r3(box.min.getComponent(k));
+  if (where === 'end') pivot[k] = r3(box.max.getComponent(k));
+  useDoc.getState().mutate((d) => void (d.rigs!.find((r) => r.id === id)!.pivot = pivot));
+}
+
+/** Measures a stretch rig's zone again from its parts along its (new) axis. */
+export async function remeasureRigZone(id: string) {
+  const { restBounds } = await import('./three/rigDriver');
+  const rig = useDoc.getState().doc.rigs?.find((r) => r.id === id);
+  if (!rig) return;
+  const box = new THREE.Box3();
+  for (const p of rig.parts) {
+    const mesh = engine.meshOf(p);
+    const root = engine.entryOf(p)?.root;
+    if (mesh && root) restBounds(mesh, root, p.triangles, box);
+  }
+  if (box.isEmpty()) return;
+  const k = rig.axis === 'x' ? 0 : rig.axis === 'y' ? 1 : 2;
+  useDoc.getState().mutate((d) => void (d.rigs!.find((r) => r.id === id)!.zone = [r3(box.min.getComponent(k)), r3(box.max.getComponent(k))]));
 }
