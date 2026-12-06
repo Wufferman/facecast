@@ -815,6 +815,45 @@
       }
     },
     {
+      "name": "add_font",
+      "description": "Adds a font to the project by name, for text, label and UI mock layers: family is a Google Fonts name (e.g. \"Oswald\", \"Noto Sans\"; downloaded whole from the Google Fonts collection: a variable font brings every weight, a static family the files nearest weights), or url is a .ttf/.otf/.woff/.woff2 file. Returns the \"font\" value to set on layers. A local font file: import_file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "family": {
+            "type": "string",
+            "description": "Google Fonts family name"
+          },
+          "url": {
+            "type": "string",
+            "description": "Instead of family: a font file URL"
+          },
+          "weights": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "Static families: the weights wanted (default [400, 700]); variable fonts have all"
+          },
+          "italic": {
+            "type": "boolean",
+            "description": "The italic style instead of upright"
+          }
+        }
+      },
+      "annotations": {
+        "title": "Add a font",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "relay": {
+        "command": "add_font",
+        "timeout": 60000
+      }
+    },
+    {
       "name": "read_project",
       "description": "Reads another .facecast file without opening it: its setup (compact, like get_scene), objects and assets. The open project is not touched.",
       "inputSchema": {

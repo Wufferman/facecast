@@ -60,6 +60,7 @@ const LABELS: Record<string, string> = {
   copy_surface: 'Copying layers from another project',
   transform_layers: 'Moving layers',
   place_on_mesh: 'Placing on a Surface',
+  add_font: 'Adding a font',
   save_project: 'Saving the project',
   export_html: 'Exporting a viewer',
   undo: 'Undoing',

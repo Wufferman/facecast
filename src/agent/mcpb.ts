@@ -23,6 +23,7 @@ export const BUNDLE_TOOLS: { name: string; description: string }[] = [
   { name: 'animate_explode', description: 'Explode or assemble several objects along an axis, with a stagger' },
   { name: 'camera_move', description: 'Film a camera move, optionally as a clip' },
   { name: 'import_file', description: 'Open a model, audio, image or font file from disk' },
+  { name: 'add_font', description: 'Add a font by Google Fonts name or URL' },
   { name: 'read_project', description: 'Read another .facecast file (setup, objects, assets) without opening it' },
   { name: 'copy_surface', description: 'Copy layers from a surface in another .facecast file, with their media, shifted or clipped in time' },
   { name: 'transform_layers', description: 'Move, scale and time-shift many layers at once' },

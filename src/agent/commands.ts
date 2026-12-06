@@ -1044,6 +1044,41 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     return { result: { opened: name, ...extra, objects: doc.objects.map((o) => o.name), soundtrack: doc.audio?.name ?? null, surfaces: doc.surfaces.map((s) => s.name) }, note: name };
   },
 
+  async add_font(p, progress) {
+    const { fetchGoogleFont, fetchFontUrl } = await import('../content/fontFetch');
+    const { fontFamilyValue, fontInfo } = await import('../content/fonts');
+    const { createAsset } = await import('../state/assets');
+    const family = typeof p.family === 'string' ? p.family.trim() : '';
+    const url = typeof p.url === 'string' ? p.url.trim() : '';
+    if (!family && !url) throw new Error('Give "family" (a Google Fonts name, e.g. "Oswald") or "url" (a .ttf/.otf/.woff/.woff2 file). For a local file use import_file.');
+    const weights = (Array.isArray(p.weights) ? p.weights : p.weights !== undefined ? [p.weights] : [400, 700]).map(Number).filter((w) => w >= 1 && w <= 1000);
+    progress?.(0, undefined, `fetching ${family || url}`);
+    const got = family ? await fetchGoogleFont(family, weights, p.italic === true) : { meta: null, files: [await fetchFontUrl(url)] };
+    const fonts: { file: string; font: string; weight: number | string; italic?: boolean }[] = [];
+    const added: AssetMeta[] = [];
+    const doc = useDoc.getState().doc;
+    for (const f of got.files) {
+      const info = fontInfo(f.bytes);
+      const variable = f.variable || info.variable;
+      // The same file again: use the one the project has.
+      const same = doc.assets.find((a) => a.name === f.name && a.size === f.bytes.byteLength) ?? added.find((a) => a.name === f.name && a.size === f.bytes.byteLength);
+      const mime = `font/${f.name.split('.').pop()}`;
+      const meta = same ?? createAsset(new Blob([f.bytes as BlobPart], { type: mime }), f.name);
+      if (!same) added.push(meta);
+      const range = got.meta?.weightRange;
+      fonts.push({ file: f.name, font: fontFamilyValue(meta.id), weight: variable ? (range ? `${range[0]}–${range[1]}` : 'all') : f.weight, ...(f.italic ? { italic: true } : {}) });
+    }
+    if (added.length) useDoc.getState().mutate((d) => void d.assets.push(...added));
+    const name = got.meta?.name || fonts[0].file;
+    const one = fonts.length === 1;
+    const message =
+      `${added.length ? 'Added' : 'Already in the project:'} ${name}${got.meta?.license ? ` (${got.meta.license} licence)` : ''}. ` +
+      (one
+        ? `Use "font": ${JSON.stringify(fonts[0].font)} on text, label or UI mock layers${typeof fonts[0].weight === 'string' ? `; every weight ${fonts[0].weight} is real (set the layer's weight)` : ''}.`
+        : `One file per weight: use the "font" of the weight you set on the layer: ${fonts.map((f) => `${f.weight}: ${JSON.stringify(f.font)}`).join(', ')}.`);
+    return { result: { family: name, ...(got.meta?.license ? { license: got.meta.license } : {}), fonts, message }, note: name };
+  },
+
   async read_project(p) {
     const { deserializeProject } = await import('../core/project');
     const { compactSetup, docToSetup } = await import('../core/setup');
@@ -1415,7 +1450,7 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
 let exporting: { abort: AbortController; label: string } | null = null;
 const BUSY_DURING_EXPORT = new Set(['render_frame', 'inspect', 'export_stills', 'export_media', 'set_playhead']);
 
-const MUTATING = new Set(['apply_setup', 'set_object', 'add_sample', 'animate_insertion', 'animate_explode', 'camera_move', 'import_file', 'copy_surface', 'transform_layers', 'place_on_mesh', 'undo', 'revert_change']);
+const MUTATING = new Set(['apply_setup', 'set_object', 'add_sample', 'animate_insertion', 'animate_explode', 'camera_move', 'import_file', 'add_font', 'copy_surface', 'transform_layers', 'place_on_mesh', 'undo', 'revert_change']);
 
 export async function runAgentCommand(method: string, params: Params, progress?: Progress): Promise<Out> {
   const h = handlers[method];

@@ -3357,3 +3357,34 @@ test('file units: objects keep their real sizes relative to each other; sizes in
   await expect.poll(async () => { const [a] = await sizes(); return Math.abs(a - a0) / a0 < 0.01; }).toBe(true);
   expect(errors).toEqual([]);
 });
+
+test('add_font: an agent adds a font by its Google Fonts name and gets the value to use', async ({ page }) => {
+  const errors = await openApp(page);
+  const font = readFileSync(join(process.cwd(), 'scripts/examples/assets/InterDisplay-SemiBold.woff2'));
+  const asked: string[] = [];
+  await page.route('https://raw.githubusercontent.com/google/fonts/**', (route) => {
+    const url = decodeURIComponent(route.request().url());
+    asked.push(url);
+    if (url.endsWith('/ofl/oswald/METADATA.pb'))
+      return route.fulfill({ body: 'name: "Oswald"\nlicense: "OFL"\nfonts {\n  style: "normal"\n  weight: 400\n  filename: "Oswald[wght].ttf"\n}\naxes {\n  tag: "wght"\n  min_value: 200.0\n  max_value: 700.0\n}\n', headers: { 'access-control-allow-origin': '*' } });
+    if (url.endsWith('/ofl/oswald/Oswald[wght].ttf')) return route.fulfill({ body: font, headers: { 'access-control-allow-origin': '*' } });
+    return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' } });
+  });
+  await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+  const r = await page.evaluate(() => (window as any).__facecast.agent('add_font', { family: 'Oswald' }));
+  expect(r.result.family).toBe('Oswald');
+  expect(r.result.fonts).toHaveLength(1);
+  expect(r.result.fonts[0].weight).toBe('200–700');
+  expect(r.result.message).toContain('"font":');
+  const value: string = r.result.fonts[0].font;
+  expect(await page.evaluate(() => (window as any).__facecast.doc().assets.filter((a: any) => a.mime.startsWith('font/')).map((a: any) => a.name))).toEqual(['Oswald.ttf']);
+  // Asking again reuses it.
+  const again = await page.evaluate(() => (window as any).__facecast.agent('add_font', { family: 'oswald' }));
+  expect(again.result.fonts[0].font).toBe(value);
+  expect(await page.evaluate(() => (window as any).__facecast.doc().assets.filter((a: any) => a.mime.startsWith('font/')).length)).toBe(1);
+  // An unknown family says what to do instead.
+  const missing = await page.evaluate(() => (window as any).__facecast.agent('add_font', { family: 'No Such Face' }).then(() => '', (e: Error) => e.message));
+  expect(missing).toContain('import_file');
+  expect(asked.some((u) => u.includes('/apache/nosuchface/'))).toBe(true);
+  expect(errors).toEqual([]);
+});
