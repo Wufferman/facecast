@@ -25,10 +25,6 @@ export function useEngineSync() {
         if (newSources.length) useUI.getState().set({ loading: `Loading ${newSources.map((o) => o.name).join(', ')}…` });
         try {
           await engine.syncObjects(doc);
-          // Old projects: look changes on objects become part materials, once their models are in.
-          const cur = useDoc.getState().doc;
-          const converted = withoutLegacyMaterials(cur, engine);
-          if (converted !== cur) useDoc.getState().load(converted, { keepHistory: true });
           // New files: frame everything so they are in view.
           if (newSources.length && !engine.exporting) engine.frame();
         } catch (e) {
@@ -37,6 +33,12 @@ export function useEngineSync() {
         } finally {
           if (newSources.length) useUI.getState().set({ loading: null });
         }
+      }
+      // Old projects: look changes on objects become part materials, once their models are in.
+      const cur = useDoc.getState().doc;
+      if (cur.objects.some((o) => o.materials)) {
+        const converted = withoutLegacyMaterials(cur, engine);
+        if (converted !== cur) return useDoc.getState().load(converted, { keepHistory: true });
       }
       if (doc.scene !== lastScene) {
         lastScene = doc.scene;
