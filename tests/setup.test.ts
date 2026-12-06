@@ -44,6 +44,20 @@ const model: ModelInfo = {
 };
 
 describe('facecast-setup', () => {
+  it('sets the floor: merged, checked, null removes', () => {
+    const d = doc();
+    const v = { format: 'facecast-setup', version: 1, surfaces: docToSetup(d).surfaces } as const;
+    let r = applySetup(d, { ...v, scene: { floor: { type: 'cyclorama', color: '#FF6347', contact: 3 } } } as never, ctx);
+    expect(r.errors).toEqual([]);
+    expect(r.doc.scene.floor).toEqual({ type: 'cyclorama', color: '#ff6347', contact: 1 });
+    r = applySetup(r.doc, { ...v, scene: { floor: { color: null, shadow: 0.5, type: 'rug' } } } as never, ctx);
+    expect(r.doc.scene.floor).toEqual({ type: 'cyclorama', shadow: 0.5, contact: 1 });
+    expect(r.warnings.join(' ')).toContain('scene.floor.type "rug"');
+    expect((docToSetup(r.doc).scene as { floor?: unknown }).floor).toEqual({ type: 'cyclorama', shadow: 0.5, contact: 1 });
+    r = applySetup(r.doc, { ...v, scene: { floor: null } } as never, ctx);
+    expect(r.doc.scene.floor).toBeUndefined();
+  });
+
   it('round-trips the current project without changes', () => {
     const d = doc();
     const r = applySetup(d, docToSetup(d), ctx);

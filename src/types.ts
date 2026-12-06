@@ -308,6 +308,21 @@ export interface CameraKey {
 }
 
 export type BackgroundMode = 'solid' | 'gradient' | 'transparent';
+
+/**
+ * What the model stands on. 'shadow': only its shadow, over whatever is behind (the default).
+ * 'infinite': a coloured floor that fades into the background towards the horizon.
+ * 'cyclorama': a floor that curves up into a wall behind the model (at −z), with no visible seam.
+ */
+export interface FloorSettings {
+  type: 'shadow' | 'infinite' | 'cyclorama';
+  /** Floor colour; missing = the background's bottom colour, so floor and background meet without an edge. */
+  color?: string;
+  /** Darkness of the key light's soft shadow, 0–1 (default 0.32). */
+  shadow?: number;
+  /** Contact shadow: a dark, tighter shadow right where objects touch the floor, 0–1 (default 0 = off). */
+  contact?: number;
+}
 /** 'none' shows colours as given (white background stays white, brand colours stay exact). */
 export type ToneMapping = 'aces' | 'agx' | 'neutral' | 'none';
 
@@ -322,6 +337,8 @@ export interface SceneSettings {
   /** Missing = 'aces'. */
   toneMapping?: ToneMapping;
   shadow: boolean;
+  /** Missing = { type: 'shadow' }. */
+  floor?: FloorSettings;
   /** Which model axis points up. CAD files are often Z-up. */
   upAxis: 'y' | 'z';
   bloom: { enabled: boolean; strength: number; radius: number; threshold: number };

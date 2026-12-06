@@ -51,3 +51,6 @@ export function blendStage(from: SceneSettings, to: SceneSettings, w: number): S
     bloom: { ...to.bloom, strength: mix(from.bloom.strength, to.bloom.strength) },
   };
 }
+
+/** Default darkness of the soft ground shadow. */
+export const SHADOW_OPACITY = 0.32;

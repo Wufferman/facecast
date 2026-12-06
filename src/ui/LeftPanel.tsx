@@ -10,11 +10,11 @@ import { KeyButton } from './KeyButton';
 import { usePlayhead } from '../state/playhead';
 import { upsertKey } from '../state/store';
 import { evaluateTrack } from '../core/timeline';
-import { STAGE_TRACKS, stageAt } from '../core/stage';
+import { SHADOW_OPACITY, STAGE_TRACKS, stageAt } from '../core/stage';
 import { SAMPLES } from '../three/samples';
 import { engine } from '../three/engine';
 import { useEffect, useRef, useState } from 'react';
-import type { BackgroundMode, SampleId, SceneObject } from '../types';
+import type { BackgroundMode, FloorSettings, SampleId, SceneObject } from '../types';
 import { detectLowEnd, useQuality, type QualityMode } from '../three/quality';
 
 function useModelVersion() {
@@ -416,6 +416,7 @@ function SceneSection() {
       }
     />
   );
+  const floor = scene.floor ?? { type: 'shadow' as const };
   return (
     <Section title="Scene & lighting" defaultOpen={false}>
       <Field label="Background">
@@ -496,8 +497,39 @@ function SceneSection() {
       <Field label="Performance stats" title="Live overlay with renders/s, CPU time per frame, texture uploads and draw calls. Also via ?perf in the URL.">
         <Toggle value={perfHud} onChange={(v) => useUI.getState().set({ perfHud: v })} />
       </Field>
+      <Field label="Floor" title="Shadow only: the shadow over the background. Infinite: a floor that fades into the background. Cyclorama: the floor curves up into a wall behind the model.">
+        <Select<FloorSettings['type']>
+          value={floor.type}
+          onChange={(v) => m((s) => void (s.floor = { ...(s.floor ?? {}), type: v }))}
+          options={[
+            { value: 'shadow', label: 'Shadow only' },
+            { value: 'infinite', label: 'Infinite' },
+            { value: 'cyclorama', label: 'Cyclorama' },
+          ]}
+        />
+      </Field>
+      {floor.type !== 'shadow' && (
+        <Field label="Floor color" title="Matches the background's bottom colour unless set.">
+          <div className="row">
+            <ColorInput value={floor.color ?? (scene.background === 'gradient' ? live.color2 : live.color)} onChange={(v) => m((s) => void (s.floor = { ...(s.floor ?? { type: 'shadow' }), color: v }))} />
+            {floor.color && (
+              <button className="mini-btn" title="Use the background's colour" onClick={() => m((s) => void delete s.floor?.color)}>
+                Match
+              </button>
+            )}
+          </div>
+        </Field>
+      )}
       <Field label="Ground shadow">
         <Toggle value={scene.shadow} onChange={(v) => m((s) => void (s.shadow = v))} />
+      </Field>
+      {scene.shadow && (
+        <Field label="Shadow darkness">
+          <NumberInput value={floor.shadow ?? SHADOW_OPACITY} min={0} max={1} step={0.01} onChange={(v) => m((s) => void (s.floor = { ...(s.floor ?? { type: 'shadow' }), shadow: v }))} />
+        </Field>
+      )}
+      <Field label="Contact shadow" title="A darker, tighter shadow where objects touch the floor.">
+        <NumberInput value={floor.contact ?? 0} min={0} max={1} step={0.05} onChange={(v) => m((s) => void (s.floor = { ...(s.floor ?? { type: 'shadow' }), contact: v }))} />
       </Field>
       <Field label="Bloom">
         <Toggle value={scene.bloom.enabled} onChange={(v) => m((s) => void (s.bloom.enabled = v))} />

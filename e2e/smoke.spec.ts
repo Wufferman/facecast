@@ -2260,6 +2260,64 @@ test('stage keyframes: exposure fades the picture to black, the background colou
   }
 });
 
+test('floors: an infinite floor in its own colour, a seamless cyclorama, and a contact shadow', async ({ page, baseURL }) => {
+  const errors = await openApp(page);
+  const mcp = startMcp(baseURL!, undefined, undefined, 47634);
+  const text = (r: any) => r.content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n');
+  try {
+    await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    const link = /(http\S+#agent=\d+:\S+)/.exec((await mcp.tool('open_editor', { launch: false, wait_seconds: 0.2 })).content[0].text)![1];
+    await page.goto(link);
+    await expect(page.getByTestId('agent-open')).toContainText('Agent connected');
+    await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+    // Stills of the current setup: [top-left corner, bottom centre, mean brightness].
+    const still = async (scene: object) => {
+      const applied = JSON.parse(text(await mcp.tool('apply_setup', { setup: { scene: { background: 'solid', color: '#ffffff', toneMapping: 'none', ...scene } } })));
+      expect(applied.adjusted ?? []).toEqual([]);
+      const dir = mkdtempSync(join(tmpdir(), 'facecast-floor-'));
+      await mcp.tool('export_stills', { dir, times: [0], width: 320, height: 180 });
+      const png = readFileSync(join(dir, readdirSync(dir)[0])).toString('base64');
+      return page.evaluate(async (b64) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await img.decode();
+        const c = document.createElement('canvas');
+        c.width = img.width;
+        c.height = img.height;
+        const ctx = c.getContext('2d')!;
+        ctx.drawImage(img, 0, 0);
+        const d = ctx.getImageData(0, 0, img.width, img.height).data;
+        const at = (x: number, y: number) => [...ctx.getImageData(Math.round(x * (img.width - 1)), Math.round(y * (img.height - 1)), 1, 1).data.slice(0, 3)];
+        let sum = 0;
+        for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
+        return { corner: at(0.02, 0.02), bottom: at(0.5, 0.98), mean: sum / (d.length / 4) / 3 };
+      }, png);
+    };
+    const plain = await still({ floor: { type: 'shadow', shadow: 0 } });
+    expect(plain.bottom[2]).toBeGreaterThan(240);
+    expect(plain.bottom[0]).toBeGreaterThan(240);
+    // An infinite blue floor: blue in front of the camera, white background above the horizon.
+    const blue = await still({ floor: { type: 'infinite', color: '#2050c0', shadow: 0 } });
+    expect(blue.corner[0]).toBeGreaterThan(240);
+    expect(blue.bottom[2]).toBeGreaterThan(blue.bottom[0] + 80);
+    // Matching the background: the floor disappears into it (no seam), only the model remains.
+    const cyc = await still({ background: 'solid', color: '#d8c8a0', floor: { type: 'cyclorama', color: null, shadow: 0 } });
+    expect(Math.abs(cyc.bottom[0] - 0xd8)).toBeLessThan(4);
+    expect(Math.abs(cyc.corner[2] - 0xa0)).toBeLessThan(4);
+    // A contact shadow darkens the picture (only where the model touches the floor).
+    const noContact = await still({ floor: { type: 'shadow', contact: 0 } });
+    const contact = await still({ floor: { contact: 1 } });
+    expect(contact.mean).toBeLessThan(noContact.mean - 0.3);
+    expect(await page.evaluate(() => (window as any).__facecast.doc().scene.floor)).toEqual({ type: 'shadow', shadow: 0, contact: 1 });
+    // A bad type is reported, not applied.
+    const bad = JSON.parse(text(await mcp.tool('apply_setup', { setup: { scene: { floor: { type: 'carpet' } } } })));
+    expect(bad.adjusted.join(' ')).toContain('scene.floor.type');
+    expect(errors).toEqual([]);
+  } finally {
+    await mcp.stop();
+  }
+});
+
 test('stage values blend in scene transitions like the camera does', async ({ page }) => {
   const errors = await openApp(page);
   await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);

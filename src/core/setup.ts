@@ -5,6 +5,7 @@
  * apply its answer back.
  */
 import type {
+  FloorSettings,
   AudioBand,
   AudioLink,
   BlendMode,
@@ -32,7 +33,7 @@ import { GENERATORS, GENERATOR_LIST, defaultParams, isGenerator } from '../conte
 import type { ParamDef } from '../content/types';
 import { isAnimatable } from '../content/types';
 import { DEFAULT_MATERIAL } from './docDefaults';
-import { STAGE_TRACKS } from './stage';
+import { SHADOW_OPACITY, STAGE_TRACKS } from './stage';
 import { DEFAULT_UV } from './uv';
 import { EASES } from './easing';
 import { cssToHex } from './color';
@@ -156,7 +157,11 @@ export interface Setup {
   version: 1;
   name?: string;
   timeline?: Partial<Doc['timeline']>;
-  scene?: Partial<Omit<Doc['scene'], 'hdri' | 'bloom' | 'tracks'>> & { bloom?: Partial<Doc['scene']['bloom']>; keyframes?: Record<string, SetupKey[]> | null };
+  scene?: Partial<Omit<Doc['scene'], 'hdri' | 'bloom' | 'tracks' | 'floor'>> & {
+    bloom?: Partial<Doc['scene']['bloom']>;
+    floor?: (Partial<Omit<FloorSettings, 'color'>> & { color?: string | null }) | null;
+    keyframes?: Record<string, SetupKey[]> | null;
+  };
   animation?: { turntable?: Partial<Doc['animation']['turntable']>; clip?: string | null; clipSpeed?: number };
   /** 3D objects in the scene (position/animate them; leave out to keep them as they are). */
   objects?: SetupObject[];
@@ -402,7 +407,7 @@ function referenceParts() {
 Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "scene", "animation", "surfaces": [...], "scenes": [...], "camera" }\`.
 
 - **timeline**: \`duration\` (seconds), \`fps\` (24/25/30/50/60), \`loop\` (bool).
-- **scene**: \`background\` ("gradient" | "solid" | "transparent"), \`color\`, \`color2\` (hex), \`envIntensity\` (0–3), \`exposure\` (0.2–3), \`toneMapping\` ("aces" default, dims whites and shifts strong colours | "agx" | "neutral" | "none": exact colours, white stays white), \`shadow\` (bool), \`upAxis\` ("y" | "z"), \`bloom\`: { \`enabled\`, \`strength\` 0–4, \`threshold\` 0–2 (only pixels brighter than this glow), \`radius\` 0–1 }. \`keyframes\`: tracks \`exposure\`, \`envIntensity\`, \`color\`, \`color2\`, \`bloom\` (strength) animate the stage. A dip to black or white between scenes: a screen Surface with a full-frame rect keyed in \`opacity\`.
+- **scene**: \`background\` ("gradient" | "solid" | "transparent"), \`color\`, \`color2\` (hex), \`envIntensity\` (0–3), \`exposure\` (0.2–3), \`toneMapping\` ("aces" default, dims whites and shifts strong colours | "agx" | "neutral" | "none": exact colours, white stays white), \`shadow\` (bool), \`floor\`: { \`type\` ("shadow": only the shadow, default | "infinite": a floor fading into the background | "cyclorama": floor curving up into a wall behind, at −z), \`color\` (default: the background's bottom colour, seamless), \`shadow\` 0–1 (0.32), \`contact\` 0–1 (dark shadow where objects touch; 0) }, \`upAxis\` ("y" | "z"), \`bloom\`: { \`enabled\`, \`strength\` 0–4, \`threshold\` 0–2 (only pixels brighter than this glow), \`radius\` 0–1 }. \`keyframes\`: tracks \`exposure\`, \`envIntensity\`, \`color\`, \`color2\`, \`bloom\` (strength) animate the stage. A dip to black or white between scenes: a screen Surface with a full-frame rect keyed in \`opacity\`.
 - **animation**: \`turntable\`: { \`enabled\`, \`revolutions\` (per timeline, may be negative) }, \`clip\` (glTF clip name or null), \`clipSpeed\`.
 
 **Objects** — the 3D files in the scene (you can move and animate them, not add new ones). Each is scaled to fit a sphere of radius 1 and stands on the floor at its position:
@@ -819,6 +824,25 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       else warnings.push(`scene.toneMapping ${JSON.stringify(s.toneMapping)} is not one of aces, agx, neutral, none; kept.`);
     }
     if (typeof s.shadow === 'boolean') sc.shadow = s.shadow;
+    if (s.floor === null) delete sc.floor;
+    else if (s.floor && typeof s.floor === 'object') {
+      const f = s.floor;
+      const fl: FloorSettings = { ...(sc.floor ?? { type: 'shadow' }) };
+      if (f.type !== undefined) {
+        if (['shadow', 'infinite', 'cyclorama'].includes(f.type)) fl.type = f.type;
+        else warnings.push(`scene.floor.type ${JSON.stringify(f.type)} is not one of shadow, infinite, cyclorama; kept.`);
+      }
+      if (f.color === null) delete fl.color;
+      else if (f.color !== undefined) {
+        const hex = cssToHex(f.color);
+        if (hex) fl.color = hex;
+        else warnings.push(`scene.floor.color ${JSON.stringify(f.color)} is not a colour; kept.`);
+      }
+      if (f.shadow !== undefined) fl.shadow = clamp(f.shadow, 0, 1, SHADOW_OPACITY);
+      if (f.contact !== undefined) fl.contact = clamp(f.contact, 0, 1, 0);
+      sc.floor = fl;
+      if (!sc.shadow && f.shadow !== undefined) warnings.push('scene.floor.shadow has no effect while scene.shadow is false.');
+    }
     if (s.upAxis === 'y' || s.upAxis === 'z') sc.upAxis = s.upAxis;
     if (s.bloom) {
       if (typeof s.bloom.enabled === 'boolean') sc.bloom.enabled = s.bloom.enabled;

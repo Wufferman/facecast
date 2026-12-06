@@ -926,9 +926,9 @@ export class FacecastViewerElement extends HTMLElement {
   private applySceneOverrides() {
     const s = this.effectiveScene();
     if (!s || !this.engine || !this.stage || !this.postfx) return;
-    this.engine.applyScene(s);
     const intensity = this.getAttribute('shadow-intensity');
-    if (intensity !== null) this.stage.ground.material.opacity = Math.min(1, 0.32 * parseNumber(intensity, 1));
+    this.stage.shadowScale = intensity !== null ? parseNumber(intensity, 1) : 1;
+    this.engine.applyScene(s);
     const softness = this.getAttribute('shadow-softness');
     if (softness !== null) this.stage.setShadowSoftness(2 + 18 * Math.min(1, Math.max(0, parseNumber(softness, 0.5))));
     // The project's own tone mapping (applied with the scene) unless the page asks for another.
