@@ -18,6 +18,7 @@ import { evaluateParams } from '../core/timeline';
 import { rgba } from '../core/color';
 import { applyCase, textStyle } from '../content/typography';
 import { r2, type Line, type Moment } from './inspectFormat';
+import { stateAt } from '../core/states';
 
 export { formatInspection } from './inspectFormat';
 
@@ -650,6 +651,8 @@ export function inspectMoment(doc: Doc, t: number, opts: InspectOptions): Moment
   const only = (opts.surfaces ?? []).map((s) => s.toLowerCase());
   for (const s of doc.surfaces) {
     if (only.length && !only.includes(s.name.toLowerCase())) continue;
+    // A state isn't drawn itself: where it plays is reported on those Surfaces.
+    if (s.state) continue;
     if (s.screen) {
       // Drawn over the frame: always in view, 1080 px on the short side of the frame.
       const line: Line = { key: `S:${s.id}`, head: `screen surface ${q(s.name)}`, fields: [['frame', s.visible ? 'over the frame' : 'hidden']] };
@@ -665,6 +668,8 @@ export function inspectMoment(doc: Doc, t: number, opts: InspectOptions): Moment
     const name = `surface ${q(s.name)}${doc.objects.length > 1 && on ? ` on ${q(on)}` : ''}`;
     const line: Line = { key: `S:${s.id}`, head: name, fields: [] };
     lines.push(line);
+    const playing = s.plays?.length ? stateAt(doc, s, t) : null;
+    if (playing) line.fields.push(['state', `state ${q(playing.name)}`]);
     if (!s.visible) {
       line.fields.push(['frame', 'hidden']);
       continue;

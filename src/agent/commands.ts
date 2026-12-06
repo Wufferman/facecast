@@ -259,14 +259,16 @@ async function renderSurface(p: Params): Promise<Out> {
   const doc = useDoc.getState().doc;
   const s = doc.surfaces.find((x) => x.name.toLowerCase() === String(p.surface).toLowerCase());
   if (!s) throw new Error(`No surface named "${String(p.surface)}". Surfaces: ${doc.surfaces.map((x) => x.name).join(', ')}`);
-  const t = Math.min(doc.timeline.duration, Math.max(0, n(p.time, usePlayhead.getState().time)));
-  await settle(t);
-  const vis = engine.surfaceVisual(s.id);
-  if (!vis) throw new Error('The surface is not ready.');
+  // A screen state: its own time (seconds into the state), at the shape of a Surface that plays it.
+  const player = s.state ? doc.surfaces.find((x) => x.plays?.some((pl) => pl.state === s.id)) : null;
+  const t = s.state ? Math.max(0, n(p.time, 1.5)) : Math.min(doc.timeline.duration, Math.max(0, n(p.time, usePlayhead.getState().time)));
+  await settle(s.state ? usePlayhead.getState().time : t);
+  const vis = engine.surfaceVisual((player ?? s).id);
+  if (!vis && !s.state) throw new Error('The surface is not ready.');
   const { SurfaceCompositor } = await import('../content/compositor');
   const comp = new SurfaceCompositor(engine.media);
   const long = Math.round(Math.min(1024, Math.max(64, n(p.width, 512))));
-  const aspect = vis.aspect || 1;
+  const aspect = vis?.aspect || (s.state ? 9 / 19.5 : 1);
   const w = aspect >= 1 ? long : Math.max(16, Math.round(long * aspect));
   const h = aspect >= 1 ? Math.max(16, Math.round(long / aspect)) : long;
   comp.resize(w, h);
@@ -280,7 +282,8 @@ async function renderSurface(p: Params): Promise<Out> {
   ctx.drawImage(comp.canvas, 0, 0);
   comp.dispose();
   const img = await encodeImage(out, p.format === 'png');
-  return { result: { image: img.data, mime: img.mime, message: `"${s.name}" at ${t.toFixed(2)} s, flat, ${w}×${h}` }, note: `${s.name} flat` };
+  const when = s.state ? `${t.toFixed(2)} s into the state${player ? `, shaped like "${player.name}"` : ''}` : `at ${t.toFixed(2)} s`;
+  return { result: { image: img.data, mime: img.mime, message: `"${s.name}" ${when}, flat, ${w}×${h}` }, note: `${s.name} flat` };
 }
 
 /** A 3D file the agent imported, placed as asked in the same call (name, position, scale…). */

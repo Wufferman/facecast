@@ -381,10 +381,11 @@ function SurfacesSection() {
       {surfaces.length === 0 && <p className="hint">No surfaces yet. Select faces and press “Create Surface”.</p>}
       <ul className="list" data-testid="surface-list">
         {surfaces.map((s) => (
-          <li key={s.id} className={s.id === selectedId ? 'selected' : ''} onClick={() => selectSurface(s.id, s.layers.at(-1)?.id ?? null)}>
+          <li key={s.id} className={s.id === selectedId ? 'selected' : ''} onClick={() => selectSurface(s.id, s.layers.filter((l) => !l.fromState).at(-1)?.id ?? null)}>
             <span className="swatch" style={{ background: s.material.baseColor }} />
             <span className="grow ellipsis">{s.name}</span>
-            <span className="muted small">{s.layers.length}L</span>
+            {s.state && <span className="muted small" title="Screen state: a reusable screen that Surfaces play">state</span>}
+            <span className="muted small">{s.layers.filter((l) => !l.fromState).length}L</span>
             <IconButton
               icon={s.visible ? 'eye' : 'eyeOff'}
               title={s.visible ? 'Hide' : 'Show'}

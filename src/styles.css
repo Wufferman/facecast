@@ -1892,3 +1892,15 @@ body.popout #popout-root {
 .guide-answer { display: flex; gap: 6px; }
 .guide-answer input { flex: 1; }
 .guide-answered { margin-top: 12px; font-size: 13px; }
+
+/* A screen state played on a Surface: state, start time, transition. */
+.state-play {
+  display: grid;
+  grid-template-columns: 1fr 64px 1fr auto;
+  gap: 4px;
+  align-items: center;
+}
+.state-play select,
+.state-play input {
+  min-width: 0;
+}

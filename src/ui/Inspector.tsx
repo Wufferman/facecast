@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { useDoc, upsertKey } from '../state/store';
 import { useUI, selectionCount } from '../state/ui';
 import { usePlayhead } from '../state/playhead';
-import type { AudioBand, AudioLink, BlendMode, EaseName, FitMode, Keyframe, KeyValue, Layer, Motion, MotionType, Projection, ScreenLook, Surface, Tracks } from '../types';
+import type { AudioBand, AudioLink, BlendMode, EaseName, FitMode, Keyframe, KeyValue, Layer, Motion, MotionType, Projection, ScreenLook, StatePlay, StateTransitionType, Surface, Tracks } from '../types';
 import { AUDIO_BAND_LABELS } from '../core/audio';
 import { MOTION_INFO, MOTION_TYPES } from '../content/motion';
 import { addPressKeys } from '../core/timeline';
@@ -41,13 +41,17 @@ function SurfaceInspector({ surface }: { surface: Surface }) {
   const u = (fn: (s: Surface) => void) => updateSurface(surface.id, fn);
   const tris = surface.parts.reduce((a, p) => a + p.triangles.length, 0);
   const m = surface.material;
+  // Screens over the frame and screen states have no faces or material.
+  const flat = surface.screen || surface.state;
+  const allSurfaces = useDoc((s) => s.doc.surfaces);
+  const players = surface.state ? allSurfaces.filter((x) => x.plays?.some((p) => p.state === surface.id)).map((x) => x.name) : [];
   return (
     <>
       <Section
         title="Surface"
         actions={
           <>
-            {!surface.screen && <IconButton icon="focus" title="Show faces" onClick={() => useUI.getState().setSelection(structuredClone(surface.parts))} />}
+            {!flat && <IconButton icon="focus" title="Show faces" onClick={() => useUI.getState().setSelection(structuredClone(surface.parts))} />}
             <IconButton icon="copy" title="Duplicate surface" onClick={() => duplicateSurface(surface.id)} />
             <IconButton
               icon="trash"
@@ -63,8 +67,14 @@ function SurfaceInspector({ surface }: { surface: Surface }) {
         <Field label="Name">
           <TextInput value={surface.name} onChange={(v) => u((s) => void (s.name = v))} testId="surface-name" />
         </Field>
-        <div className="muted small">{surface.screen ? 'Screen: drawn over the frame (captions, HUD), unlit and in exact colours' : `${tris} triangles`}</div>
-        {!surface.screen && selectionCount(selection) > 0 && (
+        <div className="muted small" data-testid="surface-kind">
+          {surface.state
+            ? `Screen state: a reusable screen, not drawn itself. ${players.length ? `Played on ${players.join(', ')}.` : 'Play it on a Surface under “Screen states”.'}`
+            : surface.screen
+              ? 'Screen: drawn over the frame (captions, HUD), unlit and in exact colours'
+              : `${tris} triangles`}
+        </div>
+        {!flat && selectionCount(selection) > 0 && (
           <button className="btn wide" onClick={() => replaceSurfaceFaces(surface.id)}>
             Use current selection as faces
           </button>
@@ -85,8 +95,9 @@ function SurfaceInspector({ surface }: { surface: Surface }) {
         </Field>
       </Section>
       <LayersSection surface={surface} />
-      {!surface.screen && <InteractionSection surface={surface} />}
-      {!surface.screen && (
+      {!surface.state && <StatesSection key={`${surface.id}:${!!surface.plays?.length}`} surface={surface} />}
+      {!flat && <InteractionSection surface={surface} />}
+      {!flat && (
       <Section title="Material">
         <Field label="Emissive" extra={<KeyButton keys={surface.tracks.emissive} onAdd={(t) => u((s) => trackKeyOps(s.tracks, 'emissive', fps).add(t, (evaluateTrack(s.tracks.emissive, t) as number) ?? s.material.emissive))} onRemove={(id) => u((s) => trackKeyOps(s.tracks, 'emissive', fps).remove(id))} />}>
           <EmissiveControl surface={surface} />
@@ -129,7 +140,7 @@ function SurfaceInspector({ surface }: { surface: Surface }) {
         </Field>
       </Section>
       )}
-      {!surface.screen && (
+      {!flat && (
       <Section title="UV mapping" defaultOpen={false}>
         <Field label="Projection">
           <Select<Projection>
@@ -213,12 +224,83 @@ function EmissiveControl({ surface }: { surface: Surface }) {
   );
 }
 
+/**
+ * Screen states this Surface plays (boot, ready, result…), and turning its current layers
+ * into a new state that other Surfaces can play too.
+ */
+function StatesSection({ surface }: { surface: Surface }) {
+  const allSurfaces = useDoc((s) => s.doc.surfaces);
+  const states = allSurfaces.filter((x) => x.state);
+  const playhead = usePlayhead((s) => s.time);
+  const { mutate } = useDoc.getState();
+  const plays = surface.plays ?? [];
+  const setPlays = (fn: (p: StatePlay[]) => StatePlay[]) =>
+    mutate((d) => {
+      const s = d.surfaces.find((x) => x.id === surface.id)!;
+      const next = fn(structuredClone(s.plays ?? [])).sort((a, b) => a.at - b.at);
+      if (next.length) s.plays = next;
+      else delete s.plays;
+    });
+  const saveAsState = () => {
+    const own = surface.layers.filter((l) => !l.fromState);
+    if (!own.length) return;
+    const id = uid('s');
+    let name = `${surface.name} state`;
+    for (let i = 2; useDoc.getState().doc.surfaces.some((x) => x.name === name); i++) name = `${surface.name} state ${i}`;
+    mutate((d) => {
+      const { screen: _s, plays: _p, ...rest } = structuredClone(surface);
+      d.surfaces.push({ ...rest, id, name, parts: [], tracks: {}, state: true, layers: structuredClone(own).map((l) => ({ ...l, id: uid('l') })) });
+    });
+    useUI.getState().toast(`Saved “${name}”. Play it here or on any Surface under Screen states.`, 'success');
+  };
+  return (
+    <Section title="Screen states" defaultOpen={plays.length > 0}>
+      {plays.length === 0 && <p className="hint">Reusable screens (boot, ready, result…): design one as a state, then play it here at a time, with a transition. They draw below this Surface's own layers.</p>}
+      <ul className="list" data-testid="state-plays">
+        {plays.map((p, i) => (
+          <li key={i} className="state-play">
+            <Select value={p.state} onChange={(v) => setPlays((ps) => ps.map((x, j) => (j === i ? { ...x, state: v } : x)))} options={states.map((s) => ({ value: s.id, label: s.name }))} />
+            <NumberInput value={p.at} min={0} max={600} step={0.1} slider={false} onChange={(v) => setPlays((ps) => ps.map((x, j) => (j === i ? { ...x, at: v } : x)))} />
+            <Select
+              value={p.transition ? `${p.transition.type}${p.transition.direction ? `-${p.transition.direction}` : ''}` : 'cut'}
+              onChange={(v) => {
+                const [type, direction] = v.split('-') as [StateTransitionType, 'left' | 'right' | 'up' | 'down' | undefined];
+                setPlays((ps) => ps.map((x, j) => (j === i ? { ...x, ...(type === 'cut' ? { transition: undefined } : { transition: { type, duration: x.transition?.duration ?? 0.4, ...(direction ? { direction } : {}) } }) } : x)));
+              }}
+              options={[
+                { value: 'cut', label: 'Cut' },
+                { value: 'fade', label: 'Fade' },
+                ...(['left', 'right', 'up', 'down'] as const).flatMap((d) => [
+                  { value: `push-${d}`, label: `Push ${d}` },
+                  { value: `slide-${d}`, label: `Slide ${d}` },
+                ]),
+              ]}
+            />
+            <IconButton icon="trash" title="Stop playing this state" onClick={() => setPlays((ps) => ps.filter((_, j) => j !== i))} />
+          </li>
+        ))}
+      </ul>
+      <div className="row">
+        {states.length > 0 && (
+          <button className="btn" data-testid="state-play-add" onClick={() => setPlays((ps) => [...ps, { state: states[0].id, at: Math.round(playhead * 10) / 10, ...(ps.length ? { transition: { type: 'push' as const, duration: 0.4, direction: 'left' as const } } : {}) }])}>
+            Play a state at {playhead.toFixed(1)} s
+          </button>
+        )}
+        <button className="btn" data-testid="state-save" onClick={saveAsState} disabled={!surface.layers.some((l) => !l.fromState)} title="Copy this Surface's layers into a new screen state">
+          Save layers as a state
+        </button>
+      </div>
+    </Section>
+  );
+}
+
 function LayersSection({ surface }: { surface: Surface }) {
   const selectedLayerId = useUI((s) => s.selectedLayerId);
   const selectSurface = useUI((s) => s.selectSurface);
   const { addLayer, removeLayer, moveLayer, updateLayer } = useDoc.getState();
   const fileRef = useRef<HTMLInputElement>(null);
-  const layers = [...surface.layers].reverse();
+  // Layers that screen states play here are edited in the states themselves.
+  const layers = surface.layers.filter((l) => !l.fromState).reverse();
   const categories = [...new Set(GENERATOR_LIST.map((g) => g.category))];
   return (
     <Section title="Layers">
@@ -263,7 +345,7 @@ function LayersSection({ surface }: { surface: Surface }) {
           }}
         />
       </div>
-      {layers.length === 0 && (
+      {layers.length === 0 && !surface.plays?.length && (
         <>
           <p className="hint">Empty Surface. Start from a preset or add a layer.</p>
           <div className="preset-cards">

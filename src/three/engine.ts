@@ -595,8 +595,8 @@ export class Engine {
     for (const s of doc.surfaces) {
       seen.add(s.id);
       for (const l of s.layers) layerIds.add(l.id);
-      // Screen Surfaces have no faces: the overlay draws them.
-      if (s.screen) {
+      // Screen Surfaces have no faces: the overlay draws them. States are only played elsewhere.
+      if (s.screen || s.state) {
         seen.delete(s.id);
         continue;
       }

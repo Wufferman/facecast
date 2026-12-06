@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { produce, setAutoFreeze } from 'immer';
+import { expandStates } from '../core/states';
 
 // Structural sharing without freezing: unchanged surfaces/layers keep their identity,
 // so the engine only redraws and re-uploads what an edit actually touched.
@@ -102,6 +103,8 @@ export const useDoc = create<DocState>()(
       mutate: (recipe) => {
         const next = produce(get().doc, (d) => {
           recipe(d);
+          // Layers that screen states play on Surfaces follow the states.
+          expandStates(d);
         });
         if (next !== get().doc) set({ doc: next });
       },

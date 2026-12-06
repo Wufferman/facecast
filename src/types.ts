@@ -234,6 +234,8 @@ export interface Layer {
   occlude?: boolean;
   /** Screen Surfaces: show the layer only in frames of these shapes (per-format captions). */
   aspects?: FrameShape[];
+  /** Generated from this screen state (by a play); rebuilt from the state, not edited here. */
+  fromState?: string;
 }
 
 export type FrameShape = 'landscape' | 'portrait' | 'square';
@@ -308,6 +310,24 @@ export interface Surface {
    * picture, unlit and in exact colours. Has no parts.
    */
   screen?: boolean;
+  /**
+   * A screen state (boot, ready, result…): a reusable set of layers that is not drawn itself
+   * but played on other Surfaces. Has no parts.
+   */
+  state?: boolean;
+  /** Screen states this Surface plays, in time order; their layers are drawn below its own. */
+  plays?: StatePlay[];
+}
+
+export type StateTransitionType = 'cut' | 'fade' | 'slide' | 'push';
+
+/** A screen state playing on a Surface from `at` until the next one starts. */
+export interface StatePlay {
+  /** Id of the state Surface. */
+  state: string;
+  at: number;
+  /** How it replaces the state before it: slide = in over it, push = both move (a swipe). */
+  transition?: { type: StateTransitionType; duration: number; direction?: 'left' | 'right' | 'up' | 'down' };
 }
 
 export interface CameraShot {

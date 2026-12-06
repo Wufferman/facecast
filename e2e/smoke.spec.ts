@@ -2541,6 +2541,82 @@ test('captions: burned into the picture while a cue shows, exported as SRT / Web
   expect(errors).toEqual([]);
 });
 
+test('screen states: designed once, played on a Surface over time with a push, edited in one place', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+  const r = await page.evaluate(async () => {
+    const api = (window as any).__facecast;
+    const agent = async (m: string, p: Record<string, unknown> = {}) => (await api.agent(m, p)).result;
+    const applied = await agent('apply_setup', {
+      setup: {
+        surfaces: {
+          Boot: { target: 'state', layers: [{ name: 'Bg', kind: 'solid', params: { color: '#ff0000' } }, { name: 'Logo', kind: 'label', params: { text: 'Booting', color: '#ffffff' } }] },
+          Ready: { target: 'state', layers: [{ name: 'Bg', kind: 'solid', params: { color: '#0000ff' } }] },
+          'Main display': { layers: { 'App UI': null }, plays: [{ state: 'Boot', at: 0 }, { state: 'Ready', at: 1, transition: { type: 'push', direction: 'left', duration: 0.4, ease: 'linear' } }] },
+        },
+      },
+    });
+    // Colour at a point of the flat Surface (x, y in 0..1).
+    const flat = async (surface: string, time: number) => {
+      const res = await agent('render_frame', { surface, time, format: 'png' });
+      const img = new Image();
+      img.src = URL.createObjectURL(new Blob([res.image], { type: res.mime }));
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.width;
+      c.height = img.height;
+      const ctx = c.getContext('2d')!;
+      ctx.drawImage(img, 0, 0);
+      const at = (x: number, y: number) => [...ctx.getImageData(Math.round(x * (img.width - 1)), Math.round(y * (img.height - 1)), 1, 1).data.slice(0, 3)];
+      return { at, message: res.message as string };
+    };
+    const boot = await flat('Main display', 0.5);
+    const mid = await flat('Main display', 1.2);
+    const ready = await flat('Main display', 2);
+    const state = await flat('Boot', 1);
+    const inspect = (await agent('inspect', { time: 2, surfaces: ['Main display'] })).message as string;
+    // Editing the state changes the Surface that plays it.
+    await agent('apply_setup', { setup: { surfaces: { Ready: { layers: { Bg: { params: { color: '#00ff00' } } } } } } });
+    const green = await flat('Main display', 2);
+    return {
+      summary: applied.summary,
+      boot: boot.at(0.5, 0.8),
+      midLeft: mid.at(0.2, 0.8),
+      midRight: mid.at(0.8, 0.8),
+      ready: ready.at(0.5, 0.5),
+      green: green.at(0.5, 0.5),
+      stateMsg: state.message,
+      inspect,
+    };
+  });
+  expect(r.summary.join(' ')).toContain('"Main display" plays Boot at 0 s, Ready at 1 s (push left)');
+  const red = (c: number[]) => c[0] > 200 && c[2] < 60;
+  const blue = (c: number[]) => c[2] > 200 && c[0] < 60;
+  expect(red(r.boot)).toBe(true);
+  // Half-way through the push: the old state on the left, the new one coming in from the right.
+  expect(red(r.midLeft)).toBe(true);
+  expect(blue(r.midRight)).toBe(true);
+  expect(blue(r.ready)).toBe(true);
+  expect(r.green[1]).toBeGreaterThan(200);
+  expect(r.stateMsg).toMatch(/"Boot" 1\.00 s into the state, shaped like "Main display"/);
+  expect(r.inspect).toContain('state "Ready"');
+
+  // The inspector: the Surface lists its plays; the state says where it plays; the layer list shows only own layers.
+  await page.evaluate(() => {
+    const d = (window as any).__facecast.doc();
+    (window as any).__facecast.ui().set({ selectedSurfaceId: d.surfaces.find((s: any) => s.name === 'Main display').id, selectedLayerId: null });
+  });
+  await expect(page.getByTestId('state-plays').locator('li')).toHaveCount(2);
+  await expect(page.getByTestId('layer-list').locator('li')).toHaveCount(0);
+  await page.evaluate(() => {
+    const d = (window as any).__facecast.doc();
+    (window as any).__facecast.ui().set({ selectedSurfaceId: d.surfaces.find((s: any) => s.name === 'Boot').id, selectedLayerId: null });
+  });
+  await expect(page.getByTestId('surface-kind')).toContainText('Played on Main display');
+  await expect(page.getByTestId('layer-list').locator('li')).toHaveCount(2);
+  expect(errors).toEqual([]);
+});
+
 test('camera paths: a linear push stays on its line in the engine, and the key editor sets the path', async ({ page }) => {
   const errors = await openApp(page);
   await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);

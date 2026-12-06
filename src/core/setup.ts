@@ -31,6 +31,8 @@ import type {
   LayerSpan,
   Projection,
   Scene,
+  StatePlay,
+  StateTransitionType,
   ScreenLook,
   Surface,
   SurfacePart,
@@ -49,6 +51,7 @@ import { didYouMean } from './suggest';
 import { uid } from './ids';
 import { editLength, editPieces } from './edits';
 import { parseCaptions } from './captions';
+import { expandStates } from './states';
 import { MOTION_INFO, MOTION_TYPES } from '../content/motion';
 import { fontAssetOf, fontFamilyValue, isFontAsset } from '../content/fonts';
 import { FONT_OPTIONS } from '../content/typography';
@@ -62,6 +65,8 @@ export type SetupTarget =
   | 'existing'
   /** The frame itself: captions and HUD drawn over the picture, unlit and exact in colour. */
   | 'screen'
+  /** A screen state: layers other Surfaces play (not drawn itself). */
+  | 'state'
   | {
       /** Mesh name (see the model description). */
       mesh: string;
@@ -125,6 +130,8 @@ export interface SetupSurface {
   keyframes?: Record<string, SetupKey[]>;
   /** Physical press travel in % of the model size (default 1.2). */
   pressDepth?: number;
+  /** Screen states played on this Surface: { state (name), at (s), transition }. */
+  plays?: { state: string; at: number; transition?: { type: string; duration?: number; direction?: string } | string | null }[];
 }
 
 export interface SetupScene {
@@ -277,12 +284,22 @@ export function docToSetup(doc: Doc): Setup {
     })),
     surfaces: doc.surfaces.map((s) => ({
       name: s.name,
-      target: s.screen ? ('screen' as const) : ('existing' as const),
+      target: s.screen ? ('screen' as const) : s.state ? ('state' as const) : ('existing' as const),
       visible: s.visible,
       resolution: s.resolution,
       material: { ...s.material },
       uv: { ...s.uv, offset: [...s.uv.offset] as [number, number] },
-      layers: s.layers.map((l) => ({
+      ...(s.plays?.length
+        ? {
+            plays: s.plays.map((p) => ({
+              state: doc.surfaces.find((x) => x.id === p.state)?.name ?? '',
+              at: r3(p.at),
+              ...(p.transition && p.transition.type !== 'cut' ? { transition: { ...p.transition } } : {}),
+            })),
+          }
+        : {}),
+      // Layers that plays generate are rebuilt from the states, not listed.
+      layers: s.layers.filter((l) => !l.fromState).map((l) => ({
         name: l.name,
         kind: l.kind,
         visible: l.visible,
@@ -471,7 +488,7 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 - Inserting one object into another (a card into a slot, a plug into a socket, a watch onto a dock): give the inserted object its final, seated \`position\`/\`rotation\` as the last keys, and start it outside along the insertion axis (e.g. 1–1.5 × its size above for a top slot). For a natural move, add a key where it is lined up just outside the opening (same rotation as seated), hold it ~0.1 s, then push straight in with "easeInOut"; the first key may come from the side, tilted 15–25°. Attaching it to the receiving object (\`parent\`) makes the axes follow that object.
 
 **Surface** — an area of the model showing content:
-- \`name\` (unique), \`target\`: \`"existing"\` (keep the faces of the existing Surface with this name) or \`{ "mesh": "<mesh name>" }\` (whole mesh) or \`{ "mesh": "<mesh name>", "facing": "front" | "back" | "left" | "right" | "top" | "bottom", "tolerance": 25 }\` (only the faces of that mesh pointing that way; front = towards the default camera, +z). With several objects, mesh names read "Object › Mesh" (or add \`"object": "<name>"\`). Add \`"uncovered": true\` to leave out faces another part lies on (glass under a bezel): the canvas then fits what is visible. \`"screen"\`: captions and HUD over the frame (topic "screen").
+- \`name\` (unique), \`target\`: \`"existing"\` (keep the faces of the existing Surface with this name) or \`{ "mesh": "<mesh name>" }\` (whole mesh) or \`{ "mesh": "<mesh name>", "facing": "front" | "back" | "left" | "right" | "top" | "bottom", "tolerance": 25 }\` (only the faces of that mesh pointing that way; front = towards the default camera, +z). With several objects, mesh names read "Object › Mesh" (or add \`"object": "<name>"\`). Add \`"uncovered": true\` to leave out faces another part lies on (glass under a bezel): the canvas then fits what is visible. \`"screen"\`: captions and HUD over the frame (topic "screen"). \`"state"\`: a reusable screen state (boot, ready, result…), played by other Surfaces' \`plays\` (topic "composing").
 - \`visible\` (bool), \`resolution\` (max texture px: 256/512/1024/2048).
 - \`material\`: \`baseColor\` (hex, shown where layers are transparent — the "screen off" colour), \`baseOpacity\` (0–1; 0 lets the original model show through), \`emissive\` (0–10; how strongly the content glows; screens ~1.5, LEDs 3–5), \`glass\` (bool, glossy cover), \`roughness\` (0–1), \`look\` ("none" | "lcd" | "oled" | "pixel"), \`pixelDensity\` (pixels across, for the looks).
 - \`uv\`: \`projection\` ("planar": onto the best-fit plane, up = world up, or away from the camera on up/down faces | "box" | "cylindrical" around \`axis\`), \`rotation\` (degrees, + turns content clockwise; 90 makes a wide canvas tall, apply_setup reports the new aspect), \`scale\` (both axes, about the centre; 2 = content twice as big), \`offset\` [u, v] (canvas fractions, + moves content right / up), \`flipU\`, \`flipV\`. \`window\` [x0, y0, x1, y1] (% of the canvas, y down) crops: that region becomes the whole canvas. \`"fit": "visible"\` sets the window to what no other part covers (a bezel); inspect reports covered canvas.
@@ -535,7 +552,8 @@ ${MOTION_TYPES.map((t) => `  - \`${t}\` (${MOTION_INFO[t].group.toLowerCase()}):
 ]
 \`\`\`
 
-`;
+
+- **Screen states** (a UI library for the device): design each screen once as a Surface with \`"target": "state"\` (layers as usual, timed from the state's start; not drawn itself), then let any Surface play them: \`"plays": [{ "state": "Boot", "at": 0 }, { "state": "Ready", "at": 3, "transition": "push-left" }]\`. A state shows until the next starts. Transitions: "cut", "fade", "slide" (in over the old), "push" (both move, a swipe), with -left/-right/-up/-down, or { "type", "duration" (0.4), "direction" }. The playing Surface's own layers (status bar, finger) draw on top. Editing a state updates every Surface playing it. render_frame with \`surface\` set to a state shows it flat (time = seconds into the state).`;
   const touch = `### Touches on screens
 - Layer kind **touch** draws a fingertip that approaches, presses at \`x\`, \`y\` (% of canvas), holds for \`hold\` seconds and lifts with a ripple, at \`at\` seconds after the layer clip starts. Set \`toX\`/\`toY\` for a swipe (it glides during \`hold\`), \`repeat\` to tap every N seconds. Put it on top of the screen layers, at the position of the button being pressed.
 - Choreograph cause and effect: the touch at the button's position, then the button reacting (motion "pulse" or a colour keyframe) and the next screen appearing (a clip starting ~0.15 s after the tap, with an entrance motion).
@@ -771,7 +789,7 @@ function isDescendant(objects: Doc['objects'], id: string, ancestor: string): bo
 
 export interface ApplyContext {
   /** Resolves a mesh target to triangles; returns an error string when it can't. */
-  resolveTarget(target: Exclude<SetupTarget, 'existing' | 'screen'>): SurfacePart[] | string;
+  resolveTarget(target: Exclude<SetupTarget, 'existing' | 'screen' | 'state'>): SurfacePart[] | string;
   /** The region of a Surface's canvas no other part lies on ([x0, y0, x1, y1] in %), or an error. */
   visibleWindow?(parts: SurfacePart[], uv: UVSettings): [number, number, number, number] | string;
 }
@@ -796,7 +814,7 @@ const clamp = (n: unknown, lo: number, hi: number, fallback: number) => {
 
 /** Validates a setup against the project and builds the resulting document. Never throws. */
 const TOP_FIELDS = ['format', 'version', 'name', 'timeline', 'scene', 'animation', 'objects', 'surfaces', 'scenes', 'edits', 'captions', 'camera'] as const;
-const SURFACE_FIELDS = ['name', 'target', 'visible', 'resolution', 'material', 'uv', 'layers', 'keyframes', 'pressDepth'] as const;
+const SURFACE_FIELDS = ['name', 'target', 'visible', 'resolution', 'material', 'uv', 'layers', 'keyframes', 'pressDepth', 'plays'] as const;
 const LAYER_FIELDS = ['name', 'kind', 'visible', 'opacity', 'blend', 'fit', 'matte', 'asset', 'params', 'span', 'keyframes', 'motion', 'audio', 'follow', 'followOffset', 'anchor', 'occlude', 'aspects', 'sizePx'] as const;
 const SHAPES: FrameShape[] = ['landscape', 'portrait', 'square'];
 
@@ -1130,6 +1148,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
 
   const surfaces: Surface[] = [];
   const names = new Set<string>();
+  const pendingPlays: [Surface, NonNullable<SetupSurface['plays']>][] = [];
   for (const [si, ss] of setup.surfaces.entries()) {
     const name = String(ss?.name ?? `Surface ${si + 1}`).trim() || `Surface ${si + 1}`;
     if (names.has(name)) {
@@ -1142,7 +1161,8 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
     let parts: SurfacePart[];
     const target = ss.target ?? (existing ? 'existing' : undefined);
     let screen = target === 'screen' || (target === 'existing' && !!existing?.screen);
-    if (target === 'screen') {
+    const state = target === 'state' || (target === 'existing' && !!existing?.state) || (!ss.target && !!existing?.state);
+    if (target === 'screen' || target === 'state') {
       parts = [];
     } else if (target === 'existing' || (!target && existing)) {
       if (!existing) {
@@ -1159,7 +1179,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       parts = res;
       screen = false;
     } else {
-      errors.push(`Surface "${name}" needs a target ("existing", "screen" or { "mesh": "…" }).`);
+      errors.push(`Surface "${name}" needs a target ("existing", "screen", "state" or { "mesh": "…" }).`);
       continue;
     }
 
@@ -1355,22 +1375,63 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       tracks: surfTracks,
       ...(ss.pressDepth !== undefined ? { pressDepth: clamp(ss.pressDepth, 0.1, 8, 1.2) } : existing?.pressDepth !== undefined ? { pressDepth: existing.pressDepth } : {}),
       ...(screen ? { screen: true } : {}),
+      ...(state ? { state: true } : {}),
+      // Plays that this setup doesn't mention stay; resolved below, once all states exist.
+      ...(existing?.plays && ss.plays === undefined ? { plays: existing.plays } : {}),
     });
-    if (!existing) summary.push(`New Surface "${name}" with ${layers.length} layer${layers.length === 1 ? '' : 's'}`);
+    if (Array.isArray(ss.plays) || ss.plays === null) pendingPlays.push([surfaces[surfaces.length - 1], ss.plays ?? []]);
+    if (!existing) summary.push(`New ${state ? 'screen state' : 'Surface'} "${name}" with ${layers.length} layer${layers.length === 1 ? '' : 's'}`);
     else {
-      const before = existing.layers.map((l) => `${l.kind}:${l.name}`).join(',');
+      const ownBefore = existing.layers.filter((l) => !l.fromState);
+      const before = ownBefore.map((l) => `${l.kind}:${l.name}`).join(',');
       const after = layers.map((l) => `${l.kind}:${l.name}`).join(',');
-      if (before !== after) summary.push(`"${name}": layers ${existing.layers.map((l) => l.name).join(', ') || '—'} → ${layers.map((l) => l.name).join(', ') || '—'}`);
+      if (before !== after) summary.push(`"${name}": layers ${ownBefore.map((l) => l.name).join(', ') || '—'} → ${layers.map((l) => l.name).join(', ') || '—'}`);
       else {
         // Compare everything except ids to see whether anything else changed.
         const strip = (x: { layers: Layer[]; tracks: Tracks; material: unknown; uv: unknown; visible: boolean; resolution: number }) =>
           JSON.stringify([x.material, x.uv, x.visible, x.resolution, x.layers.map((l) => [l.name, l.kind, l.visible, l.opacity, l.blend, l.matte ?? null, l.fit, l.assetId ?? null, Object.entries(l.params).sort(), l.span ?? null, l.motion ?? [], l.audio ?? [], Object.entries(l.tracks).sort().map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])])]), Object.fromEntries(Object.entries(x.tracks).map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])]))]);
-        if (strip(existing) !== strip({ layers, tracks: surfTracks, material, uv, visible: typeof ss.visible === 'boolean' ? ss.visible : true, resolution: [256, 512, 1024, 2048].includes(Number(ss.resolution)) ? Number(ss.resolution) : existing.resolution }))
+        if (strip({ ...existing, layers: ownBefore }) !== strip({ layers, tracks: surfTracks, material, uv, visible: typeof ss.visible === 'boolean' ? ss.visible : true, resolution: [256, 512, 1024, 2048].includes(Number(ss.resolution)) ? Number(ss.resolution) : existing.resolution }))
           summary.push(`"${name}": settings updated`);
       }
     }
   }
   for (const s of doc.surfaces) if (!names.has(s.name)) summary.push(`Surface "${s.name}" removed`);
+  // Screen states played on Surfaces, by name, in time order.
+  for (const [surface, given] of pendingPlays) {
+    const plays: StatePlay[] = [];
+    const where = `Surface "${surface.name}"`;
+    for (const [i, g] of given.entries()) {
+      const st = surfaces.find((x) => x.state && x.name.toLowerCase() === String(g?.state ?? '').toLowerCase());
+      if (!st) {
+        const states = surfaces.filter((x) => x.state).map((x) => x.name);
+        warnings.push(`${where}, plays[${i}]: no screen state named "${g?.state}"${states.length ? `${didYouMean(String(g?.state ?? ''), states)}. States: ${states.join(', ')}` : ' (make one: a Surface with "target": "state")'}; skipped.`);
+        continue;
+      }
+      if (st === surface) {
+        warnings.push(`${where} can't play itself; skipped.`);
+        continue;
+      }
+      const play: StatePlay = { state: st.id, at: clampT(g.at) };
+      // "push-left" is short for { type: "push", direction: "left" }.
+      const tr = typeof g.transition === 'string' ? { type: g.transition.split('-')[0], direction: g.transition.split('-')[1] } : g.transition;
+      if (tr && typeof tr === 'object') {
+        const type = tr.type as StateTransitionType;
+        if (!['cut', 'fade', 'slide', 'push'].includes(type)) warnings.push(`${where}, plays[${i}]: transition type "${tr.type}" unknown (cut, fade, slide, push); cut used.`);
+        else if (type !== 'cut') {
+          const dir = ['left', 'right', 'up', 'down'].includes(String(tr.direction)) ? (tr.direction as 'left') : undefined;
+          if (tr.direction !== undefined && !dir) warnings.push(`${where}, plays[${i}]: direction "${tr.direction}" unknown (left, right, up, down); left used.`);
+          play.transition = { type, duration: clamp((tr as { duration?: number }).duration, 0.05, 5, 0.4), ...(dir && type !== 'fade' ? { direction: dir } : {}) };
+        }
+      }
+      plays.push(play);
+    }
+    plays.sort((a, b) => a.at - b.at);
+    if (plays.length) surface.plays = plays;
+    else delete surface.plays;
+    const before = JSON.stringify(doc.surfaces.find((x) => x.id === surface.id)?.plays ?? []);
+    if (before !== JSON.stringify(plays))
+      summary.push(`"${surface.name}" plays ${plays.map((p) => `${surfaces.find((x) => x.id === p.state)!.name} at ${r3(p.at)} s${p.transition ? ` (${p.transition.type}${p.transition.direction ? ` ${p.transition.direction}` : ''})` : ''}`).join(', ') || 'no states'}`);
+  }
   out.surfaces = surfaces;
 
   if (Array.isArray(setup.scenes)) {
@@ -1552,5 +1613,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
   }
 
   if (!summary.length && !errors.length) summary.push('No visible changes.');
+  // Layers that screen states play on Surfaces, rebuilt for the result.
+  if (!errors.length) expandStates(out);
   return { doc: errors.length ? doc : out, errors, warnings, summary };
 }

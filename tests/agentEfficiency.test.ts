@@ -538,3 +538,55 @@ describe('captions', () => {
     expect(r.summary).toContain('Captions removed');
   });
 });
+
+describe('screen states', () => {
+  it('a state is designed once and played on Surfaces over time, with transitions', async () => {
+    const { expandStates, stateAt } = await import('../src/core/states');
+    const d = doc();
+    d.timeline.duration = 10;
+    let r = applyPatch(d, {
+      surfaces: [
+        { name: 'Boot', target: 'state', layers: [{ name: 'Logo', kind: 'label', params: { text: 'Aster' }, motion: [{ type: 'pop-in', duration: 0.3 }] }] },
+        { name: 'Ready', target: 'state', layers: [{ name: 'Bg', kind: 'solid', params: { color: '#102030' } }, { name: 'Hint', kind: 'label', params: { text: 'Ready' }, span: { start: 0.5, end: 2, fadeIn: 0, fadeOut: 0 }, keyframes: { opacity: [{ t: 0, v: 0 }, { t: 1, v: 1 }] } }] },
+        { name: 'Display', target: { mesh: 'Logo' }, layers: [{ name: 'Status bar', kind: 'label', params: { text: '9:41' } }], plays: [{ state: 'Boot', at: 0 }, { state: 'ready', at: 3, transition: 'push-left' }, { state: 'Nope', at: 5 }] },
+      ],
+    });
+    expect(r.errors).toEqual([]);
+    expect(r.warnings.join(' ')).toContain('plays[2]: no screen state named "Nope". States: Boot, Ready');
+    expect(r.summary).toContain('New screen state "Boot" with 1 layer');
+    expect(r.summary.join(' ')).toContain('"Display" plays Boot at 0 s, Ready at 3 s (push left)');
+    const display = r.doc.surfaces.find((s) => s.name === 'Display')!;
+    // States below, own layers on top; copies shifted to the play and given the transition.
+    expect(display.layers.map((l) => [l.name, l.fromState ? 'state' : 'own', l.span && [l.span.start, l.span.end]])).toEqual([
+      ['Logo', 'state', [0, 3.4]],
+      ['Bg', 'state', [3, 10]],
+      ['Hint', 'state', [3.5, 5]],
+      ['Status bar', 'own', null],
+    ]);
+    const [logo, bg, hint] = display.layers;
+    expect(logo.motion!.map((m) => [m.type, m.direction])).toEqual([['pop-in', undefined], ['slide-out', 'left']]);
+    expect(bg.motion!.map((m) => [m.type, m.direction, m.amount])).toEqual([['slide-in', 'left', 100]]);
+    // A layer that starts later in the state isn't moved by the entrance; its keys follow the play.
+    expect(hint.motion).toEqual([]);
+    expect(hint.tracks.opacity.map((k) => k.t)).toEqual([3, 4]);
+    expect(stateAt(r.doc, display, 3.2)!.name).toBe('Ready');
+    // The setup lists only the Surface's own layers and the plays.
+    const out = docToSetup(r.doc).surfaces.find((s) => s.name === 'Display')!;
+    expect(out.layers.map((l) => l.name)).toEqual(['Status bar']);
+    expect(out.plays).toEqual([{ state: 'Boot', at: 0 }, { state: 'Ready', at: 3, transition: { type: 'push', duration: 0.4, direction: 'left' } }]);
+    expect(docToSetup(r.doc).surfaces.find((s) => s.name === 'Boot')!.target).toBe('state');
+    // Editing a state updates every Surface that plays it; a patch without plays keeps them.
+    r = applyPatch(r.doc, { surfaces: { Boot: { layers: { Logo: { params: { text: 'Aster One' } } } } } });
+    expect(r.doc.surfaces.find((s) => s.name === 'Display')!.layers[0].params.text).toBe('Aster One');
+    // The same through a plain document edit (the editor's store runs expandStates after each change).
+    const edited = structuredClone(r.doc);
+    edited.surfaces.find((s) => s.name === 'Boot')!.layers[0].params.text = 'Hello';
+    expandStates(edited);
+    expect(edited.surfaces.find((s) => s.name === 'Display')!.layers[0].params.text).toBe('Hello');
+    // Removing the state stops the play and its layers.
+    r = applyPatch(r.doc, { surfaces: { Boot: null } });
+    expect(r.doc.surfaces.find((s) => s.name === 'Display')!.layers.map((l) => l.name)).toEqual(['Bg', 'Hint', 'Status bar']);
+    // With the first state gone, Ready is first: no transition into it from nothing is needed, but it keeps its own.
+    expect(r.doc.surfaces.find((s) => s.name === 'Display')!.plays!.length).toBe(1);
+  });
+});
