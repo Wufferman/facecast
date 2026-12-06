@@ -42,7 +42,10 @@ export interface SceneObject {
   tracks: Tracks;
   /** A floor, backdrop or stage set: checks don't report it sinking below the floor or overlapping. */
   ground?: boolean;
-  /** Look changes by mesh or material name (mesh names win). */
+  /**
+   * Old projects only: look changes by mesh or material name. Converted to part materials
+   * (`fromFile`) when the project loads; not written any more.
+   */
   materials?: Record<string, MaterialOverride>;
   /** Its own turntable: turns about its vertical axis (its parent's up), on top of its rotation. */
   spin?: ObjectSpin;
@@ -114,8 +117,20 @@ export interface PartMaterial {
   opacity: number;
   /** Library entry it was made from (informational). */
   preset?: string;
+  /**
+   * Keep each part's own material from the file (its textures: a PCB's print, a label) and
+   * change only the values in `changes`; the others stay as the file has them.
+   */
+  fromFile?: boolean;
+  /** With fromFile: the values set here. */
+  changes?: MaterialValueKey[];
+  /** Glow colour (hex) and strength; missing = no glow (or the file's, with fromFile). */
+  emissive?: string;
+  emissiveIntensity?: number;
   tracks: Tracks;
 }
+
+export type MaterialValueKey = 'color' | 'metalness' | 'roughness' | 'clearcoat' | 'transmission' | 'opacity';
 
 export type Axis = 'x' | 'y' | 'z';
 

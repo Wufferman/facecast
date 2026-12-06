@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { fileMaterialNames } from './legacyMaterials';
 import { CoverTest, canvasCoverage, lattice } from './coverage';
 import { buildSurfaceGeometry } from './overlay';
 import { isFontAsset } from '../content/fonts';
@@ -175,6 +176,19 @@ export function targetResolver(engine: Engine): ApplyContext {
       if (out.length) return out;
       const all = [...new Set(engine.meshes.map(fileColor).filter(Boolean))];
       return `no part has the colour ${color} in the file. Colours: ${all.slice(0, 20).join(', ')}${all.length > 20 ? '…' : ''}`;
+    },
+    resolveFileMaterial(name: string, object?: string): MaterialPart[] | string {
+      const want = name.trim().toLowerCase();
+      const obj = object?.trim().toLowerCase();
+      const out: MaterialPart[] = [];
+      engine.meshes.forEach((m, i) => {
+        const ref = engine.meshRefs[i];
+        if (obj && engine.objectName(ref.object).toLowerCase() !== obj) return;
+        if (fileMaterialNames(m).some((n) => n.trim().toLowerCase() === want)) out.push({ object: ref.object, meshKey: ref.meshKey });
+      });
+      if (out.length) return out;
+      const all = [...new Set(engine.meshes.flatMap(fileMaterialNames))];
+      return `no part uses a file material named "${name}". File materials: ${all.slice(0, 30).join(', ') || 'none'}${all.length > 30 ? '…' : ''}`;
     },
     resolveTarget(target: Exclude<SetupTarget, 'existing' | 'screen' | 'state'>): SurfacePart[] | string {
       const wanted = String(target.mesh ?? '').trim().toLowerCase();

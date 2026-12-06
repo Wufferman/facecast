@@ -18,6 +18,7 @@ const ctx: ApplyContext = {
     const out = COLOURS.flatMap((x, i) => (x === c ? [{ meshKey: i }] : []));
     return out.length ? out : `no part has the colour ${c}`;
   },
+  resolveFileMaterial: (n) => (n.toLowerCase() === 'anodised' ? [{ meshKey: 0 }, { meshKey: 1 }] : `no part uses a file material named "${n}"`),
 };
 
 function doc(): Doc {
@@ -29,6 +30,26 @@ function doc(): Doc {
 const setupWith = (d: Doc, materials: unknown): Setup => ({ ...docToSetup(d), materials: materials as Setup['materials'] });
 
 describe('part materials', () => {
+  it('fromFile keeps the file material and changes only the values given; parts by file material name', () => {
+    const r = applySetup(doc(), setupWith(doc(), [
+      { name: 'Glow', fromFile: true, parts: [{ material: 'Anodised' }], emissive: '#ff3300' },
+      { name: 'Tint', fromFile: true, parts: ['anodised'], color: '#112233', roughness: 0.4 },
+    ]), ctx);
+    expect(r.errors).toEqual([]);
+    const [glow, tint] = r.doc.materials!;
+    expect(glow.parts).toEqual([{ meshKey: 0 }, { meshKey: 1 }]);
+    expect(glow.fromFile).toBe(true);
+    expect(glow.emissive).toBe('#ff3300');
+    expect(glow.changes ?? []).toEqual([]);
+    expect(tint.parts).toEqual([{ meshKey: 0 }, { meshKey: 1 }]);
+    expect(tint.changes!.slice().sort()).toEqual(['color', 'roughness']);
+    const back = docToSetup(r.doc).materials!;
+    expect(back[0]).toMatchObject({ name: 'Glow', fromFile: true, emissive: '#ff3300' });
+    expect(back[0]).not.toHaveProperty('metalness');
+    expect(back[1]).toMatchObject({ name: 'Tint', fromFile: true, color: '#112233', roughness: 0.4 });
+    expect(back[1]).not.toHaveProperty('metalness');
+  });
+
   it('old projects get an empty list, partial entries get defaults', () => {
     expect(migrateDoc({}).materials).toEqual([]);
     const m = fillPartMaterial({ id: 'm', name: 'Body', parts: [{ meshKey: 1 }, { meshKey: -1 } as never], metalness: 7 });

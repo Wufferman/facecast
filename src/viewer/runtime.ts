@@ -24,7 +24,7 @@ import { ensureFonts } from '../content/fonts';
 import { audioReader } from '../core/audio';
 import { SoundtrackPlayer, soundtrackSource } from '../audio/player';
 import { clipPoseKey } from '../three/clipPose';
-import { isAnimated, materialAt } from '../core/materials';
+import { isAnimated, materialAt, setValues as valuesSet } from '../core/materials';
 import { RigDriver } from '../three/rigDriver';
 
 function base64ToBuffer(b64: string): ArrayBuffer {
@@ -389,11 +389,13 @@ export async function mount(canvas: HTMLCanvasElement) {
     if (pressEntries.length) press.apply(pressEntries, time);
     for (const { m, mats } of animatedMaterials) {
       const v = materialAt(m, time);
+      // Materials kept from the file change only the values they set.
+      const keys = valuesSet(m);
       for (const mat of mats) {
-        mat.color.set(v.color);
-        mat.metalness = v.metalness;
-        mat.roughness = v.roughness;
-        mat.opacity = v.opacity;
+        if (keys.has('color')) mat.color.set(v.color);
+        if (keys.has('metalness')) mat.metalness = v.metalness;
+        if (keys.has('roughness')) mat.roughness = v.roughness;
+        if (keys.has('opacity')) mat.opacity = v.opacity;
       }
     }
     const rigKey = rigs.active ? rigs.apply(time, false) : '';

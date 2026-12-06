@@ -2,7 +2,7 @@
  * Materials for the model's own parts: a small library of real-world finishes and the
  * defaults and evaluation shared by the editor, the setup format and the players.
  */
-import type { MaterialPart, PartMaterial, Tracks } from '../types';
+import type { MaterialPart, MaterialValueKey, PartMaterial, Tracks } from '../types';
 import { trackOr } from './timeline';
 
 export type MaterialValues = Pick<PartMaterial, 'color' | 'metalness' | 'roughness' | 'clearcoat' | 'transmission' | 'opacity'>;
@@ -86,8 +86,18 @@ export function fillPartMaterial(m: Partial<PartMaterial>): PartMaterial {
     transmission: num(m.transmission, 0, 1, d.transmission),
     opacity: num(m.opacity, 0, 1, d.opacity),
     ...(m.preset ? { preset: m.preset } : {}),
+    ...(m.fromFile ? { fromFile: true, changes: (m.changes ?? []).filter((k) => VALUE_KEYS.includes(k)) } : {}),
+    ...(typeof m.emissive === 'string' ? { emissive: m.emissive, emissiveIntensity: num(m.emissiveIntensity, 0, 20, 1) } : {}),
     tracks: m.tracks ?? {},
   };
+}
+
+export const VALUE_KEYS: MaterialValueKey[] = ['color', 'metalness', 'roughness', 'clearcoat', 'transmission', 'opacity'];
+
+/** The values a material sets: all of them, or with fromFile only its changes (and keyed ones). */
+export function setValues(m: PartMaterial): Set<MaterialValueKey> {
+  if (!m.fromFile) return new Set(VALUE_KEYS);
+  return new Set([...(m.changes ?? []), ...VALUE_KEYS.filter((k) => (m.tracks[k]?.length ?? 0) > 0)]);
 }
 
 /** True when any value of the material is keyframed. */

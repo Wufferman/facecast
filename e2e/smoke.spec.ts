@@ -1983,11 +1983,27 @@ test('screen surfaces and material overrides: captions over the frame in exact c
         return [`#${m.material.color.getHexString('srgb')}`, m.material.roughness];
       });
     const original = await colour();
-    const styled = JSON.parse(text(await mcp.tool('apply_setup', { setup: { objects: { [object]: { materials: { Body: { color: '#1e3a8a', roughness: 0.2 }, Bodyy: { color: '#fff' } } } } } })));
-    expect(styled.adjusted.join('\n')).toContain('no mesh or material named "Bodyy"');
-    expect(await colour()).toEqual(['#1e3a8a', 0.2]);
-    await mcp.tool('apply_setup', { setup: { objects: { [object]: { materials: null } } } });
+    const wrong = text(await mcp.tool('apply_setup', { setup: { materials: { Tint: { fromFile: true, parts: ['Bodyy'], color: '#fff' } } } }));
+    expect(wrong).toContain('Bodyy');
     expect(await colour()).toEqual(original);
+    const fileMetal = await page.evaluate(() => (window as any).__facecast.engine.main.meshes.find((x: any) => x.name === 'Body').material.metalness);
+    await mcp.tool('apply_setup', { setup: { materials: { Tint: { fromFile: true, parts: ['Body'], color: '#1e3a8a', roughness: 0.2 } } } });
+    expect(await colour()).toEqual(['#1e3a8a', 0.2]);
+    // Only the values given change: the rest stays as in the file.
+    expect(await page.evaluate(() => (window as any).__facecast.engine.main.meshes.find((x: any) => x.name === 'Body').material.metalness)).toBe(fileMetal);
+    await mcp.tool('apply_setup', { setup: { materials: { Tint: null } } });
+    expect(await colour()).toEqual(original);
+    // Old projects' look changes on objects become such materials when loaded.
+    await page.evaluate(() => {
+      const f = (window as any).__facecast;
+      const d = structuredClone(f.doc());
+      d.objects[0].materials = { Body: { color: '#00ff00', emissive: '#ff0000' } };
+      f.store.getState().load(d);
+    });
+    await page.waitForFunction(() => (window as any).__facecast.doc().materials.some((m: any) => m.fromFile && m.name === 'Body'));
+    expect(await page.evaluate(() => (window as any).__facecast.doc().objects[0].materials)).toBeUndefined();
+    await expect.poll(colour).toEqual(['#00ff00', original[1]]);
+    expect(await page.evaluate(() => `#${(window as any).__facecast.engine.main.meshes.find((x: any) => x.name === 'Body').material.emissive.getHexString('srgb')}`)).toBe('#ff0000');
 
     // Removing the object keeps the captions.
     await page.evaluate(() => (window as any).__facecast.actions.removeObject((window as any).__facecast.doc().objects[0].id));

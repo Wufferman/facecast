@@ -1,4 +1,5 @@
 import { loadProgress } from './loadProgress';
+import { withoutLegacyMaterials } from './legacyMaterials';
 import { useEffect } from 'react';
 import { Engine, engine } from './engine';
 import { useDoc } from '../state/store';
@@ -24,6 +25,10 @@ export function useEngineSync() {
         if (newSources.length) useUI.getState().set({ loading: `Loading ${newSources.map((o) => o.name).join(', ')}…` });
         try {
           await engine.syncObjects(doc);
+          // Old projects: look changes on objects become part materials, once their models are in.
+          const cur = useDoc.getState().doc;
+          const converted = withoutLegacyMaterials(cur, engine);
+          if (converted !== cur) useDoc.getState().load(converted, { keepHistory: true });
           // New files: frame everything so they are in view.
           if (newSources.length && !engine.exporting) engine.frame();
         } catch (e) {

@@ -9,7 +9,6 @@ import { useUI } from '../state/ui';
 import { usePlayhead } from '../state/playhead';
 import { engine } from '../three/engine';
 import { objectTransformAt } from '../three/sceneObject';
-import { MaterialLooks } from '../three/materialLooks';
 import * as THREE from 'three';
 import type { CameraPose } from '../core/timeline';
 import { uid } from '../core/ids';
@@ -527,11 +526,6 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
       agentPatch = r.patch;
     } else if (!Array.isArray(full.surfaces)) full.surfaces = current.surfaces;
     const r = applySetup(doc, full as never, targetResolver(engine));
-    for (const o of r.doc.objects) {
-      const e = engine.objects.get(o.id);
-      const missing = e?.model ? MaterialLooks.unmatched(e.meshes, o.materials, e.looks) : [];
-      if (missing.length) r.warnings.push(`Object "${o.name}": no mesh or material named ${missing.map((m) => `"${m}"`).join(', ')} (names are in the parts table); those overrides do nothing.`);
-    }
     const applied = !r.errors.length && !p.dry_run;
     let check: string | null = null;
     const aspectOf = (id: string) => Math.round((engine.surfaceVisual(id)?.aspect ?? 0) * 1000) / 1000;

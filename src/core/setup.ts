@@ -4,7 +4,7 @@
  * except geometry and binary assets. Used to hand the setup to an AI agent and
  * apply its answer back.
  */
-import { CAMERA_PATHS } from '../types';
+import { CAMERA_PATHS, type MaterialValueKey } from '../types';
 import type {
   KeyLight,
   StageLight,
@@ -21,7 +21,6 @@ import type {
   EaseName,
   FitMode,
   FrameShape,
-  MaterialOverride,
   Keyframe,
   KeyValue,
   Layer,
@@ -63,7 +62,7 @@ import { MOTION_INFO, MOTION_TYPES } from '../content/motion';
 import { fontAssetOf, fontFamilyValue, isFontAsset } from '../content/fonts';
 import { FONT_OPTIONS } from '../content/typography';
 import { AXES, RIG_MOTIONS, RIG_MOTION_TYPES, axisIndex } from './rigs';
-import { DEFAULT_PART_MATERIAL, MATERIAL_PRESETS, presetById, type MaterialValues } from './materials';
+import { DEFAULT_PART_MATERIAL, MATERIAL_PRESETS, presetById, setValues, type MaterialValues } from './materials';
 
 export const SETUP_FORMAT = 'facecast-setup';
 
@@ -184,8 +183,8 @@ export interface SetupObject {
   visible_range?: [number, number];
   /** A floor, backdrop or stage set (checks ignore it sinking or overlapping). */
   ground?: boolean;
-  /** Mesh or material name → look changes; null removes one (or all). */
-  materials?: Record<string, MaterialOverride | null> | null;
+  /** Not supported any more (use the top-level materials with fromFile); reported if given. */
+  materials?: unknown;
   /** Makes this a group of these objects (created when the name is new): they keep their place and move with it. */
   group?: string[];
   /** Its own turntable; null stops it. */
@@ -200,7 +199,8 @@ export type MaterialTarget =
   | 'existing'
   | string
   | Exclude<SetupTarget, 'existing'>
-  | { color: string; object?: string };
+  | { color: string; object?: string }
+  | { material: string; object?: string };
 
 export interface SetupMaterial {
   name: string;
@@ -213,6 +213,11 @@ export interface SetupMaterial {
   clearcoat?: number;
   transmission?: number;
   opacity?: number;
+  /** Keep each part's own material from the file (its textures) and change only the values given here. */
+  fromFile?: boolean;
+  /** Glow colour (hex, null for none) and strength (default 1). */
+  emissive?: string | null;
+  emissiveIntensity?: number;
   /** Tracks: color, metalness, roughness, opacity. */
   keyframes?: Record<string, SetupKey[]>;
 }
@@ -347,22 +352,23 @@ export function docToSetup(doc: Doc): Setup {
       parent: (doc.objects ?? []).find((p) => p.id === o.parent)?.name ?? null,
       keyframes: keysOut(o.tracks ?? {}),
       ...(o.ground ? { ground: true } : {}),
-      ...(o.materials && Object.keys(o.materials).length ? { materials: structuredClone(o.materials) } : {}),
       ...(o.spin ? { spin: { ...o.spin } } : {}),
       ...(o.source.kind === 'group' ? { group: (doc.objects ?? []).filter((m) => m.parent === o.id).map((m) => m.name) } : {}),
     })),
-    materials: (doc.materials ?? []).map((m) => ({
-      name: m.name,
-      ...(m.preset ? { preset: m.preset } : {}),
-      parts: 'existing' as const,
-      color: m.color,
-      metalness: r3(m.metalness),
-      roughness: r3(m.roughness),
-      clearcoat: r3(m.clearcoat),
-      transmission: r3(m.transmission),
-      opacity: r3(m.opacity),
-      keyframes: keysOut(m.tracks),
-    })),
+    materials: (doc.materials ?? []).map((m) => {
+      // Kept from the file: only the values it changes.
+      const set = setValues(m);
+      const v = { color: m.color, metalness: r3(m.metalness), roughness: r3(m.roughness), clearcoat: r3(m.clearcoat), transmission: r3(m.transmission), opacity: r3(m.opacity) };
+      return {
+        name: m.name,
+        ...(m.preset ? { preset: m.preset } : {}),
+        parts: 'existing' as const,
+        ...(m.fromFile ? { fromFile: true } : {}),
+        ...Object.fromEntries(Object.entries(v).filter(([k]) => set.has(k as MaterialValueKey))),
+        ...(m.emissive ? { emissive: m.emissive, emissiveIntensity: r3(m.emissiveIntensity ?? 1) } : {}),
+        keyframes: keysOut(m.tracks),
+      };
+    }),
     rigs: (doc.rigs ?? []).map((r) => ({
       name: r.name,
       kind: r.kind,
@@ -503,6 +509,8 @@ export function compactSurface(s: Loose): Loose {
 
 /** A setup material without its default values: those of its preset, or of a new material. */
 export function compactMaterial(m: Loose): Loose {
+  // Kept from the file: every value listed is a change, even one equal to a default.
+  if (m.fromFile) return dropDefaults({ ...m, keyframes: compactKeys(m.keyframes) }, { parts: 'existing' });
   const base = presetById(m.preset as string | undefined) ?? DEFAULT_PART_MATERIAL;
   const { color, metalness, roughness, clearcoat, transmission, opacity } = base;
   return dropDefaults({ ...m, keyframes: compactKeys(m.keyframes) }, { parts: 'existing', color, metalness, roughness, clearcoat, transmission, opacity });
@@ -596,7 +604,7 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 - **animation**: \`turntable\`: { \`enabled\`, \`revolutions\` (per timeline, may be negative) }, \`clip\` (glTF clip name or null), \`clipSpeed\`.
 
 **Objects** — the 3D files in the scene (you can move and animate them, not add new ones). Each is scaled to fit a sphere of radius 1 and stands on the floor at its position:
-- \`name\` (existing object), \`position\` [x, y, z] in scene units (1 ≈ the object's radius; y is up, 0 = floor), \`rotation\` [x, y, z] in degrees, \`scale\` (1 = as loaded), \`visible\`, \`parent\` (name of an object to attach to: it then moves, turns and scales with the parent, and its position is relative to the parent), \`keyframes\`: tracks \`px\`, \`py\`, \`pz\`, \`rx\`, \`ry\`, \`rz\`, \`scale\`, \`visible\`. \`visible_range\` [start, end]: shown only then. \`ground\`: true for a floor or backdrop (checks ignore it). \`materials\`: { "<mesh or material name>": { \`color\`, \`roughness\`, \`metalness\`, \`opacity\`, \`emissive\` (hex), \`emissiveIntensity\` } } restyles parts of the file (null restores one). \`spin\`: { \`revolutions\` (−: clockwise), \`start\`, \`end\` (s; default the whole timeline), \`ease\` (linear) } turns just this object (or group) about its vertical axis; null stops it. \`group\`: [object names] makes this object a group of them (a new name creates it at their middle): they keep their place and move, turn and scale with it; their positions become relative to it.
+- \`name\` (existing object), \`position\` [x, y, z] in scene units (1 ≈ the object's radius; y is up, 0 = floor), \`rotation\` [x, y, z] in degrees, \`scale\` (1 = as loaded), \`visible\`, \`parent\` (name of an object to attach to: it then moves, turns and scales with the parent, and its position is relative to the parent), \`keyframes\`: tracks \`px\`, \`py\`, \`pz\`, \`rx\`, \`ry\`, \`rz\`, \`scale\`, \`visible\`. \`visible_range\` [start, end]: shown only then. \`ground\`: true for a floor or backdrop (checks ignore it). To restyle parts of the file (keeping its textures), use the top-level \`materials\` with \`"fromFile": true\`. \`spin\`: { \`revolutions\` (−: clockwise), \`start\`, \`end\` (s; default the whole timeline), \`ease\` (linear) } turns just this object (or group) about its vertical axis; null stops it. \`group\`: [object names] makes this object a group of them (a new name creates it at their middle): they keep their place and move, turn and scale with it; their positions become relative to it.
 - Animate objects together: e.g. a phone sliding onto a charger (\`px\` keys), a lid opening (\`rx\`), a device dropping in (\`py\` from 2 to 0, ease "easeOut"), earbuds attached to their case (\`parent\`). The turntable spins everything; \`spin\` turns one object or group.
 - Inserting one object into another (a card into a slot, a plug into a socket, a watch onto a dock): give the inserted object its final, seated \`position\`/\`rotation\` as the last keys, and start it outside along the insertion axis (e.g. 1–1.5 × its size above for a top slot). For a natural move, add a key where it is lined up just outside the opening (same rotation as seated), hold it ~0.1 s, then push straight in with "easeInOut"; the first key may come from the side, tilted 15–25°. Attaching it to the receiving object (\`parent\`) makes the axes follow that object.
 
@@ -697,8 +705,9 @@ ${MOTION_TYPES.map((t) => `  - \`${t}\` (${MOTION_INFO[t].group.toLowerCase()}):
 
 `;
   const materials = `### Materials
-**Materials** — what the model's own parts are made of (CAD files usually arrive flat grey). Each: \`name\` (unique), \`preset\` (a finish: ${MATERIAL_PRESETS.map((p) => `"${p.id}"`).join(', ')}), then any of \`color\` (hex), \`metalness\` 0–1, \`roughness\` 0–1 (0 = mirror), \`clearcoat\` 0–1 (lacquer), \`transmission\` 0–1 (glass; costs an extra render pass, use only on glass), \`opacity\` 0–1, \`keyframes\` (tracks \`color\`, \`metalness\`, \`roughness\`, \`opacity\`; e.g. a colour change). Fields given override the preset.
-- \`parts\`: a list of mesh names (\`"Body"\`), mesh targets as for Surfaces (\`{ "mesh": "Shell", "facing": "top" }\` covers only those faces), \`{ "color": "#hex" }\` (every part with that colour in the file: the parts table shows it), and \`"existing"\` (what it covers now, to add to it). Leave out to keep. A part in several materials takes the last one. The parts table shows each part's material.
+**Materials** — what the model's own parts are made of (CAD files usually arrive flat grey). Each: \`name\` (unique), \`preset\` (a finish: ${MATERIAL_PRESETS.map((p) => `"${p.id}"`).join(', ')}), then any of \`color\` (hex), \`metalness\` 0–1, \`roughness\` 0–1 (0 = mirror), \`clearcoat\` 0–1 (lacquer), \`transmission\` 0–1 (glass; costs an extra render pass, use only on glass), \`opacity\` 0–1, \`emissive\` (hex glow colour) with \`emissiveIntensity\` (default 1), \`keyframes\` (tracks \`color\`, \`metalness\`, \`roughness\`, \`opacity\`; e.g. a colour change). Fields given override the preset.
+- \`"fromFile": true\`: keep each part's own material from the file (its textures and every value) and change only the fields given here, e.g. \`{ "name": "LED", "fromFile": true, "parts": ["LED"], "emissive": "#ff3300" }\` makes a part glow without losing its look. No preset.
+- \`parts\`: a list of mesh names (\`"Body"\`), mesh targets as for Surfaces (\`{ "mesh": "Shell", "facing": "top" }\` covers only those faces), \`{ "color": "#hex" }\` (every part with that colour in the file: the parts table shows it), \`{ "material": "<file material name>" }\` (every part using that material of the file, its "file material" column; add \`"object"\` to limit it; a plain name that is no mesh is tried as a file material too), and \`"existing"\` (what it covers now, to add to it). Leave out to keep. A part in several materials takes the last one. The parts table shows each part's material.
 - Example: \`"materials": [{ "name": "Body", "preset": "space-grey", "parts": ["Case", "Lid"] }, { "name": "Keys", "preset": "plastic-black", "parts": [{ "color": "#1a1a1a" }] }]\`.
 
 `;
@@ -926,6 +935,8 @@ export interface ApplyContext {
   visibleWindow?(parts: SurfacePart[], uv: UVSettings): [number, number, number, number] | string;
   /** Every mesh whose colour in the 3D file is `color` (hex), optionally in one object. */
   resolveColor?(color: string, object?: string): MaterialPart[] | string;
+  /** Every mesh using the 3D file's material of this name, optionally in one object. */
+  resolveFileMaterial?(name: string, object?: string): MaterialPart[] | string;
   /** Bounds of parts at rest in their object's space (rigs default their pivot and zone to it). */
   measure?(parts: MaterialPart[]): { min: Vec3; max: Vec3 } | null;
 }
@@ -951,37 +962,11 @@ const clamp = (n: unknown, lo: number, hi: number, fallback: number) => {
 /** Validates a setup against the project and builds the resulting document. Never throws. */
 const TOP_FIELDS = ['format', 'version', 'name', 'timeline', 'scene', 'animation', 'objects', 'materials', 'rigs', 'surfaces', 'scenes', 'edits', 'captions', 'camera'] as const;
 const RIG_FIELDS = ['name', 'kind', 'parts', 'object', 'axis', 'pivot', 'zone', 'anchor', 'offset', 'rotation', 'stretch', 'motion', 'keyframes'] as const;
-const MATERIAL_FIELDS = ['name', 'preset', 'parts', 'color', 'metalness', 'roughness', 'clearcoat', 'transmission', 'opacity', 'keyframes'] as const;
+const MATERIAL_FIELDS = ['name', 'preset', 'parts', 'fromFile', 'color', 'metalness', 'roughness', 'clearcoat', 'transmission', 'opacity', 'emissive', 'emissiveIntensity', 'keyframes'] as const;
 const VALUE_FIELDS = ['color', 'metalness', 'roughness', 'clearcoat', 'transmission', 'opacity'] as const;
 const SURFACE_FIELDS = ['name', 'target', 'visible', 'resolution', 'material', 'uv', 'layers', 'keyframes', 'pressDepth', 'plays'] as const;
 const LAYER_FIELDS = ['name', 'kind', 'visible', 'opacity', 'blend', 'fit', 'matte', 'asset', 'params', 'span', 'keyframes', 'motion', 'audio', 'follow', 'followOffset', 'anchor', 'occlude', 'aspects', 'sizePx', 'group', 'gather'] as const;
 const SHAPES: FrameShape[] = ['landscape', 'portrait', 'square'];
-
-const OVERRIDE_FIELDS = ['color', 'roughness', 'metalness', 'opacity', 'emissive', 'emissiveIntensity'] as const;
-
-/** An object's material overrides, checked; undefined when none are left. */
-function materialsIn(where: string, given: SetupObject['materials'], warnings: string[]): Record<string, MaterialOverride> | undefined {
-  if (!given || typeof given !== 'object') return undefined;
-  const out: Record<string, MaterialOverride> = {};
-  for (const [name, v] of Object.entries(given)) {
-    if (!v || typeof v !== 'object') continue;
-    const at = `${where}, material "${name}"`;
-    for (const k of Object.keys(v)) if (!(OVERRIDE_FIELDS as readonly string[]).includes(k)) warnings.push(`${at}: unknown field "${k}" ignored${didYouMean(k, OVERRIDE_FIELDS)}.`);
-    const o: MaterialOverride = {};
-    for (const k of ['color', 'emissive'] as const)
-      if (v[k] !== undefined) {
-        const hex = cssToHex(v[k]);
-        if (hex) o[k] = hex;
-        else warnings.push(`${at}: ${k} ${JSON.stringify(v[k])} is not a colour; skipped.`);
-      }
-    if (v.roughness !== undefined) o.roughness = clamp(v.roughness, 0, 1, 0.5);
-    if (v.metalness !== undefined) o.metalness = clamp(v.metalness, 0, 1, 0);
-    if (v.opacity !== undefined) o.opacity = clamp(v.opacity, 0, 1, 1);
-    if (v.emissiveIntensity !== undefined) o.emissiveIntensity = clamp(v.emissiveIntensity, 0, 20, 1);
-    if (Object.keys(o).length) out[name] = o;
-  }
-  return Object.keys(out).length ? out : undefined;
-}
 
 /** follow / followOffset / aspects of a layer; only screen Surfaces have them. */
 function screenFields(where: string, sl: SetupLayer, screen: boolean, warnings: string[]): Partial<Layer> {
@@ -1217,7 +1202,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       const v3 = (v: unknown, fb: [number, number, number], lo: number, hi: number): [number, number, number] =>
         Array.isArray(v) && v.length === 3 ? [clamp(v[0], lo, hi, fb[0]), clamp(v[1], lo, hi, fb[1]), clamp(v[2], lo, hi, fb[2])] : fb;
       // Keys get new ids on every apply: compare what they do, so only real changes are reported.
-      const state = () => JSON.stringify([o.position, o.rotation, o.scale, o.visible, o.parent, !!o.ground, o.materials ?? null, o.spin ?? null, Object.entries(o.tracks).map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])])]);
+      const state = () => JSON.stringify([o.position, o.rotation, o.scale, o.visible, o.parent, !!o.ground, o.spin ?? null, Object.entries(o.tracks).map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])])]);
       const before = state();
       o.position = v3(so.position, o.position, -100, 100);
       o.rotation = v3(so.rotation, o.rotation, -3600, 3600);
@@ -1269,17 +1254,17 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
           o.spin = { revolutions: clamp(sp.revolutions, -50, 50, o.spin?.revolutions ?? 1), start, end, ...(ease && ease !== 'linear' ? { ease } : {}) };
         }
       }
-      const looks = o.materials;
-      if (so.materials !== undefined) {
-        const m = materialsIn(`Object "${so.name}"`, so.materials, warnings);
-        if (m) o.materials = m;
-        else delete o.materials;
+      // Look changes on objects are part materials now (one way to dress parts).
+      if (so.materials != null && typeof so.materials === 'object') {
+        const example = Object.entries(so.materials as Record<string, Record<string, unknown> | null>)
+          .filter(([, v]) => v && typeof v === 'object')
+          .map(([k, v]) => JSON.stringify({ name: k, fromFile: true, parts: [k], ...v }));
+        warnings.push(`Object "${so.name}": "materials" on an object is not supported any more; nothing changed. Use the top-level "materials" list with "fromFile": true (keeps the file's textures, changes only the values given; parts by mesh or file material name): "materials": [${example.join(', ')}] (in a patch, keyed by name).`);
       }
       if (state() !== before) {
-        const recoloured = JSON.stringify(looks ?? null) !== JSON.stringify(o.materials ?? null);
         const spin = o.spin ? `, spinning ${o.spin.revolutions} turn${Math.abs(o.spin.revolutions) === 1 ? '' : 's'} ${o.spin.start}–${o.spin.end}s` : '';
         const what = (Object.keys(o.tracks).length ? `animated (${Object.keys(o.tracks).join(', ')})` : 'moved') + spin;
-        summary.push(`Object "${o.name}": ${recoloured ? `materials ${o.materials ? Object.keys(o.materials).join(', ') : 'as in the file'}` : what}`);
+        summary.push(`Object "${o.name}": ${what}`);
       }
     }
   }
@@ -1313,6 +1298,14 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
           else if (sm.parts !== undefined) warnings.push(`${where}: "existing" in parts, but the material is new; ignored.`);
           continue;
         }
+        if (t && typeof t === 'object' && 'material' in t) {
+          const res = ctx.resolveFileMaterial ? ctx.resolveFileMaterial(String(t.material), t.object) : 'parts can\'t be picked by file material here';
+          if (typeof res === 'string') {
+            errors.push(`${where}: ${res}.`);
+            failed = true;
+          } else parts.push(...res);
+          continue;
+        }
         if (t && typeof t === 'object' && 'color' in t) {
           const hex = cssToHex(t.color);
           const res = !hex ? `"${t.color}" is not a colour` : ctx.resolveColor ? ctx.resolveColor(hex, t.object) : 'parts can\'t be picked by colour here';
@@ -1331,7 +1324,13 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
         const mt = target as Exclude<SetupTarget, 'existing' | 'screen' | 'state'>;
         const res = ctx.resolveTarget(mt);
         if (typeof res === 'string') {
-          errors.push(`${where}: ${res}`);
+          // A plain name can also be the file's material name (every mesh using it).
+          const byMaterial = typeof t === 'string' && ctx.resolveFileMaterial ? ctx.resolveFileMaterial(t) : null;
+          if (byMaterial && typeof byMaterial !== 'string') {
+            parts.push(...byMaterial);
+            continue;
+          }
+          errors.push(`${where}: ${res}${typeof t === 'string' && ctx.resolveFileMaterial ? ' (nor a material of the file)' : ''}`);
           failed = true;
           continue;
         }
@@ -1339,6 +1338,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
         for (const r of res) parts.push({ ...(r.object ? { object: r.object } : {}), meshKey: r.meshKey, ...(mt.facing ? { triangles: r.triangles } : {}) });
       }
       if (failed) continue;
+      const fromFile = sm.fromFile !== undefined ? sm.fromFile === true : !!existing?.fromFile;
       // The same part twice (e.g. "existing" plus its name) counts once.
       const keys = new Set<string>();
       parts = parts.filter((p) => !keys.has(partKey(p)) && !!keys.add(partKey(p)));
@@ -1379,10 +1379,20 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
         sm.keyframes !== undefined
           ? keysIn(where, sm.keyframes, (track) => (track === 'color' ? { key: 'color', label: 'Colour', type: 'color', default: '#ffffff' } : ['metalness', 'roughness', 'opacity'].includes(track) ? unit(track) : null), ['color', 'metalness', 'roughness', 'opacity'])
           : (existing?.tracks ?? {});
-      const m: PartMaterial = { id: existing?.id ?? uid('m'), name, parts, ...values, ...(preset ? { preset } : {}), tracks };
+      // Kept from the file: the values given are the changes (a preset sets all of its values).
+      const changes = fromFile ? VALUE_FIELDS.filter((k) => sm[k] !== undefined || (presetChanged && fromPreset)) : [];
+      let emissive: string | undefined = sm.emissive === undefined ? existing?.emissive : undefined;
+      if (typeof sm.emissive === 'string') {
+        const hex = cssToHex(sm.emissive);
+        if (hex) emissive = hex;
+        else warnings.push(`${where}: emissive ${JSON.stringify(sm.emissive)} is not a colour; skipped.`);
+      }
+      const emissiveIntensity = emissive ? clamp(sm.emissiveIntensity, 0, 20, existing?.emissiveIntensity ?? 1) : undefined;
+      if (fromFile && !changes.length && !emissive && !Object.keys(tracks).length) warnings.push(`${where} keeps the file's material and changes nothing yet; give the values to change (color, roughness…).`);
+      const m: PartMaterial = { id: existing?.id ?? uid('m'), name, parts, ...values, ...(preset ? { preset } : {}), ...(fromFile ? { fromFile: true, changes } : {}), ...(emissive ? { emissive, emissiveIntensity } : {}), tracks };
       materials.push(m);
       if (!existing) summary.push(`New material "${name}"${preset ? ` (${presetById(preset)!.label})` : ''} on ${parts.length} part${parts.length === 1 ? '' : 's'}`);
-      else if (!sameJson([existing.parts, existing.preset ?? null, ...VALUE_FIELDS.map((k) => existing[k]), plainTracks(existing.tracks)], [m.parts, m.preset ?? null, ...VALUE_FIELDS.map((k) => m[k]), plainTracks(m.tracks)])) summary.push(`Material "${name}" updated`);
+      else if (!sameJson([existing.parts, existing.preset ?? null, ...VALUE_FIELDS.map((k) => existing[k]), plainTracks(existing.tracks), !!existing.fromFile, existing.changes ?? [], existing.emissive ?? null, existing.emissiveIntensity ?? null], [m.parts, m.preset ?? null, ...VALUE_FIELDS.map((k) => m[k]), plainTracks(m.tracks), !!m.fromFile, m.changes ?? [], m.emissive ?? null, m.emissiveIntensity ?? null])) summary.push(`Material "${name}" updated`);
     }
     for (const m of doc.materials ?? []) if (!seen.has(m.name.toLowerCase())) summary.push(`Material "${m.name}" removed`);
     out.materials = materials;

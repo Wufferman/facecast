@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { MaterialLooks } from './materialLooks';
 import type { SceneObject } from '../types';
 import { buildTriangleGraph, type TriangleGraph } from '../core/meshGraph';
 import { trackOr } from '../core/timeline';
@@ -97,8 +96,6 @@ export class ObjectEntry {
   lastClip: string | null | undefined = undefined;
   lastClipTime = NaN;
   loadToken = 0;
-  /** Material overrides (SceneObject.materials). */
-  looks = new MaterialLooks();
 
   constructor(public id: string, name: string) {
     this.root.name = `facecast-object_${name}`;
@@ -108,7 +105,6 @@ export class ObjectEntry {
   }
 
   setModel(object: THREE.Object3D | null, clips: THREE.AnimationClip[], upAxis: 'y' | 'z') {
-    this.looks.restore();
     if (this.model) {
       this.up.remove(this.model);
       disposeObject3D(this.model);
@@ -199,7 +195,6 @@ export class ObjectEntry {
 
   dispose() {
     this.root.parent?.remove(this.root);
-    this.looks.restore();
     if (this.model) disposeObject3D(this.model);
     this.model = null;
     this.meshes = [];

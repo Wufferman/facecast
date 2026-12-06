@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { setGroupSource } from '../content/compositor';
-import type { Doc, ModelSource, Scene, SceneSettings, Surface, SurfacePart, Vec3 } from '../types';
+import { legacyMaterials } from './legacyMaterials';
+import type { Doc, ModelSource, PartMaterial, Scene, SceneSettings, Surface, SurfacePart, Vec3 } from '../types';
 import type { TriangleGraph } from '../core/meshGraph';
 import { evaluateCamera, trackOr, type CameraPose } from '../core/timeline';
 import { cameraRoll, setCameraRoll } from './cameraRoll';
@@ -583,7 +584,19 @@ export class Engine {
 
   /** Puts the project's part materials on the meshes (cheap when nothing changed). */
   syncMaterials(doc: Doc) {
-    if (this.partMaterials.sync(doc.materials, this.modelVersion, (p) => this.meshOf(p), () => this.meshes)) this.invalidate();
+    // Old projects' look changes on objects act as part materials (until the editor converts them).
+    const legacy = legacyMaterials(doc, this);
+    const list = legacy.length ? this.withLegacy(legacy, doc.materials) : doc.materials;
+    if (this.partMaterials.sync(list, this.modelVersion, (p) => this.meshOf(p), () => this.meshes)) this.invalidate();
+  }
+
+  private legacyList: { legacy: PartMaterial[]; own: PartMaterial[] | undefined; list: PartMaterial[] } | null = null;
+  /** One list object while nothing changed (the driver compares by identity). */
+  private withLegacy(legacy: PartMaterial[], own: PartMaterial[] | undefined): PartMaterial[] {
+    const l = this.legacyList;
+    if (l && l.legacy === legacy && l.own === own) return l.list;
+    this.legacyList = { legacy, own, list: [...legacy, ...(own ?? [])] };
+    return this.legacyList.list;
   }
 
   /** Takes the project's rigs (cheap when nothing changed). */
