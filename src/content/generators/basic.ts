@@ -7,7 +7,8 @@
  * - w, h, size, stroke widths: % of the canvas's SHORTER side, so 50×50 is always a square.
  * - rotation in degrees, clockwise.
  */
-import type { GeneratorDef, LayerCache, ParamDef, Params } from '../types';
+import type { FrameInfo, GeneratorDef, LayerCache, ParamDef, Params } from '../types';
+import { deviceToCanvas } from '../types';
 import { bool, num, str } from '../types';
 import { applyCase, textStyle, typeParams } from '../typography';
 import { rgba as rgbaColor } from '../../core/color';
@@ -660,6 +661,14 @@ export const touch: GeneratorDef = {
     { key: 'hold', label: 'Hold (s)', type: 'number', default: 0.15, min: 0.03, max: 10, step: 0.01, animatable: false, hint: 'Longer = long press; with "Swipe to" set, the swipe takes this long' },
     { key: 'toX', label: 'Swipe to X (%)', type: 'number', default: -1, min: -1, max: 150, step: 0.5, animatable: false, hint: '-1 = no swipe' },
     { key: 'toY', label: 'Swipe to Y (%)', type: 'number', default: -1, min: -1, max: 150, step: 0.5, animatable: false },
+    { key: 'swipe', label: 'Swipe', type: 'select', default: 'none', animatable: false, hint: 'As seen on the device, whichever way the canvas is turned on it (instead of Swipe to)', options: [
+      { value: 'none', label: 'No swipe / use Swipe to' },
+      { value: 'left', label: 'Left' },
+      { value: 'right', label: 'Right' },
+      { value: 'up', label: 'Up' },
+      { value: 'down', label: 'Down' },
+    ] },
+    { key: 'distance', label: 'Swipe distance (% of short side)', type: 'number', default: 40, min: 1, max: 200, step: 1, animatable: false },
     { key: 'repeat', label: 'Repeat every (s)', type: 'number', default: 0, min: 0, max: 60, step: 0.1, animatable: false, hint: '0 = once' },
     { key: 'size', label: 'Finger size (% of short side)', type: 'number', default: 12, min: 2, max: 60, step: 0.5 },
     { key: 'color', label: 'Color', type: 'color', default: '#ffffff' },
@@ -667,6 +676,7 @@ export const touch: GeneratorDef = {
       { value: 'both', label: 'Fingertip + ripple' },
       { value: 'finger', label: 'Fingertip only' },
       { value: 'ripple', label: 'Ripple only' },
+      { value: 'hand', label: 'Finger (upright on the device)' },
     ] },
   ],
   key(f, p) {
@@ -687,9 +697,20 @@ export const touch: GeneratorDef = {
     const y0 = (num(p, 'y', 70) / 100) * h;
     const toX = num(p, 'toX', -1);
     const toY = num(p, 'toY', -1);
-    const swipe = toX >= 0 || toY >= 0;
-    const x1 = swipe ? ((toX >= 0 ? toX : num(p, 'x', 50)) / 100) * w : x0;
-    const y1 = swipe ? ((toY >= 0 ? toY : num(p, 'y', 70)) / 100) * h : y0;
+    const dirName = str(p, 'swipe', 'none');
+    const SWIPES: Record<string, [number, number]> = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
+    let x1 = x0;
+    let y1 = y0;
+    if (SWIPES[dirName]) {
+      // A direction on the device, turned into the canvas's own.
+      const [dx, dy] = deviceToCanvas(f.orient, ...SWIPES[dirName]);
+      const d = (num(p, 'distance', 40) / 100) * m;
+      x1 = x0 + dx * d;
+      y1 = y0 + dy * d;
+    } else if (toX >= 0 || toY >= 0) {
+      x1 = ((toX >= 0 ? toX : num(p, 'x', 50)) / 100) * w;
+      y1 = ((toY >= 0 ? toY : num(p, 'y', 70)) / 100) * h;
+    }
     const k = Math.min(1, Math.max(0, tc / hold));
     const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
     const cx = x0 + (x1 - x0) * (tc < 0 ? 0 : e);
@@ -717,6 +738,10 @@ export const touch: GeneratorDef = {
       scale = 1 + 0.3 * q;
     }
     if (alpha <= 0) return;
+    if (style === 'hand') {
+      drawFinger(ctx, cx, cy, r * scale, color, alpha, f.orient, tc >= 0 && tc <= hold);
+      return;
+    }
     ctx.fillStyle = rgbaHex(color, 0.3 * alpha);
     ctx.beginPath();
     ctx.arc(cx, cy, r * scale, 0, Math.PI * 2);
@@ -732,6 +757,51 @@ export const touch: GeneratorDef = {
     }
   },
 };
+
+/**
+ * A fingertip with the finger behind it, pointing up the device the way a right hand reaches
+ * for a phone (from below, slightly from the right), however the canvas is turned on it.
+ */
+function drawFinger(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string, alpha: number, orient: FrameInfo['orient'], pressed: boolean) {
+  const [dx, dy] = deviceToCanvas(orient, 0.28, 0.96);
+  if (pressed) {
+    // Contact under the tip.
+    ctx.fillStyle = rgbaHex(color, 0.35 * alpha);
+    ctx.beginPath();
+    ctx.arc(x, y, r * 1.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.save();
+  ctx.translate(x, y);
+  // Local +y runs from the tip down the finger.
+  ctx.rotate(Math.atan2(dy, dx) - Math.PI / 2);
+  const wTip = r * 1.05;
+  const len = r * 6;
+  ctx.shadowColor = `rgba(0,0,0,${0.35 * alpha})`;
+  ctx.shadowBlur = r * 0.8;
+  ctx.shadowOffsetY = r * 0.25;
+  ctx.fillStyle = rgbaHex(color, 0.92 * alpha);
+  ctx.beginPath();
+  ctx.moveTo(-wTip, 0);
+  ctx.arc(0, 0, wTip, Math.PI, 0);
+  ctx.lineTo(wTip * 1.15, len);
+  ctx.lineTo(-wTip * 1.15, len);
+  ctx.closePath();
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  // The nail, and a knuckle crease.
+  ctx.fillStyle = `rgba(0,0,0,${0.12 * alpha})`;
+  ctx.beginPath();
+  ctx.ellipse(0, wTip * 0.35, wTip * 0.55, wTip * 0.7, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = `rgba(0,0,0,${0.12 * alpha})`;
+  ctx.lineWidth = Math.max(1, r * 0.08);
+  ctx.beginPath();
+  ctx.moveTo(-wTip * 0.7, wTip * 2.4);
+  ctx.quadraticCurveTo(0, wTip * 2.65, wTip * 0.7, wTip * 2.4);
+  ctx.stroke();
+  ctx.restore();
+}
 
 function rgbaHex(hex: string, a: number) {
   return rgbaColor(hex, a);

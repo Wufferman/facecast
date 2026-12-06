@@ -2617,6 +2617,57 @@ test('screen states: designed once, played on a Surface over time with a push, e
   expect(errors).toEqual([]);
 });
 
+test('touch: a swipe and the finger follow the device, whichever way the canvas is turned on it', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+  const r = await page.evaluate(async () => {
+    const api = (window as any).__facecast;
+    const agent = async (m: string, p: Record<string, unknown> = {}) => (await api.agent(m, p)).result;
+    // Centre of the bright finger in the frame, in % (zoomed on the display).
+    const where = async (time: number) => {
+      const res = await agent('render_frame', { time, width: 320, height: 320, format: 'png', zoom: 'Main display' });
+      const img = new Image();
+      img.src = URL.createObjectURL(new Blob([res.image], { type: res.mime }));
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.width;
+      c.height = img.height;
+      const ctx = c.getContext('2d')!;
+      ctx.drawImage(img, 0, 0);
+      const d = ctx.getImageData(0, 0, img.width, img.height).data;
+      let sx = 0;
+      let sy = 0;
+      let n = 0;
+      for (let y = 0; y < img.height; y++)
+        for (let x = 0; x < img.width; x++) {
+          const i = (y * img.width + x) * 4;
+          if (d[i] > 200 && d[i + 1] > 200 && d[i + 2] > 200 && y < img.height * 0.75) {
+            sx += x;
+            sy += y;
+            n++;
+          }
+        }
+      return n ? [Math.round((sx / n / img.width) * 100), Math.round((sy / n / img.height) * 100)] : null;
+    };
+    const out: Record<string, (number[] | null)[]> = {};
+    for (const rot of [0, 90]) {
+      await agent('apply_setup', {
+        setup: { surfaces: { 'Main display': { uv: { rotation: rot }, layers: [{ name: 'Bg', kind: 'solid', params: { color: '#203040' } }, { name: 'Tap', kind: 'touch', params: { x: 40, y: 50, at: 0.2, hold: 1, swipe: 'right', distance: 30, style: 'hand', size: 10 } }] } } },
+      });
+      out[rot] = [await where(0.3), await where(1.1)];
+    }
+    return out;
+  });
+  // Both ways the canvas is turned, the finger moves right on the device and stays at the same height.
+  for (const rot of ['0', '90']) {
+    const [a, b] = r[rot];
+    expect(a).not.toBeNull();
+    expect(b![0] - a![0]).toBeGreaterThan(12);
+    expect(Math.abs(b![1] - a![1])).toBeLessThan(8);
+  }
+  expect(errors).toEqual([]);
+});
+
 test('camera paths: a linear push stays on its line in the engine, and the key editor sets the path', async ({ page }) => {
   const errors = await openApp(page);
   await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);

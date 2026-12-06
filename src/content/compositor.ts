@@ -2,7 +2,7 @@ import type { BlendMode, FitMode, Layer, Surface } from '../types';
 import { evaluateParams, trackOr } from '../core/timeline';
 import { rgba } from '../core/color';
 import { GENERATORS, isGenerator } from './generators';
-import type { LayerCache } from './types';
+import type { CanvasOrient, LayerCache } from './types';
 import type { MediaRegistry } from './media';
 import { evaluateMotion, isIdentity, motionKey, type MotionState } from './motion';
 import type { AudioFrame } from './types';
@@ -230,7 +230,7 @@ export class SurfaceCompositor {
       const params = evaluateParams(layer.params, layer.tracks, t);
       if (paramMods) Object.assign(params, paramMods);
       try {
-        def.draw(target, w, h, { t: localT, duration: localDuration, audio: audioFrame(this.media.audio, t) }, params, this.cache(layer.id));
+        def.draw(target, w, h, { t: localT, duration: localDuration, audio: audioFrame(this.media.audio, t), ...(this.orient ? { orient: this.orient } : {}) }, params, this.cache(layer.id));
       } catch (e) {
         console.warn('Generator failed', layer.kind, e);
       }
@@ -266,8 +266,13 @@ export class SurfaceCompositor {
     target.globalAlpha = 1;
   }
 
+  /** How the Surface being drawn has its canvas turned on its faces (none over the frame). */
+  private orient: CanvasOrient | null = null;
+
   render(surface: Surface, t: number, duration: number, playing: boolean) {
     const { ctx } = this;
+    const uv = surface.uv;
+    this.orient = !surface.screen && uv && (uv.rotation || uv.flipU || uv.flipV) ? { rotation: uv.rotation, flipX: uv.flipU, flipY: uv.flipV } : null;
     const w = this.canvas.width;
     const h = this.canvas.height;
     ctx.globalCompositeOperation = 'source-over';
@@ -342,7 +347,7 @@ export class SurfaceCompositor {
         const def = GENERATORS[layer.kind];
         if (!def.key) return null;
         const params = evaluateParams(layer.params, layer.tracks, t);
-        k = `${JSON.stringify(params)}#${def.key({ t: localT, duration: localDuration }, params, w, h)}`;
+        k = `${JSON.stringify(params)}#${def.key({ t: localT, duration: localDuration, ...(this.orient ? { orient: this.orient } : {}) }, params, w, h)}${this.orient ? `#${this.orient.rotation}${+this.orient.flipX}${+this.orient.flipY}` : ''}`;
       } else {
         const src = this.media.get(layer);
         if (!src) {

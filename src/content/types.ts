@@ -23,6 +23,31 @@ export interface FrameInfo {
   duration: number;
   /** Soundtrack analysis at this moment, when the project has a soundtrack. */
   audio?: AudioFrame;
+  /**
+   * How the canvas is turned on its faces (uv rotation, clockwise as seen, and flips), so
+   * a layer can draw or move things the way they look on the device.
+   */
+  orient?: CanvasOrient;
+}
+
+export interface CanvasOrient {
+  rotation: number;
+  flipX: boolean;
+  flipY: boolean;
+}
+
+/**
+ * A direction as seen on the device (x right, y down) in canvas coordinates. The canvas is
+ * turned clockwise by `rotation` on its faces, so directions turn back by it, then flip.
+ */
+export function deviceToCanvas(o: CanvasOrient | undefined, dx: number, dy: number): [number, number] {
+  if (!o) return [dx, dy];
+  const a = (-o.rotation * Math.PI) / 180;
+  let x = dx * Math.cos(a) - dy * Math.sin(a);
+  let y = dx * Math.sin(a) + dy * Math.cos(a);
+  if (o.flipX) x = -x;
+  if (o.flipY) y = -y;
+  return [x, y];
 }
 
 export interface AudioFrame {

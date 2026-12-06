@@ -590,3 +590,16 @@ describe('screen states', () => {
     expect(r.doc.surfaces.find((s) => s.name === 'Display')!.plays!.length).toBe(1);
   });
 });
+
+describe('touch on a turned canvas', () => {
+  it('maps directions seen on the device into the canvas (turned clockwise, then flipped)', async () => {
+    const { deviceToCanvas } = await import('../src/content/types');
+    const r = (v: [number, number]) => v.map((x) => Math.round(x * 1000) / 1000 + 0);
+    expect(r(deviceToCanvas(undefined, 1, 0))).toEqual([1, 0]);
+    // Turned 90° clockwise, the canvas top is on the device's right: device right = canvas up.
+    expect(r(deviceToCanvas({ rotation: 90, flipX: false, flipY: false }, 1, 0))).toEqual([0, -1]);
+    expect(r(deviceToCanvas({ rotation: 90, flipX: false, flipY: false }, 0, -1))).toEqual([-1, 0]);
+    expect(r(deviceToCanvas({ rotation: 180, flipX: false, flipY: false }, 1, 0))).toEqual([-1, 0]);
+    expect(r(deviceToCanvas({ rotation: 0, flipX: true, flipY: false }, 1, 0))).toEqual([-1, 0]);
+  });
+});
