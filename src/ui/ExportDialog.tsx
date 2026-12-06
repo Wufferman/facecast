@@ -195,6 +195,11 @@ function MovieTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
       downloadBlob(out.blob, `${name}.${format}`);
     }
   };
+  const downloadCaptions = async (f: 'srt' | 'vtt') => {
+    const { toSrt, toVtt, cuesForEdit } = await import('../core/captions');
+    const cues = range.edit && range.pieces ? cuesForEdit(doc.captions!.cues, range.pieces) : doc.captions!.cues;
+    downloadBlob(new Blob([f === 'srt' ? toSrt(cues) : toVtt(cues)], { type: 'text/plain' }), `${slug(doc.name)}${range.edit ? `-${slug(range.edit.name)}` : ''}.${f}`);
+  };
   const go = () => run(`${format.toUpperCase()} export`, frames, (signal, progress) => renderRange(range.start, duration, range.name, signal, progress, range.edit && range.pieces ? { list: range.edit, pieces: range.pieces } : undefined));
   const goEdits = () => {
     const all = range.edits.map((list) => ({ list, pieces: editPieces(doc, list) })).filter((e) => e.pieces.length);
@@ -253,6 +258,16 @@ function MovieTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
         </Field>
       )}
       {range.fields}
+      {(doc.captions?.cues.length ?? 0) > 0 && (
+        <Field label="Subtitles" title="Captions for sound-off viewing: drawn into the video, and/or as a file next to it">
+          <span data-testid="captions-burn"><Toggle value={!!doc.captions?.burnIn} onChange={(v) => useDoc.getState().mutate((d) => void (d.captions && (d.captions.burnIn = v)))} label="Burn in" /></span>
+          {(['srt', 'vtt'] as const).map((f) => (
+            <button key={f} className="btn small" onClick={() => downloadCaptions(f)} data-testid={`captions-${f}`} title={`${doc.captions!.cues.length} cues as ${f === 'srt' ? 'SRT' : 'WebVTT'}${range.edit ? `, timed for “${range.edit.name}”` : ''}`}>
+              .{f}
+            </button>
+          ))}
+        </Field>
+      )}
       <Field label="Transparent">
         <Toggle value={transparent && alphaOk} onChange={setTransparent} label={alphaOk ? 'Alpha channel' : 'Not available for MP4'} />
       </Field>

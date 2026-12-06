@@ -2481,6 +2481,66 @@ test('edit lists: a cut-down plays scenes in a new order at its own size, as a s
   expect(errors).toEqual([]);
 });
 
+test('captions: burned into the picture while a cue shows, exported as SRT / WebVTT, imported from a file', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+  const r = await page.evaluate(async () => {
+    const api = (window as any).__facecast;
+    const agent = async (m: string, p: Record<string, unknown> = {}) => (await api.agent(m, p)).result;
+    const applied = await agent('apply_setup', {
+      setup: {
+        scene: { background: 'solid', color: '#ffffff', toneMapping: 'none' },
+        scenes: [{ name: 'A', start: 0, end: 2 }, { name: 'B', start: 2, end: 4 }],
+        edits: [{ name: 'Swap', cuts: ['B', 'A'] }],
+        captions: { cues: [{ start: 0.5, end: 1.8, text: 'Meet Aster One' }, { start: 2.2, end: 3.6, text: 'Built to last' }], burnIn: true },
+      },
+    });
+    // Darkness of the band where captions sit (bottom centre).
+    const band = async (time: number) => {
+      const res = await agent('render_frame', { time, width: 320, height: 180, format: 'png' });
+      const img = new Image();
+      img.src = URL.createObjectURL(new Blob([res.image], { type: res.mime }));
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.width;
+      c.height = img.height;
+      const ctx = c.getContext('2d')!;
+      ctx.drawImage(img, 0, 0);
+      const d = ctx.getImageData(110, 160, 100, 8).data;
+      let sum = 0;
+      for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
+      return sum / (d.length / 4) / 3;
+    };
+    const during = await band(1);
+    const between = await band(1.9);
+    const inspect = (await agent('inspect', { time: 1 })).message as string;
+    const srt = (await agent('export_captions', { file_name: 'subs.srt' })).data as string;
+    const vtt = (await agent('export_captions', { file_name: 'subs.vtt', edit: 'Swap' })).data as string;
+    // An .srt file replaces the cues.
+    const file = new TextEncoder().encode('1\n00:00:00,500 --> 00:00:02,000\nHello\n');
+    const imported = await agent('import_file', { name: 'new.srt', data: file });
+    return { summary: applied.summary, during, between, inspect, srt, vtt, imported, cues: api.doc().captions.cues };
+  });
+  expect(r.summary).toContain('Captions: 2 cues, burned in');
+  expect(r.during).toBeLessThan(r.between - 20);
+  expect(r.between).toBeGreaterThan(240);
+  expect(r.inspect).toContain('caption: "Meet Aster One"');
+  expect(r.srt).toBe('1\n00:00:00,500 --> 00:00:01,800\nMeet Aster One\n\n2\n00:00:02,200 --> 00:00:03,600\nBuilt to last\n');
+  // In the edit B plays first: its cue comes first.
+  expect(r.vtt).toBe('WEBVTT\n\n00:00:00.200 --> 00:00:01.600\nBuilt to last\n\n00:00:02.500 --> 00:00:03.800\nMeet Aster One\n');
+  expect(r.imported).toMatchObject({ captions: 1, burnIn: true });
+  expect(r.cues).toEqual([{ start: 0.5, end: 2, text: 'Hello' }]);
+
+  // The export dialog: burn in on or off, and the subtitles as a file.
+  await page.getByTestId('export-open').click();
+  await page.getByTestId('captions-burn').locator('label').click();
+  expect(await page.evaluate(() => (window as any).__facecast.doc().captions.burnIn)).toBe(false);
+  const download = page.waitForEvent('download');
+  await page.getByTestId('captions-srt').click();
+  expect((await download).suggestedFilename()).toMatch(/\.srt$/);
+  expect(errors).toEqual([]);
+});
+
 test('camera paths: a linear push stays on its line in the engine, and the key editor sets the path', async ({ page }) => {
   const errors = await openApp(page);
   await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);

@@ -30,6 +30,7 @@ export const BUNDLE_TOOLS: { name: string; description: string }[] = [
   { name: 'export_html', description: 'Export a single-file HTML player' },
   { name: 'export_video', description: 'Render an MP4, WebM or GIF file' },
   { name: 'export_stills', description: 'Write still images, one per scene or per time' },
+  { name: 'export_captions', description: 'Write the subtitles as an SRT or WebVTT file' },
   { name: 'undo', description: 'Undo or redo the last change' },
   { name: 'get_history', description: 'Read the history: who changed what, when' },
   { name: 'revert_change', description: 'Take back one change (keeping later work) or go back to a version' },

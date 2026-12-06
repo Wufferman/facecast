@@ -1727,7 +1727,7 @@ const DEFAULT_TOOLS = [
   },
   {
     "name": "import_file",
-    "description": "Reads a local file and opens it in the editor: 3D models (glb, gltf, obj, stl, step) are added as another object (mode \"replace\" makes it the only model; object, position, rotation, scale, parent, visible place it in the same call), audio becomes the soundtrack, images/video/GIF/Lottie/SVG become a layer (surface + layer: on that Surface, as that layer, or swapping the media of an existing layer of that name; otherwise on the selected surface), fonts are added and their \"font\" value returned, HDR environments are added, .facecast opens the project.",
+    "description": "Reads a local file and opens it in the editor: 3D models (glb, gltf, obj, stl, step) are added as another object (mode \"replace\" makes it the only model; object, position, rotation, scale, parent, visible place it in the same call), audio becomes the soundtrack, images/video/GIF/Lottie/SVG become a layer (surface + layer: on that Surface, as that layer, or swapping the media of an existing layer of that name; otherwise on the selected surface), fonts are added and their \"font\" value returned, .srt / .vtt subtitles become the captions (burned in unless burn_in: false), HDR environments are added, .facecast opens the project.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1777,6 +1777,10 @@ const DEFAULT_TOOLS = [
         },
         "visible": {
           "type": "boolean"
+        },
+        "burn_in": {
+          "type": "boolean",
+          "description": "Subtitles (.srt / .vtt): draw them into the picture (default true)"
         }
       },
       "required": [
@@ -2254,6 +2258,40 @@ const DEFAULT_TOOLS = [
       "writeFiles": {
         "arg": "dir",
         "field": "files"
+      }
+    }
+  },
+  {
+    "name": "export_captions",
+    "description": "Writes the project's subtitles (setup \"captions\") as an SRT or WebVTT file (by the path's extension, .srt or .vtt) for sound-off delivery next to a video. edit: an edit list by name, with the cues moved to where its cuts play. Burned-in captions (captions.burnIn) are drawn into renders and exports instead.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "edit": {
+          "type": "string",
+          "description": "Time the cues for this edit list"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "annotations": {
+      "title": "Export subtitles",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "relay": {
+      "command": "export_captions",
+      "timeout": 30000,
+      "writeFile": {
+        "arg": "path",
+        "field": "data"
       }
     }
   },

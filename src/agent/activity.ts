@@ -48,6 +48,7 @@ const LABELS: Record<string, string> = {
   export_media: 'Exporting',
   export_stills: 'Exporting stills',
   cancel_export: 'Stopping the export',
+  export_captions: 'Exporting subtitles',
   set_playhead: 'Moving the playhead',
   set_object: 'Moving an object',
   add_sample: 'Adding a sample',

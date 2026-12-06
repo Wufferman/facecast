@@ -5,6 +5,7 @@ import { evaluateCamera, trackOr, type CameraPose } from '../core/timeline';
 import { cameraRoll, setCameraRoll } from './cameraRoll';
 import { stageAt, stageKey } from '../core/stage';
 import { ScreenOverlay, locateIn } from './screenOverlay';
+import { captionSurface } from '../core/captions';
 import { MediaRegistry } from '../content/media';
 import { assetResolver, getAssetBlob } from '../state/assets';
 
@@ -126,6 +127,12 @@ export interface MeshRef {
  * Hierarchy: pivot (turntable) → object roots (transform, optionally parented to another
  * object) → normalizer (fit to unit radius, on the floor) → up (axis fix) → model.
  */
+/** Screen Surfaces to draw: the project's, with burned-in captions on top. */
+function withCaptions(doc: Doc): Surface[] {
+  const c = captionSurface(doc);
+  return c ? [...doc.surfaces, c] : doc.surfaces;
+}
+
 export class Engine {
   pivot = new THREE.Group();
   /** Loaded objects by id, in document order. */
@@ -1025,7 +1032,7 @@ export class Engine {
     }
     if (this.gl && this.camera) {
       const size = this.gl.getDrawingBufferSize(this.tmpV2);
-      this.screen.update(doc.surfaces, surfaceT, duration, opts.playing, size.x, size.y, (name, anchor, occlude) => this.locate(doc, name, this.camera, anchor, occlude));
+      this.screen.update(withCaptions(doc), surfaceT, duration, opts.playing, size.x, size.y, (name, anchor, occlude) => this.locate(doc, name, this.camera, anchor, occlude));
     }
     this.stats.visibleSurfaces = visibleCount;
     this.stats.totalSurfaces = doc.surfaces.length;
@@ -1035,7 +1042,7 @@ export class Engine {
 
   async prepareFrame(doc: Doc, t: number) {
     await fontsReady();
-    await Promise.all([...doc.surfaces.map((s: Surface) => this.surfaces.get(s.id)?.visual.prepare(s, t)), this.screen.prepare(doc.surfaces, t)]);
+    await Promise.all([...doc.surfaces.map((s: Surface) => this.surfaces.get(s.id)?.visual.prepare(s, t)), this.screen.prepare(withCaptions(doc), t)]);
   }
 
   render() {

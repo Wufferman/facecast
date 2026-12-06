@@ -213,6 +213,80 @@ export const label: GeneratorDef = {
 };
 
 /**
+ * Subtitle text: wrapped to a width, centred, on an optional box — the look of TV captions.
+ * Burned-in captions use it; it also works as an ordinary layer.
+ */
+export const subtitle: GeneratorDef = {
+  kind: 'subtitle',
+  label: 'Subtitle',
+  category: 'Basic',
+  description: 'Caption text wrapped to a width, centred on a box (sound-off subtitles).',
+  params: [
+    { key: 'text', label: 'Text', type: 'text', default: 'Subtitle' },
+    { key: 'x', label: 'X (% of width)', type: 'number', default: 50, min: -50, max: 150, step: 0.5 },
+    { key: 'y', label: 'Y (% of height)', type: 'number', default: 92, min: -50, max: 150, step: 0.5 },
+    { key: 'anchor', label: 'Y is the', type: 'select', default: 'bottom', options: [
+      { value: 'bottom', label: 'Bottom of the text' },
+      { value: 'top', label: 'Top of the text' },
+      { value: 'middle', label: 'Middle of the text' },
+    ] },
+    { key: 'size', label: 'Size (% of short side)', type: 'number', default: 4.5, min: 0.5, max: 40, step: 0.1 },
+    { key: 'width', label: 'Max width (% of width)', type: 'number', default: 80, min: 10, max: 100, step: 1 },
+    { key: 'color', label: 'Color', type: 'color', default: '#ffffff' },
+    { key: 'background', label: 'Box', type: 'color', default: '#000000' },
+    { key: 'backgroundOpacity', label: 'Box opacity', type: 'number', default: 0.6, min: 0, max: 1, step: 0.05 },
+    ...typeParams({ weight: '600', lineHeight: false }),
+  ],
+  key: () => 0,
+  draw(ctx, w, h, _f, p) {
+    const m = Math.min(w, h);
+    const size = (num(p, 'size', 4.5) / 100) * m;
+    const maxW = (num(p, 'width', 80) / 100) * w;
+    const fill = textStyle(ctx, p, size, { weight: '600' });
+    const text = applyCase(str(p, 'text', ''), str(p, 'case', 'none'));
+    // Wrap each given line at word boundaries.
+    const lines: string[] = [];
+    for (const para of text.split(/\n/)) {
+      let line = '';
+      for (const word of para.split(/\s+/).filter(Boolean)) {
+        const next = line ? `${line} ${word}` : word;
+        if (line && ctx.measureText(next).width > maxW) {
+          lines.push(line);
+          line = word;
+        } else line = next;
+      }
+      lines.push(line);
+    }
+    if (!lines.some((l) => l)) return;
+    const lh = size * 1.3;
+    const padX = size * 0.45;
+    const padY = size * 0.18;
+    const blockH = lines.length * lh;
+    const y = (num(p, 'y', 92) / 100) * h;
+    const anchor = str(p, 'anchor', 'bottom');
+    const top = anchor === 'top' ? y : anchor === 'middle' ? y - blockH / 2 : y - blockH;
+    const x = (num(p, 'x', 50) / 100) * w;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const opacity = num(p, 'backgroundOpacity', 0.6);
+    lines.forEach((l, i) => {
+      if (!l) return;
+      const cy = top + i * lh + lh / 2;
+      if (opacity > 0) {
+        const tw = ctx.measureText(l).width;
+        ctx.save();
+        ctx.shadowColor = 'transparent';
+        ctx.fillStyle = rgbaColor(str(p, 'background', '#000000'), opacity);
+        ctx.fillRect(x - tw / 2 - padX, cy - lh / 2 - padY / 2, tw + 2 * padX, lh + padY);
+        ctx.restore();
+      }
+      ctx.fillStyle = str(p, 'color', '#ffffff');
+      fill(l, x, cy);
+    });
+  },
+};
+
+/**
  * A label with a leader line to a point: dot on the point, a line to the label and a short
  * shelf under its near edge. On a screen Surface with \`follow\` / \`anchor\`, the point tracks a
  * spot on a 3D object as the camera moves.

@@ -127,6 +127,7 @@ export type Tracks = Record<string, Keyframe[]>;
 export type MediaKind = 'image' | 'video' | 'gif' | 'lottie';
 export type GeneratorKind =
   | 'callout'
+  | 'subtitle'
   | 'shape'
   | 'label'
   | 'icon'
@@ -452,6 +453,30 @@ export interface Scene {
   transition?: { duration: number; ease: EaseName };
 }
 
+/** One subtitle: shown from start to end (timeline seconds); \n breaks lines. */
+export interface Cue {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface CaptionStyle {
+  /** Text height, % of the frame's short side (default 4.5). */
+  size?: number;
+  position?: 'bottom' | 'top';
+  color?: string;
+  /** Box behind the text; null = none (default a dark box). */
+  background?: string | null;
+  backgroundOpacity?: number;
+}
+
+export interface Captions {
+  cues: Cue[];
+  /** Drawn into renders and exports (otherwise only exported as a file). */
+  burnIn?: boolean;
+  style?: CaptionStyle;
+}
+
 /** One piece of an edit list: a scene, optionally trimmed, or a range of the timeline. */
 export interface EditCut {
   /** Scene id; `from` / `to` trim it (seconds from the scene's start). */
@@ -494,6 +519,8 @@ export interface Doc {
   scenes: Scene[];
   /** Cut-downs (30 s / 15 s / 6 s …): scenes picked into a new running order, without copies. */
   edits?: EditList[];
+  /** Subtitles for sound-off viewing: burned into renders and/or exported as SRT / WebVTT. */
+  captions?: Captions;
   animation: AnimationSettings;
   scene: SceneSettings;
   assets: AssetMeta[];

@@ -9,6 +9,8 @@ import type {
   KeyLight,
   StageLight,
   CameraPath,
+  CaptionStyle,
+  Cue,
   EditCut,
   EditList,
   FloorSettings,
@@ -46,6 +48,7 @@ import { cssToHex } from './color';
 import { didYouMean } from './suggest';
 import { uid } from './ids';
 import { editLength, editPieces } from './edits';
+import { parseCaptions } from './captions';
 import { MOTION_INFO, MOTION_TYPES } from '../content/motion';
 import { fontAssetOf, fontFamilyValue, isFontAsset } from '../content/fonts';
 import { FONT_OPTIONS } from '../content/typography';
@@ -191,6 +194,8 @@ export interface Setup {
   surfaces: SetupSurface[];
   scenes?: SetupScene[];
   edits?: SetupEdit[];
+  /** Subtitles: cues, or SRT / WebVTT text in "srt"; null removes them. */
+  captions?: { cues?: { start: number; end: number; text: string }[]; srt?: string; burnIn?: boolean; style?: CaptionStyle } | null;
   camera?: SetupCamera;
 }
 
@@ -319,6 +324,15 @@ export function docToSetup(doc: Doc): Setup {
             ...(e.size ? { size: e.size } : {}),
             ...(e.reframe ? { reframe: e.reframe } : {}),
           })),
+        }
+      : {}),
+    ...(doc.captions
+      ? {
+          captions: {
+            cues: doc.captions.cues.map((c) => ({ start: r3(c.start), end: r3(c.end), text: c.text })),
+            ...(doc.captions.burnIn ? { burnIn: true } : {}),
+            ...(doc.captions.style && Object.keys(doc.captions.style).length ? { style: { ...doc.captions.style } } : {}),
+          },
         }
       : {}),
     camera: {
@@ -481,6 +495,8 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 **Scenes** — named timeline sections viewers can switch between with buttons: \`{ "name", "start", "end", "loop" (bool), "next" (name of the scene that follows when loop is false, or null to stop), "transition" }\`. Scenes may overlap; effects inside a scene come from the layer spans/keyframes at those times. Activating a scene plays its own animation from its start, wherever playback was, and blends into it from what is on screen (camera, object placement, surface content and glow): \`"transition": { "duration": 0.6, "ease": "easeInOut" }\` (the default when omitted; duration 0 cuts). Design each scene to stand on its own: a button can start it at any moment.
 
 **Edits** (cut-downs, e.g. 30 s / 15 s / 6 s, without copying anything): \`edits\`: [{ "name", "cuts": ["<scene>" | { "scene", "from", "to" } (trimmed: s from the scene's start) | { "start", "end" } (a timeline range)], "size": [w, h] (e.g. [1080, 1920]), "reframe": "crop" (default: same height of view, sides cut) | "fit" (all of the 16:9 width stays in) }], played back to back. A name like "15s" is checked against the length. render_frame \`edit\` shows each cut; export_video \`edit\` / \`edits\` renders them.
+
+**Captions** (subtitles for sound-off viewing): \`captions\`: { "cues": [{ "start", "end", "text" (\\n breaks a line) }] or "srt": "<SRT or WebVTT text>", "burnIn" (bool: drawn into renders and exports), "style": { "size" (% of the short side, 4.5), "position" ("bottom" | "top"), "color", "background" (box colour, null for none), "backgroundOpacity" } }; null removes them. export_captions writes .srt / .vtt (also timed for an edit list).
 
 **Camera**: \`shots\`: [{ "name", "position": [x, y, z], "target": [x, y, z], "fov" (degrees), "roll" (degrees, + turns the picture clockwise) }] in scene units; \`keys\`: [{ "t", "shot": "<shot name>", "ease", "path", "cut" }] — a key's ease shapes the move away from it, its \`path\` how it travels: "orbit" (default), "linear" (straight dolly), "spline" (smooth curve through the neighbouring shots; middle keys "ease": "linear" flow through). \`"cut": true\` jumps to the key's shot. In a patch, edit keys by time: \`"keys": { "4.5": { "shot": "Close" }, "7": null }\`; shots merge by name. Leave camera as-is unless asked; to just look, give render_frame or inspect a \`camera\`.
 
@@ -779,7 +795,7 @@ const clamp = (n: unknown, lo: number, hi: number, fallback: number) => {
 };
 
 /** Validates a setup against the project and builds the resulting document. Never throws. */
-const TOP_FIELDS = ['format', 'version', 'name', 'timeline', 'scene', 'animation', 'objects', 'surfaces', 'scenes', 'edits', 'camera'] as const;
+const TOP_FIELDS = ['format', 'version', 'name', 'timeline', 'scene', 'animation', 'objects', 'surfaces', 'scenes', 'edits', 'captions', 'camera'] as const;
 const SURFACE_FIELDS = ['name', 'target', 'visible', 'resolution', 'material', 'uv', 'layers', 'keyframes', 'pressDepth'] as const;
 const LAYER_FIELDS = ['name', 'kind', 'visible', 'opacity', 'blend', 'fit', 'matte', 'asset', 'params', 'span', 'keyframes', 'motion', 'audio', 'follow', 'followOffset', 'anchor', 'occlude', 'aspects', 'sizePx'] as const;
 const SHAPES: FrameShape[] = ['landscape', 'portrait', 'square'];
@@ -1446,6 +1462,49 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
     for (const e of doc.edits ?? []) if (!edits.some((x) => x.name === e.name)) summary.push(`Edit "${e.name}" removed`);
     if (edits.length) out.edits = edits;
     else delete out.edits;
+  }
+
+  if (setup.captions === null) {
+    if (doc.captions) summary.push('Captions removed');
+    delete out.captions;
+  } else if (setup.captions && typeof setup.captions === 'object') {
+    const c = setup.captions;
+    unknownFields('captions', c, ['cues', 'srt', 'burnIn', 'style']);
+    let cues: Cue[] = [];
+    if (typeof c.srt === 'string') {
+      cues = parseCaptions(c.srt);
+      if (!cues.length) warnings.push('captions.srt: no cues found (SRT or WebVTT text: "00:00:01,000 --> 00:00:03,500" then the text).');
+    } else if (Array.isArray(c.cues))
+      for (const [i, q] of c.cues.entries()) {
+        const start = Number(q?.start);
+        const end = Number(q?.end);
+        if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || typeof q?.text !== 'string' || !q.text.trim()) {
+          warnings.push(`captions.cues[${i}]: needs start < end (s) and text; skipped.`);
+          continue;
+        }
+        cues.push({ start: clampT(start), end: Math.min(duration, end), text: q.text.trim() });
+      }
+    cues.sort((a, b) => a.start - b.start);
+    for (let i = 1; i < cues.length; i++) if (cues[i].start < cues[i - 1].end - 1e-3) warnings.push(`captions: "${cues[i].text.slice(0, 30)}" starts before "${cues[i - 1].text.slice(0, 30)}" ends; only one shows at a time.`);
+    const late = cues.filter((q) => q.start >= duration);
+    if (late.length) warnings.push(`captions: ${late.length} cue(s) start after the timeline ends (${duration} s).`);
+    const style: CaptionStyle = {};
+    const st = c.style && typeof c.style === 'object' ? c.style : {};
+    unknownFields('captions.style', st, ['size', 'position', 'color', 'background', 'backgroundOpacity']);
+    if (Number.isFinite(st.size)) style.size = clamp(st.size, 1, 20, 4.5);
+    if (st.position === 'top' || st.position === 'bottom') style.position = st.position;
+    const col = (v: unknown) => (typeof v === 'string' ? cssToHex(v) : null);
+    if (st.color !== undefined) col(st.color) ? (style.color = col(st.color)!) : warnings.push('captions.style.color: not a colour; ignored.');
+    if (st.background === null) style.background = null;
+    else if (st.background !== undefined) col(st.background) ? (style.background = col(st.background)!) : warnings.push('captions.style.background: not a colour; ignored.');
+    if (Number.isFinite(st.backgroundOpacity)) style.backgroundOpacity = clamp(st.backgroundOpacity, 0, 1, 0.6);
+    out.captions = { cues, ...(c.burnIn ? { burnIn: true } : {}), ...(Object.keys(style).length ? { style } : {}) };
+    if (JSON.stringify(out.captions) !== JSON.stringify(doc.captions ?? null)) {
+      // Fast talkers: more than ~20 characters per second is hard to read.
+      const fast = cues.filter((q) => q.text.replace(/\s+/g, ' ').length / (q.end - q.start) > 20);
+      if (fast.length) warnings.push(`captions: ${fast.length} cue(s) are on screen too briefly to read (over 20 characters a second), e.g. "${fast[0].text.slice(0, 40)}"; give them more time or fewer words.`);
+      summary.push(`Captions: ${cues.length} cue${cues.length === 1 ? '' : 's'}${c.burnIn ? ', burned in' : ' (not burned in: export them with export_captions, or set burnIn)'}`);
+    }
   }
 
   if (setup.camera) {

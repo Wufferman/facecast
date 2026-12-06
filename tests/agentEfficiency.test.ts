@@ -494,3 +494,47 @@ describe('edit lists', () => {
     expect(editPieces(r.doc, r.doc.edits![0]).map((p) => p.label)).toEqual(['Intro', 'Product', 'Outro']);
   });
 });
+
+describe('captions', () => {
+  it('read SRT and WebVTT, write them back, follow an edit, and are checked in the setup', async () => {
+    const { parseCaptions, toSrt, toVtt, cuesForEdit, captionSurface } = await import('../src/core/captions');
+    const srt = '1\r\n00:00:01,000 --> 00:00:03,500\r\n<i>Meet</i> Aster One\r\n\r\n2\r\n00:00:04,000 --> 00:00:06,000\r\nTwo lines\r\nof text\r\n';
+    const cues = parseCaptions(srt);
+    expect(cues).toEqual([
+      { start: 1, end: 3.5, text: 'Meet Aster One' },
+      { start: 4, end: 6, text: 'Two lines\nof text' },
+    ]);
+    expect(parseCaptions(toVtt(cues))).toEqual(cues);
+    expect(toSrt(cues)).toBe('1\n00:00:01,000 --> 00:00:03,500\nMeet Aster One\n\n2\n00:00:04,000 --> 00:00:06,000\nTwo lines\nof text\n');
+    expect(toVtt(cues).startsWith('WEBVTT\n\n00:00:01.000 --> 00:00:03.500\n')).toBe(true);
+    expect(parseCaptions('WEBVTT\n\n01:02.5 --> 01:04.250 align:center\n<v Ann>Hi')).toEqual([{ start: 62.5, end: 64.25, text: 'Hi' }]);
+    // In an edit that plays 4–6 s first, then 0–3 s: cues move with their pieces, slivers drop.
+    expect(cuesForEdit(cues, [{ label: 'B', start: 4, end: 6 }, { label: 'A', start: 0, end: 3 }])).toEqual([
+      { start: 0, end: 2, text: 'Two lines\nof text' },
+      { start: 3, end: 5, text: 'Meet Aster One' },
+    ]);
+
+    const d = doc();
+    d.timeline.duration = 10;
+    let r = applyPatch(d, { captions: { srt, burnIn: true, style: { position: 'top', background: null } } });
+    expect(r.summary).toContain('Captions: 2 cues, burned in');
+    expect(r.doc.captions!.cues.length).toBe(2);
+    const surface = captionSurface(r.doc)!;
+    expect(surface.screen).toBe(true);
+    expect(surface.layers.map((l) => [l.kind, l.span?.start, l.params.anchor, l.params.backgroundOpacity])).toEqual([
+      ['subtitle', 1, 'top', 0],
+      ['subtitle', 4, 'top', 0],
+    ]);
+    // Patches keep the cues; a fast or overlapping cue is flagged.
+    r = applyPatch(r.doc, { captions: { burnIn: false } });
+    expect(r.doc.captions!.cues.length).toBe(2);
+    expect(captionSurface(r.doc)).toBeNull();
+    r = applyPatch(r.doc, { captions: { cues: [{ start: 0, end: 0.5, text: 'Far too many words for half a second' }, { start: 0.4, end: 2, text: 'Next' }] } });
+    expect(r.warnings.join(' ')).toContain('too briefly to read');
+    expect(r.warnings.join(' ')).toContain('starts before');
+    expect(docToSetup(r.doc).captions).toEqual({ cues: [{ start: 0, end: 0.5, text: 'Far too many words for half a second' }, { start: 0.4, end: 2, text: 'Next' }], style: { position: 'top', background: null } });
+    r = applyPatch(r.doc, { captions: null });
+    expect(r.doc.captions).toBeUndefined();
+    expect(r.summary).toContain('Captions removed');
+  });
+});

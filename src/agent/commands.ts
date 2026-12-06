@@ -846,6 +846,25 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     return { result: { data: data!, format, width: o.width, height: o.height, fps, start: o.pieces[0].start, end: o.pieces[o.pieces.length - 1].end, frames: total, message }, note };
   },
 
+  /** Subtitles as an SRT or WebVTT file, for the whole timeline or as they fall in an edit list. */
+  async export_captions(p) {
+    const doc = useDoc.getState().doc;
+    const cues = doc.captions?.cues ?? [];
+    if (!cues.length) throw new Error('This project has no captions. Add them with apply_setup "captions" (cues or SRT text) or import_file an .srt / .vtt.');
+    const { toSrt, toVtt, cuesForEdit } = await import('../core/captions');
+    const vtt = /\.vtt$/i.test(String(p.file_name ?? '')) || p.format === 'vtt';
+    let list = cues;
+    let where = 'the timeline';
+    if (typeof p.edit === 'string' && p.edit) {
+      const { editPieces, findEdit } = await import('../core/edits');
+      const e = findEdit(doc, p.edit);
+      if (!e) throw new Error(`No edit list named "${p.edit}". Edits: ${(doc.edits ?? []).map((x) => x.name).join(', ') || 'none'}`);
+      list = cuesForEdit(cues, editPieces(doc, e));
+      where = `edit "${e.name}"`;
+    }
+    return { result: { data: vtt ? toVtt(list) : toSrt(list), message: `${list.length} cues, ${vtt ? 'WebVTT' : 'SRT'}, timed for ${where}` }, note: `${list.length} cues` };
+  },
+
   /** Stops the export that is running (a background export_video job). */
   async cancel_export() {
     if (!exporting) return { result: { cancelled: false, message: 'No export is running.' } };
@@ -1007,7 +1026,11 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
       if (id) extra.object = placeObject(id, p);
     } else if (mediaKind && typeof p.surface === 'string') extra.layer = mediaToSurface(file, mediaKind, p.surface, typeof p.layer === 'string' ? p.layer : '');
     else if (isFontFile(name)) extra.font = A.addFont(file);
-    else await A.openFile(file);
+    else if (/\.(srt|vtt)$/i.test(name)) {
+      extra.captions = await A.setCaptionsFile(file, typeof p.burn_in === 'boolean' ? p.burn_in : undefined);
+      if (!extra.captions) throw new Error(`No subtitles found in ${name} (SRT or WebVTT).`);
+      extra.burnIn = !!useDoc.getState().doc.captions?.burnIn;
+    } else await A.openFile(file);
     await objectsLoaded(120_000);
     const doc = useDoc.getState().doc;
     if (typeof extra.font === 'string') extra.use = `"font": ${JSON.stringify(extra.font)} on text, label or UI mock layers`;

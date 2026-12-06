@@ -640,6 +640,8 @@ export function inspectMoment(doc: Doc, t: number, opts: InspectOptions): Moment
       lines.push({ key: `X:${boxes[i].name}:${boxes[j].name}`, head: `boxes of ${q(boxes[i].name)} and ${q(boxes[j].name)} overlap`, fields: [['share', `${pct(share)}% of the smaller`]] });
     }
 
+  const cue = doc.captions?.burnIn ? doc.captions.cues.find((c) => t >= c.start && t < c.end) : null;
+  if (cue) lines.push({ key: 'cc', head: 'caption', fields: [['text', q(cue.text.replace(/\n/g, ' / '))]] });
   const bg = backgroundReport(doc, cam, opts.aspect, hidden);
   if (bg.line) lines.push(bg.line);
   warnings.push(...bg.warnings);

@@ -223,10 +223,29 @@ export async function openFile(file: File) {
   }
   if (/\.(hdr|exr)$/i.test(name)) return setHdri(file);
   if (isFontFile(name)) return void addFont(file);
+  if (/\.(srt|vtt)$/i.test(name)) return void (await setCaptionsFile(file));
   if (isAudioFile(name)) return setSoundtrack(file);
   const kind = mediaKindFromName(name);
   if (kind) return addMediaLayer(file, kind);
   toast(`Unsupported file: ${name}`, 'error');
+}
+
+/**
+ * Subtitles from an SRT or WebVTT file: replace the project's cues, burned in unless the
+ * project already chose otherwise. Returns how many cues were read.
+ */
+export async function setCaptionsFile(file: Blob, burnIn?: boolean): Promise<number> {
+  const { parseCaptions } = await import('./core/captions');
+  const cues = parseCaptions(await file.text());
+  if (!cues.length) {
+    toast('No subtitles found in that file (SRT or WebVTT).', 'error');
+    return 0;
+  }
+  useDoc.getState().mutate((d) => {
+    d.captions = { ...(d.captions ?? {}), cues, burnIn: burnIn ?? d.captions?.burnIn ?? true };
+  });
+  toast(`${cues.length} subtitles loaded${useDoc.getState().doc.captions?.burnIn ? ', shown in the picture' : ''}.`, 'success');
+  return cues.length;
 }
 
 /**
