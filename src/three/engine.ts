@@ -312,11 +312,12 @@ export class Engine {
 
   static sourceId(source: ModelSource | null): string {
     if (!source) return 'none';
-    return source.kind === 'sample' ? `sample:${source.id}` : `file:${source.assetId}`;
+    return source.kind === 'sample' ? `sample:${source.id}` : source.kind === 'group' ? 'group' : `file:${source.assetId}`;
   }
 
   private async loadObject(source: ModelSource): Promise<{ object: THREE.Object3D; clips: THREE.AnimationClip[] }> {
     if (source.kind === 'sample') return { object: createSample(source.id), clips: [] };
+    if (source.kind === 'group') return { object: new THREE.Group(), clips: [] };
     const blob = this.assets.blob(source.assetId);
     if (!blob) throw new Error(`Model data missing for ${source.name}`);
     const loaded = await loadModel(await blob.arrayBuffer(), source.format);

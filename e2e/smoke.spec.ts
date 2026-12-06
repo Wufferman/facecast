@@ -2130,3 +2130,69 @@ test('layers across projects: read another project, copy a surface with its medi
     await mcp.stop();
   }
 });
+
+test('groups and exploded views: objects grouped in place, moved as one, exploded along an axis', async ({ page, baseURL }) => {
+  const errors = await openApp(page);
+  const mcp = startMcp(baseURL!, undefined, undefined, 47632);
+  const text = (r: any) => r.content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n');
+  try {
+    await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    const link = /(http\S+#agent=\d+:\S+)/.exec((await mcp.tool('open_editor', { launch: false, wait_seconds: 0.2 })).content[0].text)![1];
+    await page.goto(link);
+    await expect(page.getByTestId('agent-open')).toContainText('Agent connected');
+    await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+    await page.evaluate(() => (window as any).__facecast.actions.addSampleObject('dock'));
+    await page.waitForFunction(() => (window as any).__facecast.engine.objects.size === 2 && [...(window as any).__facecast.engine.objects.values()].every((e: any) => e.model));
+    const names: string[] = await page.evaluate(() => (window as any).__facecast.doc().objects.map((o: any) => o.name));
+    const world = () =>
+      page.evaluate(async () => {
+        const f = (window as any).__facecast;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return Object.fromEntries(
+          f.doc().objects.map((o: any) => {
+            const root = f.engine.objects.get(o.id).root;
+            root.updateWorldMatrix(true, false);
+            const p = root.getWorldPosition(root.position.clone());
+            return [o.name, [p.x, p.y, p.z].map((v: number) => Math.round(v * 1000) / 1000)];
+          }),
+        );
+      });
+    await mcp.tool('set_playhead', { time: 0 });
+    const before = await world();
+
+    const grouped = JSON.parse(text(await mcp.tool('apply_setup', { setup: { objects: { Kit: { group: names } } } })));
+    expect(grouped.summary).toContain('New group "Kit"');
+    await page.waitForFunction(() => (window as any).__facecast.engine.objects.size === 3);
+    const after = await world();
+    for (const n of names) expect(after[n]).toEqual(before[n]);
+    expect(text(await mcp.tool('inspect'))).toMatch(new RegExp(`group "Kit" of "${names[0]}", "${names[1]}"`));
+
+    // The group moves everything.
+    await mcp.tool('apply_setup', { setup: { objects: { Kit: { position: [after.Kit[0] + 1, 0, after.Kit[2]] } } } });
+    const moved = await world();
+    for (const n of names) expect(moved[n][0]).toBeCloseTo(before[n][0] + 1, 3);
+
+    // Exploded upwards, one after the other: at the end both are higher, the top one most.
+    const ex = JSON.parse(text(await mcp.tool('animate_explode', { group: 'Kit', axis: 'up', distance: 0.4, start: 0, duration: 1, stagger: 0.5, overshoot: true })));
+    expect(ex.ease).toBe('backOut');
+    expect(ex.exploded).toHaveLength(2);
+    await mcp.tool('set_playhead', { time: 1.5 });
+    const open = await world();
+    const lift = names.map((n) => open[n][1] - moved[n][1]).sort();
+    expect(lift[0]).toBeCloseTo(0.4, 2);
+    expect(lift[1]).toBeCloseTo(0.8, 2);
+
+    // Saved and opened again, the group is still there.
+    const reopened = await page.evaluate(async () => {
+      const f = (window as any).__facecast;
+      await f.loadBytes(await f.saveBytes());
+      const d = f.doc();
+      const kit = d.objects.find((o: any) => o.name === 'Kit');
+      return { kind: kit?.source.kind, members: d.objects.filter((o: any) => o.parent === kit?.id).length };
+    });
+    expect(reopened).toEqual({ kind: 'group', members: 2 });
+    expect(errors).toEqual([]);
+  } finally {
+    await mcp.stop();
+  }
+});

@@ -784,6 +784,46 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     return { result: { object: o.name, start, end: start + duration, duration: useDoc.getState().doc.timeline.duration }, note: o.name };
   },
 
+  async animate_explode(p) {
+    const { explodeAxis, explodeDistances } = await import('../core/explode');
+    const { EASES } = await import('../core/easing');
+    const doc = useDoc.getState().doc;
+    let objs = Array.isArray(p.objects) ? p.objects.map((x) => objectByName(x)) : [];
+    const fromGroup = typeof p.group === 'string';
+    if (fromGroup) {
+      const g = objectByName(p.group);
+      objs = doc.objects.filter((o) => o.parent === g.id);
+      if (!objs.length) throw new Error(`"${g.name}" has no objects in it.`);
+    }
+    if (!objs.length) throw new Error('Give objects (names) or group.');
+    const axis = explodeAxis(p.axis ?? 'up');
+    if (!axis) throw new Error(`Unknown axis ${JSON.stringify(p.axis)}: use "x", "-z", "up", "front", "left"… or [x, y, z].`);
+    const start = Math.max(0, n(p.start, 0));
+    const duration = Math.max(0.05, n(p.duration, 1));
+    const mode = p.mode === 'assemble' ? 'assemble' : 'explode';
+    // Along the axis: the part furthest that way moves furthest.
+    if (p.order === 'axis' || (fromGroup && p.order !== 'given')) {
+      const at = (o: (typeof objs)[number]) => objectTransformAt(o, start).position.reduce((a, v, i) => a + v * axis[i], 0);
+      objs = [...objs].sort((a, b) => at(a) - at(b));
+    }
+    const dist = Array.isArray(p.distances) ? (p.distances as number[]) : n(p.distance, 0.3);
+    const distances = explodeDistances(objs.length, dist, p.spread === 'center' ? 'center' : 'line');
+    const ease = typeof p.ease === 'string' && (EASES as readonly string[]).includes(p.ease) ? (p.ease as never) : p.overshoot ? ('backOut' as never) : ('easeInOut' as never);
+    const moves = A.animateExplode(
+      objs.map((o) => o.id),
+      { axis, distances, start, duration, stagger: n(p.stagger, 0), mode, ease },
+    );
+    const r2 = (v: number) => Math.round(v * 100) / 100;
+    return {
+      result: {
+        [mode === 'explode' ? 'exploded' : 'assembled']: objs.map((o, i) => `${o.name} ${r2(moves[i].t0)}–${r2(moves[i].t1)} s, ${r2(distances[i])} along [${axis.map(r2).join(', ')}]`),
+        ease,
+        timeline: useDoc.getState().doc.timeline.duration,
+      },
+      note: `${objs.length} objects`,
+    };
+  },
+
   async camera_move(p) {
     const start = Math.max(0, n(p.start, 0));
     await seek(start);
@@ -1105,7 +1145,7 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
 };
 
 /** Commands that change the project or the view: the viewport holds still while they work. */
-const MUTATING = new Set(['apply_setup', 'set_object', 'add_sample', 'animate_insertion', 'camera_move', 'import_file', 'undo', 'revert_change']);
+const MUTATING = new Set(['apply_setup', 'set_object', 'add_sample', 'animate_insertion', 'animate_explode', 'camera_move', 'import_file', 'copy_surface', 'transform_layers', 'undo', 'revert_change']);
 
 export async function runAgentCommand(method: string, params: Params, progress?: Progress): Promise<Out> {
   const h = handlers[method];

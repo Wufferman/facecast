@@ -53,6 +53,7 @@ const LABELS: Record<string, string> = {
   animate_insertion: 'Animating an object',
   camera_move: 'Adding a camera move',
   import_file: 'Opening a file',
+  animate_explode: 'Animating an exploded view',
   read_project: 'Reading another project',
   copy_surface: 'Copying layers from another project',
   transform_layers: 'Moving layers',

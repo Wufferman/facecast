@@ -283,3 +283,61 @@ describe('canvas window', () => {
     expect(bad.warnings.join('\n')).toMatch(/uv.window needs/);
   });
 });
+
+describe('groups', () => {
+  const three = () => {
+    const d = doc();
+    const add = (id: string, name: string, x: number, z: number) =>
+      d.objects.push({ id, name, source: { kind: 'sample', id: 'watch' }, position: [x, 0, z], rotation: [0, 0, 0], scale: 1, parent: null, visible: true, upAxis: 'y', tracks: {} });
+    add('a', 'Tip', 2, 0);
+    add('b', 'Body', 4, 2);
+    d.objects[2].tracks = { px: [{ id: 'k', t: 1, v: 6, ease: 'easeInOut' }] };
+    return d;
+  };
+
+  it('a new group sits at the middle of its members, which keep their place', () => {
+    const r = applyPatch(three(), { objects: { Probe: { group: ['Tip', 'Body'] } } });
+    expect(r.errors).toEqual([]);
+    const g = r.doc.objects.find((o) => o.name === 'Probe')!;
+    expect(g.source.kind).toBe('group');
+    expect(g.position).toEqual([3, 0, 1]);
+    const tip = r.doc.objects.find((o) => o.name === 'Tip')!;
+    const body = r.doc.objects.find((o) => o.name === 'Body')!;
+    expect([tip.parent, body.parent]).toEqual([g.id, g.id]);
+    expect(tip.position).toEqual([-1, 0, -1]);
+    expect(body.tracks.px[0].v).toBe(3);
+    expect(r.summary).toContain('New group "Probe"');
+    expect(docToSetup(r.doc).objects!.find((o) => o.name === 'Probe')!.group).toEqual(['Tip', 'Body']);
+    // Applying the setup it reads back changes nothing.
+    expect(applySetup(r.doc, docToSetup(r.doc), ctx).summary).toEqual(['No visible changes.']);
+  });
+
+  it('members leave in place when the list drops them; a file is never made a group', () => {
+    const r = applyPatch(three(), { objects: { Probe: { group: ['Tip', 'Body'] } } });
+    const out = applyPatch(r.doc, { objects: { Probe: { group: ['Tip'] } } });
+    const body = out.doc.objects.find((o) => o.name === 'Body')!;
+    expect(body.parent).toBeNull();
+    expect(body.position).toEqual([4, 0, 2]);
+    expect(out.summary).toContain('Group "Probe": − Body');
+    const bad = applyPatch(three(), { objects: { Tip: { group: ['Body'] } } });
+    expect(bad.warnings[0]).toMatch(/is a 3D file, not a group/);
+  });
+});
+
+describe('explode', () => {
+  it('plans staggered moves along an axis, out or back in', async () => {
+    const { explodeAxis, explodeDistances, explodeMoves } = await import('../src/core/explode');
+    expect(explodeAxis('-x')).toEqual([-1, 0, 0]);
+    expect(explodeAxis('front')).toEqual([0, 0, 1]);
+    expect(explodeAxis([0, 3, 4])).toEqual([0, 0.6, 0.8]);
+    expect(explodeAxis('sideways')).toBeNull();
+    expect(explodeDistances(3, 0.2)).toEqual([0.2, 0.4, 0.6000000000000001]);
+    expect(explodeDistances(3, 0.2, 'center')).toEqual([-0.2, 0, 0.2]);
+    expect(explodeDistances(3, [0.1, 0.5])).toEqual([0.1, 0.5, 0.5]);
+    const m = explodeMoves([[0, 0, 0], [0, 1, 0]], { axis: [0, 1, 0], distances: [0.5, 1], start: 1, duration: 2, stagger: 0.25, mode: 'assemble' });
+    expect(m).toEqual([
+      { t0: 1, t1: 3, from: [0, 0.5, 0], to: [0, 0, 0] },
+      { t0: 1.25, t1: 3.25, from: [0, 2, 0], to: [0, 1, 0] },
+    ]);
+  });
+});

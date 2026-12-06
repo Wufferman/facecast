@@ -8,7 +8,9 @@ export type ModelFormat = 'glb' | 'gltf' | 'obj' | 'stl' | 'step';
 
 export type ModelSource =
   | { kind: 'sample'; id: SampleId }
-  | { kind: 'file'; assetId: string; name: string; format: ModelFormat };
+  | { kind: 'file'; assetId: string; name: string; format: ModelFormat }
+  /** No file: an empty object that other objects hang under, moved and keyed as one. */
+  | { kind: 'group'; name: string };
 
 /**
  * Triangles of one mesh. meshKey is the mesh's index in depth-first traversal order

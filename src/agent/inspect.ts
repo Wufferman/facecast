@@ -500,7 +500,9 @@ export function inspectMoment(doc: Doc, t: number, opts: InspectOptions): Moment
   const hidden = engine.hiddenMeshes;
   for (const o of doc.objects) {
     const e = engine.objects.get(o.id);
-    const line: Line = { key: `O:${o.id}`, head: `object ${q(o.name)}`, fields: [] };
+    const group = o.source.kind === 'group';
+    const members = group ? doc.objects.filter((m) => m.parent === o.id).map((m) => q(m.name)) : [];
+    const line: Line = { key: `O:${o.id}`, head: group ? `group ${q(o.name)} of ${members.join(', ') || 'nothing'}` : `object ${q(o.name)}`, fields: [] };
     lines.push(line);
     if (!e?.model) {
       line.fields.push(['state', 'not loaded']);
@@ -510,10 +512,11 @@ export function inspectMoment(doc: Doc, t: number, opts: InspectOptions): Moment
       line.fields.push(['state', 'hidden']);
       continue;
     }
-    const { rect, world, behind } = objectExtent(e.model, cam, hidden);
+    // A group's extent is its members'.
+    const { rect, world, behind } = objectExtent(group ? e.root : e.model, cam, hidden);
     if (world.isEmpty()) continue;
-    // Floors and backdrops sit below and around everything on purpose.
-    if (!o.ground) boxes.push({ name: o.name, box: world });
+    // Floors and backdrops sit below and around everything on purpose; a group overlaps its members.
+    if (!o.ground && !group) boxes.push({ name: o.name, box: world });
     const area = rect.empty ? 0 : rect.visibleArea();
     if (!area) line.fields.push(['frame', 'out of frame']);
     else {

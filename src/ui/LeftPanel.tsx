@@ -232,7 +232,9 @@ function ObjectsSection() {
             </Field>
           )}
           <div className="muted small ellipsis" style={{ marginBottom: 4 }}>
-            {selected.source.kind === 'sample' ? `Sample: ${selected.source.id}` : selected.source.name} · {engine.objects.get(selected.id)?.meshes.length ?? 0} meshes
+            {selected.source.kind === 'group'
+              ? `Group of ${objects.filter((o) => o.parent === selected.id).length} objects: they move, turn and scale with it`
+              : `${selected.source.kind === 'sample' ? `Sample: ${selected.source.id}` : selected.source.name} · ${engine.objects.get(selected.id)?.meshes.length ?? 0} meshes`}
           </div>
           {objects.length > 1 && (
             <>

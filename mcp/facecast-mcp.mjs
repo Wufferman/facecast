@@ -1517,6 +1517,101 @@ const DEFAULT_TOOLS = [
     }
   },
   {
+    "name": "animate_explode",
+    "description": "Keys several objects apart along an axis (explode) or together (assemble), one after another: an exploded view in one call. Each part's assembled place is where it is at that moment; keys inside its move are replaced. With group, its members ordered along the axis (the furthest moves furthest). Positions are in each object's parent space.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "objects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Object names, in move order."
+        },
+        "group": {
+          "type": "string",
+          "description": "Or a group: all its objects."
+        },
+        "axis": {
+          "description": "\"x\", \"-z\", \"up\", \"front\", \"left\"… or [x, y, z] (default up).",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            }
+          ]
+        },
+        "distance": {
+          "type": "number",
+          "description": "Step between parts (scene units, default 0.3): d, 2d, 3d… or, with spread \"center\", around the middle part."
+        },
+        "distances": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "Or one distance per part."
+        },
+        "spread": {
+          "type": "string",
+          "enum": [
+            "line",
+            "center"
+          ]
+        },
+        "order": {
+          "type": "string",
+          "enum": [
+            "given",
+            "axis"
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "explode",
+            "assemble"
+          ]
+        },
+        "start": {
+          "type": "number"
+        },
+        "duration": {
+          "type": "number",
+          "description": "Seconds per part (default 1)."
+        },
+        "stagger": {
+          "type": "number",
+          "description": "Seconds between part starts (default 0)."
+        },
+        "ease": {
+          "type": "string",
+          "description": "Any ease name (default easeInOut)."
+        },
+        "overshoot": {
+          "type": "boolean",
+          "description": "Settle with a little overshoot (ease backOut)."
+        }
+      }
+    },
+    "annotations": {
+      "title": "Explode or assemble objects",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "relay": {
+      "command": "animate_explode"
+    }
+  },
+  {
     "name": "camera_move",
     "description": "Films a camera move as camera keys from start to start+duration, starting from the camera view at `start` (or from `from`). Kinds: orbit, push, pull, crane-up, crane-down, truck, reveal, close-up, follow, hold. focus: an object name, \"all\" (frame everything, tracking movement) or omitted. With clip, the range becomes a named scene (clip) viewers can play.",
     "inputSchema": {

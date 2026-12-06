@@ -20,6 +20,7 @@ export const BUNDLE_TOOLS: { name: string; description: string }[] = [
   { name: 'set_object', description: 'Place or keyframe a 3D object' },
   { name: 'add_sample', description: 'Add a built-in sample model' },
   { name: 'animate_insertion', description: 'Animate an object into or out of another' },
+  { name: 'animate_explode', description: 'Explode or assemble several objects along an axis, with a stagger' },
   { name: 'camera_move', description: 'Film a camera move, optionally as a clip' },
   { name: 'import_file', description: 'Open a model, audio, image or font file from disk' },
   { name: 'read_project', description: 'Read another .facecast file (setup, objects, assets) without opening it' },

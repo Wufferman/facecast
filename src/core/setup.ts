@@ -141,6 +141,8 @@ export interface SetupObject {
   ground?: boolean;
   /** Mesh or material name → look changes; null removes one (or all). */
   materials?: Record<string, MaterialOverride | null> | null;
+  /** Makes this a group of these objects (created when the name is new): they keep their place and move with it. */
+  group?: string[];
 }
 
 export interface SetupCamera {
@@ -235,6 +237,7 @@ export function docToSetup(doc: Doc): Setup {
       keyframes: keysOut(o.tracks ?? {}),
       ...(o.ground ? { ground: true } : {}),
       ...(o.materials && Object.keys(o.materials).length ? { materials: structuredClone(o.materials) } : {}),
+      ...(o.source.kind === 'group' ? { group: (doc.objects ?? []).filter((m) => m.parent === o.id).map((m) => m.name) } : {}),
     })),
     surfaces: doc.surfaces.map((s) => ({
       name: s.name,
@@ -402,7 +405,7 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 - **animation**: \`turntable\`: { \`enabled\`, \`revolutions\` (per timeline, may be negative) }, \`clip\` (glTF clip name or null), \`clipSpeed\`.
 
 **Objects** — the 3D files in the scene (you can move and animate them, not add new ones). Each is scaled to fit a sphere of radius 1 and stands on the floor at its position:
-- \`name\` (existing object), \`position\` [x, y, z] in scene units (1 ≈ the object's radius; y is up, 0 = floor), \`rotation\` [x, y, z] in degrees, \`scale\` (1 = as loaded), \`visible\`, \`parent\` (name of an object to attach to: it then moves, turns and scales with the parent, and its position is relative to the parent), \`keyframes\`: tracks \`px\`, \`py\`, \`pz\`, \`rx\`, \`ry\`, \`rz\`, \`scale\`, \`visible\`. \`visible_range\` [start, end]: shown only then. \`ground\`: true for a floor or backdrop (checks ignore it). \`materials\`: { "<mesh or material name>": { \`color\`, \`roughness\`, \`metalness\`, \`opacity\`, \`emissive\` (hex), \`emissiveIntensity\` } } restyles parts of the file (null restores one).
+- \`name\` (existing object), \`position\` [x, y, z] in scene units (1 ≈ the object's radius; y is up, 0 = floor), \`rotation\` [x, y, z] in degrees, \`scale\` (1 = as loaded), \`visible\`, \`parent\` (name of an object to attach to: it then moves, turns and scales with the parent, and its position is relative to the parent), \`keyframes\`: tracks \`px\`, \`py\`, \`pz\`, \`rx\`, \`ry\`, \`rz\`, \`scale\`, \`visible\`. \`visible_range\` [start, end]: shown only then. \`ground\`: true for a floor or backdrop (checks ignore it). \`materials\`: { "<mesh or material name>": { \`color\`, \`roughness\`, \`metalness\`, \`opacity\`, \`emissive\` (hex), \`emissiveIntensity\` } } restyles parts of the file (null restores one). \`group\`: [object names] makes this object a group of them (a new name creates it at their middle): they keep their place and move, turn and scale with it; their positions become relative to it.
 - Animate objects together: e.g. a phone sliding onto a charger (\`px\` keys), a lid opening (\`rx\`), a device dropping in (\`py\` from 2 to 0, ease "easeOut"), earbuds attached to their case (\`parent\`). The turntable spins everything.
 - Inserting one object into another (a card into a slot, a plug into a socket, a watch onto a dock): give the inserted object its final, seated \`position\`/\`rotation\` as the last keys, and start it outside along the insertion axis (e.g. 1–1.5 × its size above for a top slot). For a natural move, add a key where it is lined up just outside the opening (same rotation as seated), hold it ~0.1 s, then push straight in with "easeInOut"; the first key may come from the side, tilted 15–25°. Attaching it to the receiving object (\`parent\`) makes the axes follow that object.
 
@@ -616,6 +619,70 @@ export function parseSetupText(text: string): { setup: Setup | null; error: stri
 }
 
 /** True when `id` is (indirectly) attached to `ancestor`. */
+const nameKey = (x: string) => String(x).trim().toLowerCase();
+
+/** Creates the groups a setup names that don't exist yet, at the middle of their members, on the floor. */
+function createGroups(objects: Doc['objects'], given: SetupObject[], warnings: string[], summary: string[]) {
+  for (const so of given) {
+    if (!so || !Array.isArray(so.group)) continue;
+    const g = objects.find((o) => nameKey(o.name) === nameKey(so.name));
+    if (g) {
+      if (g.source.kind !== 'group') warnings.push(`Object "${so.name}" is a 3D file, not a group: "group" skipped. Pick a new name for the group.`);
+      continue;
+    }
+    const top = so.group.map((m) => objects.find((x) => nameKey(x.name) === nameKey(m))).filter((m): m is Doc['objects'][number] => !!m && !m.parent);
+    const mid = (i: number) => Math.round((top.reduce((a, m) => a + m.position[i], 0) / Math.max(1, top.length)) * 1000) / 1000;
+    const name = String(so.name).trim().slice(0, 80);
+    objects.push({ id: uid('o'), name, source: { kind: 'group', name }, position: [mid(0), 0, mid(2)], rotation: [0, 0, 0], scale: 1, parent: null, visible: true, upAxis: 'y', tracks: {} });
+    summary.push(`New group "${name}"`);
+  }
+}
+
+/** Moves objects in and out of groups without moving them in the scene. */
+function groupMembers(objects: Doc['objects'], given: SetupObject[], warnings: string[], summary: string[]) {
+  for (const so of given) {
+    if (!so || !Array.isArray(so.group)) continue;
+    const grp = objects.find((o) => nameKey(o.name) === nameKey(so.name));
+    if (!grp || grp.source.kind !== 'group') continue;
+    const members: Doc['objects'] = [];
+    for (const m of so.group) {
+      const o = objects.find((x) => nameKey(x.name) === nameKey(m));
+      if (!o) warnings.push(`Group "${so.name}": no object named "${m}".`);
+      else if (o !== grp && !members.includes(o)) members.push(o);
+    }
+    const plain = grp.rotation.every((r) => !r) && grp.scale === 1 && !Object.keys(grp.tracks).length;
+    // Positions are relative to the parent: shift them by the group's position, keys too.
+    const move = (o: Doc['objects'][number], sign: 1 | -1) => {
+      o.position = o.position.map((v, i) => Math.round((v + sign * grp.position[i]) * 10000) / 10000) as [number, number, number];
+      for (const [i, ch] of ['px', 'py', 'pz'].entries()) for (const k of o.tracks[ch] ?? []) if (typeof k.v === 'number') k.v = Math.round((k.v + sign * grp.position[i]) * 10000) / 10000;
+    };
+    const joined: string[] = [];
+    for (const m of members) {
+      if (m.parent === grp.id) continue;
+      if (m.parent) {
+        warnings.push(`Group "${grp.name}": "${m.name}" is attached to another object; detach it first ("parent": null).`);
+        continue;
+      }
+      if (isDescendant(objects, grp.id, m.id)) {
+        warnings.push(`Group "${grp.name}": "${m.name}" contains the group; skipped.`);
+        continue;
+      }
+      move(m, -1);
+      m.parent = grp.id;
+      joined.push(m.name);
+    }
+    const left: string[] = [];
+    for (const o of objects)
+      if (o.parent === grp.id && !members.includes(o)) {
+        move(o, 1);
+        o.parent = null;
+        left.push(o.name);
+      }
+    if ((joined.length || left.length) && !plain) warnings.push(`Group "${grp.name}" is turned, scaled or animated: objects moved in or out were shifted by its position only; check their placement.`);
+    if (joined.length || left.length) summary.push(`Group "${grp.name}": ${[joined.length && `+ ${joined.join(', ')}`, left.length && `− ${left.join(', ')}`].filter(Boolean).join('; ')}`);
+  }
+}
+
 function isDescendant(objects: Doc['objects'], id: string, ancestor: string): boolean {
   const seen = new Set<string>();
   for (let cur = objects.find((o) => o.id === id); cur?.parent && !seen.has(cur.id); cur = objects.find((o) => o.id === cur!.parent)) {
@@ -802,6 +869,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
     return tracks;
   };
 
+  if (Array.isArray(setup.objects)) createGroups(out.objects, setup.objects, warnings, summary);
   if (Array.isArray(setup.objects)) {
     const byName = new Map(out.objects.map((o) => [o.name, o]));
     for (const so of setup.objects) {
@@ -866,6 +934,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       }
     }
   }
+  if (Array.isArray(setup.objects)) groupMembers(out.objects, setup.objects, warnings, summary);
 
   const surfaces: Surface[] = [];
   const names = new Set<string>();

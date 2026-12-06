@@ -1,4 +1,6 @@
-import type { Doc, LayerKind, SampleId } from './types';
+import type { Doc, EaseName, LayerKind, SampleId, SceneObject } from './types';
+import { explodeMoves, type ExplodeMode, type ExplodeMove } from './core/explode';
+import type { Vec3 } from './core/insertion';
 import { insertionKeys, type InsertOptions } from './core/insertion';
 import { CAMERA_MOVES, cameraMoveKeys, type CameraMoveOptions, type Focus } from './core/cameraMoves';
 import { useDoc, keyAt, upsertKey, type LoadOptions } from './state/store';
@@ -106,6 +108,43 @@ export function animateInsertion(id: string, opts: InsertOptions) {
     }
   });
   usePlayhead.setState({ time: opts.start, playing: false });
+}
+
+/**
+ * Explodes or assembles several objects along an axis, one after another. Each object's
+ * assembled place is read where its move starts (explode) or ends (assemble); keys inside
+ * its move are replaced. Returns the moves, in object order.
+ */
+export function animateExplode(ids: string[], o: { axis: Vec3; distances: number[]; start: number; duration: number; stagger: number; mode: ExplodeMode; ease: EaseName }): ExplodeMove[] {
+  const doc = useDoc.getState().doc;
+  const objs = ids.map((id) => doc.objects.find((x) => x.id === id)!).filter(Boolean);
+  // Assembled pose at the right moment for each part.
+  const bases = objs.map((obj, i) => {
+    const t0 = o.start + i * o.stagger;
+    return objectTransformAt(obj, o.mode === 'explode' ? t0 : t0 + o.duration).position as Vec3;
+  });
+  const moves = explodeMoves(bases, o);
+  const fps = doc.timeline.fps;
+  const end = Math.max(...moves.map((m) => m.t1));
+  useDoc.getState().mutate((d) => {
+    d.timeline.duration = Math.max(d.timeline.duration, Math.min(600, Math.ceil(end * 2) / 2));
+    objs.forEach((obj, i) => {
+      const x = d.objects.find((y) => y.id === obj.id);
+      if (!x) return;
+      const m = moves[i];
+      for (const [k, ch] of (['px', 'py', 'pz'] as const).entries()) {
+        // Static axes stay without keys when the move doesn't touch them.
+        if (!x.tracks[ch] && Math.abs(m.from[k] - m.to[k]) < 1e-9 && Math.abs(m.from[k] - x.position[k]) < 1e-9) continue;
+        let track = (x.tracks[ch] ?? []).filter((kf) => kf.t < m.t0 - 0.5 / fps || kf.t > m.t1 + 0.5 / fps);
+        track = upsertKey(track, m.t0, m.from[k], fps);
+        track.find((kf) => Math.abs(kf.t - m.t0) < 0.5 / fps)!.ease = o.ease;
+        track = upsertKey(track, m.t1, m.to[k], fps);
+        x.tracks[ch] = track;
+      }
+    });
+  });
+  usePlayhead.setState({ time: o.start, playing: false });
+  return moves;
 }
 
 /** Moves the selected object by a small step (keyboard nudge). */
@@ -605,7 +644,17 @@ export function removeObject(id: string) {
   const store = useDoc.getState();
   const mainId = store.doc.objects[0]?.id;
   store.mutate((d) => {
-    d.objects = d.objects.filter((o) => o.id !== id).map((o) => (o.parent === id ? { ...o, parent: null } : o));
+    // Children stay where they are: their positions were relative to the removed object.
+    const gone = d.objects.find((o) => o.id === id);
+    const plain = !!gone && gone.rotation.every((r) => !r) && gone.scale === 1;
+    const lift = (o: SceneObject): SceneObject => {
+      if (!plain) return { ...o, parent: gone?.parent ?? null };
+      const add = (v: number, i: number) => v + gone!.position[i];
+      const tracks = { ...o.tracks };
+      for (const [i, ch] of ['px', 'py', 'pz'].entries()) if (tracks[ch]) tracks[ch] = tracks[ch].map((k) => (typeof k.v === 'number' ? { ...k, v: add(k.v, i) } : k));
+      return { ...o, parent: gone!.parent ?? null, position: o.position.map(add) as SceneObject['position'], tracks };
+    };
+    d.objects = d.objects.filter((o) => o.id !== id).map((o) => (o.parent === id ? lift(o) : o));
     d.surfaces = d.surfaces
       .map((s) => ({ ...s, parts: s.parts.filter((p) => (p.object ?? mainId) !== id) }))
       .filter((s) => s.screen || s.parts.length > 0);
