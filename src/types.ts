@@ -298,6 +298,8 @@ export interface CameraShot {
   fov: number;
   /** Degrees; positive turns the picture clockwise (0 = upright). */
   roll?: number;
+  /** The point in sharp focus with depth of field (missing = the target). */
+  focus?: Vec3;
 }
 
 /**
@@ -352,6 +354,12 @@ export interface SceneSettings {
   /** Which model axis points up. CAD files are often Z-up. */
   upAxis: 'y' | 'z';
   bloom: { enabled: boolean; strength: number; radius: number; threshold: number };
+  /**
+   * Depth of field: sharp around the shot's focus point (its target unless it sets one),
+   * blurring what is nearer or farther. strength = bokeh size (0–10), range = depth kept sharp
+   * (scene units; models have radius 1).
+   */
+  dof?: { enabled: boolean; strength: number; range: number };
   /** Animated stage: exposure, envIntensity, color, color2, bloom (strength). */
   tracks?: Tracks;
 }

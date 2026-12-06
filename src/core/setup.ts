@@ -150,7 +150,7 @@ export interface SetupObject {
 }
 
 export interface SetupCamera {
-  shots?: { name: string; position: [number, number, number]; target: [number, number, number]; fov?: number; roll?: number }[];
+  shots?: { name: string; position: [number, number, number]; target: [number, number, number]; fov?: number; roll?: number; focus?: [number, number, number] | null }[];
   keys?: { t: number; shot: string; ease?: EaseName; cut?: boolean; path?: CameraPath }[];
 }
 
@@ -159,8 +159,9 @@ export interface Setup {
   version: 1;
   name?: string;
   timeline?: Partial<Doc['timeline']>;
-  scene?: Partial<Omit<Doc['scene'], 'hdri' | 'bloom' | 'tracks' | 'floor'>> & {
+  scene?: Partial<Omit<Doc['scene'], 'hdri' | 'bloom' | 'tracks' | 'floor' | 'dof'>> & {
     bloom?: Partial<Doc['scene']['bloom']>;
+    dof?: Partial<NonNullable<Doc['scene']['dof']>> | null;
     floor?: (Partial<Omit<FloorSettings, 'color'>> & { color?: string | null }) | null;
     keyframes?: Record<string, SetupKey[]> | null;
   };
@@ -283,7 +284,7 @@ export function docToSetup(doc: Doc): Setup {
       ...(s.transition ? { transition: { ...s.transition } } : {}),
     })),
     camera: {
-      shots: doc.shots.map((s) => ({ name: s.name, position: s.position.map(r3) as [number, number, number], target: s.target.map(r3) as [number, number, number], fov: r3(s.fov), ...(s.roll ? { roll: r3(s.roll) } : {}) })),
+      shots: doc.shots.map((s) => ({ name: s.name, position: s.position.map(r3) as [number, number, number], target: s.target.map(r3) as [number, number, number], fov: r3(s.fov), ...(s.roll ? { roll: r3(s.roll) } : {}), ...(s.focus ? { focus: s.focus.map(r3) as [number, number, number] } : {}) })),
       keys: doc.cameraKeys.map((k) => ({ t: r3(k.t), shot: shotName.get(k.shotId) ?? '', ease: k.ease, ...(k.path && k.path !== 'orbit' ? { path: k.path } : {}) })),
     },
   };
@@ -409,7 +410,7 @@ function referenceParts() {
 Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "scene", "animation", "surfaces": [...], "scenes": [...], "camera" }\`.
 
 - **timeline**: \`duration\` (seconds), \`fps\` (24/25/30/50/60), \`loop\` (bool).
-- **scene**: \`background\` ("gradient" | "solid" | "transparent"), \`color\`, \`color2\` (hex), \`envIntensity\` (0–3), \`exposure\` (0.2–3), \`toneMapping\` ("aces" default, dims whites and shifts strong colours | "agx" | "neutral" | "none": exact colours, white stays white), \`shadow\` (bool), \`floor\`: { \`type\` ("shadow": only the shadow, default | "infinite": a floor fading into the background | "cyclorama": floor curving up into a wall behind, at −z), \`color\` (default: the background's bottom colour, seamless), \`shadow\` 0–1 (0.32), \`contact\` 0–1 (dark shadow where objects touch; 0) }, \`upAxis\` ("y" | "z"), \`bloom\`: { \`enabled\`, \`strength\` 0–4, \`threshold\` 0–2 (only pixels brighter than this glow), \`radius\` 0–1 }. \`keyframes\`: tracks \`exposure\`, \`envIntensity\`, \`color\`, \`color2\`, \`bloom\` (strength) animate the stage. A dip to black or white between scenes: a screen Surface with a full-frame rect keyed in \`opacity\`.
+- **scene**: \`background\` ("gradient" | "solid" | "transparent"), \`color\`, \`color2\` (hex), \`envIntensity\` (0–3), \`exposure\` (0.2–3), \`toneMapping\` ("aces" default, dims whites and shifts strong colours | "agx" | "neutral" | "none": exact colours, white stays white), \`shadow\` (bool), \`floor\`: { \`type\` ("shadow": only the shadow, default | "infinite": a floor fading into the background | "cyclorama": floor curving up into a wall behind, at −z), \`color\` (default: the background's bottom colour, seamless), \`shadow\` 0–1 (0.32), \`contact\` 0–1 (dark shadow where objects touch; 0) }, \`upAxis\` ("y" | "z"), \`bloom\`: { \`enabled\`, \`strength\` 0–4, \`threshold\` 0–2 (only pixels brighter than this glow), \`radius\` 0–1 }. \`dof\` (depth of field): { \`enabled\`, \`strength\` 0–10, \`range\` (depth kept sharp) }, sharp at each shot's \`focus\` [x,y,z] (default its target; keys blend it: rack focus). \`keyframes\`: tracks \`exposure\`, \`envIntensity\`, \`color\`, \`color2\`, \`bloom\` (strength) animate the stage.
 - **animation**: \`turntable\`: { \`enabled\`, \`revolutions\` (per timeline, may be negative) }, \`clip\` (glTF clip name or null), \`clipSpeed\`.
 
 **Objects** — the 3D files in the scene (you can move and animate them, not add new ones). Each is scaled to fit a sphere of radius 1 and stands on the floor at its position:
@@ -494,6 +495,7 @@ ${MOTION_TYPES.map((t) => `  - \`${t}\` (${MOTION_INFO[t].group.toLowerCase()}):
 - \`"target": "screen"\`: the canvas is the frame itself, drawn over the finished picture: never lit, blurred, bloomed or tone-mapped, so colours are exact and text stays sharp. Layer layout is the same (x, y in % of the frame; sizes in % of its short side). Several screen Surfaces stack in list order.
 - Per layer: \`sizePx\` sets \`size\` in pixels of a 1080 px short side (exact for label, shape, icon; text sizes by height). \`aspects\`: ["landscape" | "portrait" | "square"] shows the layer only in frames of those shapes, e.g. one caption layout per export format. \`follow\`: an object or Surface name; the layer's x, y track its centre in the frame, plus \`followOffset\` [dx, dy] (%): labels and callouts that stay on a moving part.
 - inspect and render_frame measure them like any Surface (px = frame pixels at 1080p).
+- A dip to black or white between scenes: a full-frame rect keyed in \`opacity\`.
 
 `;
   return { gen, head, tail, composing, touch, tips, screen };
@@ -846,6 +848,14 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       if (!sc.shadow && f.shadow !== undefined) warnings.push('scene.floor.shadow has no effect while scene.shadow is false.');
     }
     if (s.upAxis === 'y' || s.upAxis === 'z') sc.upAxis = s.upAxis;
+    if (s.dof === null) delete sc.dof;
+    else if (s.dof && typeof s.dof === 'object') {
+      const d = { ...(sc.dof ?? { enabled: true, strength: 3, range: 0.4 }) };
+      if (typeof s.dof.enabled === 'boolean') d.enabled = s.dof.enabled;
+      if (s.dof.strength !== undefined) d.strength = clamp(s.dof.strength, 0, 10, d.strength);
+      if (s.dof.range !== undefined) d.range = clamp(s.dof.range, 0.01, 50, d.range);
+      sc.dof = d;
+    }
     if (s.bloom) {
       if (typeof s.bloom.enabled === 'boolean') sc.bloom.enabled = s.bloom.enabled;
       if (s.bloom.strength !== undefined) sc.bloom.strength = clamp(s.bloom.strength, 0, 4, sc.bloom.strength);
@@ -1262,7 +1272,9 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       const id = doc.shots.find((x) => x.name === s.name)?.id ?? uid('c');
       shotIds.set(s.name, id);
       const roll = clamp(s.roll, -180, 180, 0);
-      out.shots.push({ id, name: s.name, position, target, fov: clamp(s.fov, 10, 90, 30), ...(roll ? { roll } : {}) });
+      const focus = s.focus === undefined || s.focus === null ? null : vec(s.focus);
+      if (s.focus && !focus) warnings.push(`Camera shot "${s.name}": focus must be [x, y, z]; it focuses on the target.`);
+      out.shots.push({ id, name: s.name, position, target, fov: clamp(s.fov, 10, 90, 30), ...(roll ? { roll } : {}), ...(focus ? { focus } : {}) });
     }
     out.cameraKeys = (Array.isArray(setup.camera.keys) ? setup.camera.keys : [])
       .filter((k) => {

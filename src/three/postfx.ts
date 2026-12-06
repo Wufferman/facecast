@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BloomEffect, EffectComposer, EffectPass, RenderPass, ToneMappingEffect, ToneMappingMode } from 'postprocessing';
+import { BloomEffect, DepthOfFieldEffect, EffectComposer, EffectPass, RenderPass, ToneMappingEffect, ToneMappingMode } from 'postprocessing';
 import type { SceneSettings } from '../types';
 
 /** The project's tone mapping: 'none' (linear) keeps colours as given. */
@@ -36,6 +36,13 @@ export class PostFX {
    */
   glowPass: EffectPass;
   plainPass: EffectPass;
+  /** Depth of field, its own pass before the final one; off (and free) unless the scene asks. */
+  dof: DepthOfFieldEffect;
+  dofPass: EffectPass;
+  /** What the hosts' orbit controls look at: in focus unless a shot names a focus point. */
+  orbitTarget: THREE.Vector3 | null = null;
+  private focusPoint = new THREE.Vector3();
+  private shotFocus = false;
   private tones: ToneMappingEffect[];
   private bloomWanted = true;
   private bloomActive = true;
@@ -48,7 +55,12 @@ export class PostFX {
     this.tones = [new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }), new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC })];
     this.glowPass = new EffectPass(camera, this.bloom, this.tones[0]);
     this.plainPass = new EffectPass(camera, this.tones[1]);
+    this.dof = new DepthOfFieldEffect(camera, { focusDistance: 3, focusRange: 0.4, bokehScale: 3, resolutionScale: 0.5 });
+    this.dof.target = this.focusPoint;
+    this.dofPass = new EffectPass(camera, this.dof);
+    this.dofPass.enabled = false;
     this.composer.addPass(this.renderPass);
+    this.composer.addPass(this.dofPass);
     this.composer.addPass(this.glowPass);
     this.composer.addPass(this.plainPass);
     this.updatePasses();
@@ -68,6 +80,11 @@ export class PostFX {
     this.bloom.luminanceMaterial.threshold = s.bloom.threshold;
     (this.bloom.mipmapBlurPass as unknown as { radius: number }).radius = s.bloom.radius;
     this.bloomWanted = s.bloom.enabled;
+    this.dofPass.enabled = !!s.dof?.enabled && s.dof.strength > 0;
+    if (s.dof) {
+      this.dof.bokehScale = s.dof.strength;
+      this.dof.cocMaterial.focusRange = s.dof.range;
+    }
     this.updatePasses();
     // ToneMappingEffect reads exposure from the renderer.
     this.renderer.toneMappingExposure = s.exposure;
@@ -78,6 +95,12 @@ export class PostFX {
   applyLive(s: SceneSettings) {
     this.bloom.intensity = s.bloom.strength;
     this.renderer.toneMappingExposure = s.exposure;
+  }
+
+  /** The shot's focus point (null: the orbit target). */
+  setFocus(p: readonly [number, number, number] | null | undefined) {
+    this.shotFocus = !!p;
+    if (p) this.focusPoint.set(p[0], p[1], p[2]);
   }
 
   setToneMode(mode: ToneMappingMode) {
@@ -101,6 +124,7 @@ export class PostFX {
   setCamera(camera: THREE.Camera) {
     this.camera = camera;
     this.composer.setMainCamera(camera);
+    this.dof.mainCamera = camera;
   }
 
   setSize(w: number, h: number) {
@@ -111,6 +135,7 @@ export class PostFX {
   overlay: { draw(r: THREE.WebGLRenderer): void } | null = null;
 
   render(delta = 0) {
+    if (this.dofPass.enabled && !this.shotFocus && this.orbitTarget) this.focusPoint.copy(this.orbitTarget);
     this.composer.render(delta);
     this.overlay?.draw(this.renderer);
   }

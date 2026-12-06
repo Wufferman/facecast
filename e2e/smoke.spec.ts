@@ -2354,6 +2354,58 @@ test('camera paths: a linear push stays on its line in the engine, and the key e
   expect(errors).toEqual([]);
 });
 
+test('depth of field: sharp at the focus point, blurred away from it', async ({ page, baseURL }) => {
+  const errors = await openApp(page);
+  const mcp = startMcp(baseURL!, undefined, undefined, 47635);
+  const text = (r: any) => r.content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n');
+  try {
+    await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    const link = /(http\S+#agent=\d+:\S+)/.exec((await mcp.tool('open_editor', { launch: false, wait_seconds: 0.2 })).content[0].text)![1];
+    await page.goto(link);
+    await expect(page.getByTestId('agent-open')).toContainText('Agent connected');
+    await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+    // Sharpness: summed differences between neighbouring pixels in the middle of the frame.
+    const sharpness = async (setup: object) => {
+      const applied = JSON.parse(text(await mcp.tool('apply_setup', { setup })));
+      expect(applied.adjusted ?? []).toEqual([]);
+      const dir = mkdtempSync(join(tmpdir(), 'facecast-dof-'));
+      await mcp.tool('export_stills', { dir, times: [0], width: 480, height: 270 });
+      const png = readFileSync(join(dir, readdirSync(dir)[0])).toString('base64');
+      return page.evaluate(async (b64) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await img.decode();
+        const c = document.createElement('canvas');
+        c.width = img.width;
+        c.height = img.height;
+        const ctx = c.getContext('2d')!;
+        ctx.drawImage(img, 0, 0);
+        const d = ctx.getImageData(0, 0, img.width, img.height).data;
+        let sum = 0;
+        for (let y = Math.round(img.height * 0.2); y < img.height * 0.8; y++)
+          for (let x = Math.round(img.width * 0.3); x < img.width * 0.7; x++) {
+            const i = (y * img.width + x) * 4;
+            sum += Math.abs(d[i + 1] - d[i + 5]);
+          }
+        return sum;
+      }, png);
+    };
+    const camera = (focus?: number[]) => ({
+      shots: [{ name: 'Wide', position: [0.6, 0.8, 3.2], target: [0, 0.9, 0], fov: 32, ...(focus ? { focus } : { focus: null }) }],
+      keys: [{ t: 0, shot: 'Wide' }],
+    });
+    const off = await sharpness({ scene: { dof: { enabled: false } }, camera: camera() });
+    const onTarget = await sharpness({ scene: { dof: { enabled: true, strength: 8, range: 0.3 } }, camera: camera() });
+    const offTarget = await sharpness({ camera: camera([0, 0.9, -8]) });
+    expect(offTarget).toBeLessThan(off * 0.75);
+    expect(onTarget).toBeGreaterThan(offTarget * 1.2);
+    expect(await page.evaluate(() => (window as any).__facecast.doc().shots.find((s: any) => s.name === 'Wide').focus)).toEqual([0, 0.9, -8]);
+    expect(errors).toEqual([]);
+  } finally {
+    await mcp.stop();
+  }
+});
+
 test('stage values blend in scene transitions like the camera does', async ({ page }) => {
   const errors = await openApp(page);
   await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);

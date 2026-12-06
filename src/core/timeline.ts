@@ -68,6 +68,13 @@ export interface CameraPose {
   fov: number;
   /** Degrees, positive turns the picture clockwise. */
   roll?: number;
+  /** The point in focus (depth of field); missing = the target. */
+  focus?: Vec3;
+}
+
+/** The focus point between two poses, only when either sets one (a rack focus). */
+function focusBetween(a: CameraPose, b: CameraPose, k: number): { focus?: Vec3 } {
+  return a.focus || b.focus ? { focus: lerp3(a.focus ?? a.target, b.focus ?? b.target, k) } : {};
 }
 
 export function toSpherical(p: Vec3, c: Vec3): [number, number, number] {
@@ -103,13 +110,13 @@ export function interpolatePose(a: CameraPose, b: CameraPose, k: number): Camera
     lerp(sa[2], sb[2], k),
   ];
   const roll = lerp(a.roll ?? 0, b.roll ?? 0, k);
-  return { position: fromSpherical(s, target), target, fov: lerp(a.fov, b.fov, k), ...(roll ? { roll } : {}) };
+  return { position: fromSpherical(s, target), target, fov: lerp(a.fov, b.fov, k), ...(roll ? { roll } : {}), ...focusBetween(a, b, k) };
 }
 
 /** Straight-line move: position and target move in a line (a dolly; pushes don't curve). */
 export function linearPose(a: CameraPose, b: CameraPose, k: number): CameraPose {
   const roll = lerp(a.roll ?? 0, b.roll ?? 0, k);
-  return { position: lerp3(a.position, b.position, k), target: lerp3(a.target, b.target, k), fov: lerp(a.fov, b.fov, k), ...(roll ? { roll } : {}) };
+  return { position: lerp3(a.position, b.position, k), target: lerp3(a.target, b.target, k), fov: lerp(a.fov, b.fov, k), ...(roll ? { roll } : {}), ...focusBetween(a, b, k) };
 }
 
 /**
@@ -137,7 +144,7 @@ export function evaluateCamera(keys: CameraKey[], shots: CameraShot[], t: number
   if (ks.length === 0) return null;
   const pose = (k: CameraKey): CameraPose => {
     const s = byId.get(k.shotId)!;
-    return { position: s.position, target: s.target, fov: s.fov, ...(s.roll ? { roll: s.roll } : {}) };
+    return { position: s.position, target: s.target, fov: s.fov, ...(s.roll ? { roll: s.roll } : {}), ...(s.focus ? { focus: s.focus } : {}) };
   };
   if (t <= ks[0].t) return pose(ks[0]);
   const last = ks[ks.length - 1];

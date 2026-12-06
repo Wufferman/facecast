@@ -115,6 +115,21 @@ describe('camera', () => {
     expect(docToSetup(r.doc).camera!.keys!.map((k) => k.path)).toEqual([undefined, 'linear', undefined]);
   });
 
+  it('focus: shots keep a focus point, keys blend it (rack focus), dof settings round-trip', () => {
+    const r = applyPatch(doc(), { scene: { dof: { strength: 20 } }, camera: { shots: { Close: { focus: [0, 0, -2] } } } });
+    expect(r.doc.scene.dof).toEqual({ enabled: true, strength: 10, range: 0.4 });
+    expect(docToSetup(r.doc).camera!.shots!.find((s) => s.name === 'Close')?.focus).toEqual([0, 0, -2]);
+    const wide = r.doc.shots.find((s) => s.name !== 'Close')!;
+    const t0 = r.doc.cameraKeys.find((k) => k.shotId === wide.id)!.t;
+    const t1 = r.doc.cameraKeys.find((k) => k.shotId !== wide.id)!.t;
+    expect(evaluateCamera(r.doc.cameraKeys, r.doc.shots, t0)!.focus).toBeUndefined();
+    expect(evaluateCamera(r.doc.cameraKeys, r.doc.shots, t1)!.focus).toEqual([0, 0, -2]);
+    const mid = evaluateCamera(r.doc.cameraKeys, r.doc.shots, (t0 + t1) / 2)!.focus!;
+    expect(mid[2]).toBeLessThan(wide.target[2]);
+    expect(mid[2]).toBeGreaterThan(-2);
+    expect(applyPatch(r.doc, { scene: { dof: null } }).doc.scene.dof).toBeUndefined();
+  });
+
   it('rolls: shots keep their roll through setups and blend it between keys', () => {
     const r = applyPatch(doc(), { camera: { shots: { Close: { roll: 90 } } } });
     expect(r.doc.shots.find((s) => s.name === 'Close')?.roll).toBe(90);

@@ -1057,6 +1057,7 @@ export class FacecastViewerElement extends HTMLElement {
     this.controls?.target.set(...p.target);
     this.controls?.update();
     setCameraRoll(this.camera, p.roll);
+    this.postfx?.setFocus(p.focus);
   }
 
   // ------------------------------------------------------------------ loop

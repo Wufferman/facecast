@@ -96,6 +96,7 @@ export async function mount(canvas: HTMLCanvasElement) {
   if (mixer && clip) mixer.clipAction(clip).play();
 
   const controls = new OrbitControls(camera, canvas);
+  postfx.orbitTarget = controls.target;
   controls.enableDamping = true;
   controls.dampingFactor = 0.12;
   controls.enabled = options.controls;
@@ -364,7 +365,8 @@ export async function mount(canvas: HTMLCanvasElement) {
         }
         setCameraRoll(camera, pose.roll);
       }
-    }
+      postfx.setFocus(pose?.focus);
+    } else postfx.setFocus(null);
     postfx.render(dt);
     if (posterImg) {
       // The first real frame is on screen: fade the poster out.

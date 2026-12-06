@@ -547,6 +547,19 @@ function SceneSection() {
           </Field>
         </>
       )}
+      <Field label="Depth of field" title="Sharp at each shot's focus point (its target unless set), blurred nearer and farther. Shown in Preview and exports, not in the Edit view.">
+        <Toggle value={!!scene.dof?.enabled} onChange={(v) => m((s) => void (s.dof = { ...(s.dof ?? { strength: 3, range: 0.4 }), enabled: v }))} />
+      </Field>
+      {scene.dof?.enabled && (
+        <>
+          <Field label="Blur strength">
+            <NumberInput value={scene.dof.strength} min={0} max={10} step={0.1} onChange={(v) => m((s) => void (s.dof!.strength = v))} />
+          </Field>
+          <Field label="Sharp depth" title="How deep the sharp zone is, in scene units (the model has radius 1).">
+            <NumberInput value={scene.dof.range} min={0.01} max={50} step={0.05} onChange={(v) => m((s) => void (s.dof!.range = v))} />
+          </Field>
+        </>
+      )}
     </Section>
   );
 }

@@ -527,6 +527,7 @@ export class Engine {
       this.controls.update();
     } else cam.lookAt(...pose.target);
     setCameraRoll(cam, pose.roll);
+    this.postfx?.setFocus(pose.focus);
   }
 
   frame() {
@@ -1033,7 +1034,10 @@ export class Engine {
     for (const o of hidden) o.visible = false;
     // Edit view: draw straight to the screen. Exports always take the full pipeline.
     if (this.postfx && this.editMode && !this.exporting) this.postfx.renderDirect();
-    else if (this.postfx) this.postfx.render();
+    else if (this.postfx) {
+      this.postfx.orbitTarget = this.controls?.target ?? null;
+      this.postfx.render();
+    }
     else if (gl && this.scene && this.camera) gl.render(this.scene, this.camera);
     for (const o of hidden) o.visible = true;
     this.stats.renders++;
