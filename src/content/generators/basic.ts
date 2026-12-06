@@ -232,8 +232,26 @@ export const callout: GeneratorDef = {
     ...typeParams({ weight: '600', lineHeight: false }),
     { key: 'line', label: 'Line colour', type: 'color', default: '#ffffff' },
     { key: 'lineWidth', label: 'Line width (% of short side)', type: 'number', default: 0.25, min: 0, max: 5, step: 0.05 },
-    { key: 'dot', label: 'Dot size (% of short side)', type: 'number', default: 0.8, min: 0, max: 10, step: 0.1 },
+    { key: 'lineStyle', label: 'Line style', type: 'select', default: 'solid', options: [
+      { value: 'solid', label: 'Solid' },
+      { value: 'dashed', label: 'Dashed' },
+      { value: 'dotted', label: 'Dotted' },
+    ] },
+    { key: 'shape', label: 'Line shape', type: 'select', default: 'elbow', options: [
+      { value: 'elbow', label: 'Elbow (angled, then level)' },
+      { value: 'straight', label: 'Straight (no shelf)' },
+      { value: 'curve', label: 'Curve' },
+    ] },
+    { key: 'marker', label: 'Point marker', type: 'select', default: 'dot', options: [
+      { value: 'dot', label: 'Dot' },
+      { value: 'ring', label: 'Ring' },
+      { value: 'arrow', label: 'Arrow' },
+      { value: 'none', label: 'None' },
+    ] },
+    { key: 'dot', label: 'Marker size (% of short side)', type: 'number', default: 0.8, min: 0, max: 10, step: 0.1 },
     { key: 'elbow', label: 'Shelf under the label', type: 'bool', default: true },
+    { key: 'shelf', label: 'Shelf length (× text size)', type: 'number', default: 1.2, min: 0, max: 20, step: 0.1 },
+    glow,
     { key: 'background', label: 'Label background', type: 'color', default: TRANSPARENT },
     { key: 'draw', label: 'Draw (%)', type: 'number', default: 100, min: 0, max: 100, step: 0.5, hint: 'Animate 0 → 100: the line draws out from the point, then the text fades in' },
   ],
@@ -249,19 +267,56 @@ export const callout: GeneratorDef = {
     // The label sits on the far side of x from the point.
     const dir = x >= px ? 1 : -1;
     const gap = size * 0.35;
-    const shelf = bool(p, 'elbow', true) ? size * 1.2 : 0;
-    const pts: [number, number][] = [[px, py], ...(shelf ? ([[x - dir * (gap + shelf), y]] as [number, number][]) : []), [x - dir * gap, y]];
+    const shape = str(p, 'shape', 'elbow');
+    const shelf = bool(p, 'elbow', true) ? size * num(p, 'shelf', 1.2) : 0;
+    const end: [number, number] = [x - dir * gap, y];
+    const knee: [number, number] = [end[0] - dir * shelf, y];
+    // The line as a polyline (a curve is sampled): point → (knee) → label.
+    let pts: [number, number][];
+    if (shape === 'curve') {
+      // Leaves the point heading for the knee's height, arrives level.
+      const c: [number, number] = [px + (knee[0] - px) * 0.15, knee[1]];
+      pts = Array.from({ length: 25 }, (_, i) => {
+        const t = i / 24;
+        const a = (1 - t) * (1 - t), b = 2 * (1 - t) * t, d = t * t;
+        return [a * px + b * c[0] + d * knee[0], a * py + b * c[1] + d * knee[1]] as [number, number];
+      });
+      if (shelf) pts.push(end);
+    } else if (shape === 'straight' || !shelf) pts = [[px, py], end];
+    else pts = [[px, py], knee, end];
     const lw = (num(p, 'lineWidth', 0.25) / 100) * m;
     const line = str(p, 'line', '#ffffff');
     const k = Math.min(1, draw / 60);
     if (k > 0 && line !== TRANSPARENT) {
       const dot = (num(p, 'dot', 0.8) / 100) * m;
+      const marker = str(p, 'marker', 'dot');
+      setGlow(ctx, line, num(p, 'glow', 0), m);
       ctx.fillStyle = line;
-      if (dot > 0) {
+      ctx.strokeStyle = line;
+      if (dot > 0 && marker === 'dot') {
         ctx.beginPath();
         ctx.arc(px, py, dot, 0, Math.PI * 2);
         ctx.fill();
+      } else if (dot > 0 && marker === 'ring') {
+        ctx.beginPath();
+        ctx.lineWidth = Math.max(1, lw);
+        ctx.arc(px, py, dot * 1.4, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (dot > 0 && marker === 'arrow') {
+        // Points at the spot, along the line's first stretch.
+        const [qx, qy] = pts[1];
+        const a = Math.atan2(py - qy, px - qx);
+        const s = dot * 2.5;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px - s * Math.cos(a - 0.45), py - s * Math.sin(a - 0.45));
+        ctx.lineTo(px - s * Math.cos(a + 0.45), py - s * Math.sin(a + 0.45));
+        ctx.closePath();
+        ctx.fill();
       }
+      const style = str(p, 'lineStyle', 'solid');
+      if (style === 'dashed') ctx.setLineDash([lw * 4, lw * 3]);
+      else if (style === 'dotted') ctx.setLineDash([0, lw * 2.5]);
       if (lw > 0) {
         let left = k * pts.slice(1).reduce((a, q, i) => a + Math.hypot(q[0] - pts[i][0], q[1] - pts[i][1]), 0);
         ctx.strokeStyle = line;
@@ -280,6 +335,8 @@ export const callout: GeneratorDef = {
         }
         ctx.stroke();
       }
+      ctx.setLineDash([]);
+      ctx.shadowBlur = 0;
     }
     const alpha = Math.min(1, Math.max(0, (draw - 60) / 40));
     if (alpha <= 0) return;
