@@ -27,7 +27,7 @@ export const DEFAULT_ANIMATION: AnimationSettings = {
 export const DEFAULT_MATERIAL: SurfaceMaterial = {
   baseColor: '#050608',
   baseOpacity: 1,
-  emissive: 1.6,
+  emissive: 1,
   glass: true,
   roughness: 0.35,
   look: 'none',

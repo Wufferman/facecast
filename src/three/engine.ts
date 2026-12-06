@@ -1108,7 +1108,6 @@ export class Engine {
     }
     let glowVisible = false;
     let visibleCount = 0;
-    const threshold = doc.scene.bloom.threshold;
     for (const s of doc.surfaces) {
       const entry = this.surfaces.get(s.id);
       if (!entry) continue;
@@ -1123,7 +1122,8 @@ export class Engine {
         const want = Math.min(4096, Math.max(64, 2 ** Math.ceil(Math.log2(px * 1.3))));
         if (want > entry.lodRes || want * 4 <= entry.lodRes) entry.lodRes = want;
         visual.autoRes = entry.lodRes;
-        if (!glowVisible && trackOr(s.tracks, 'emissive', t, s.material.emissive) >= threshold * 0.6) glowVisible = true;
+        // Up to 1 a Surface shows exact colours and does not bloom (see PostFX glowMask).
+        if (!glowVisible && trackOr(s.tracks, 'emissive', t, s.material.emissive) > 1) glowVisible = true;
       } else glowVisible = true;
       visibleCount++;
       if (visual.update(s, surfaceT, duration, opts.playing, full)) this.stats.uploads++;

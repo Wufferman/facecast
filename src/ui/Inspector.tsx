@@ -100,7 +100,7 @@ function SurfaceInspector({ surface }: { surface: Surface }) {
       {!flat && <InteractionSection surface={surface} />}
       {!flat && (
       <Section title="Material">
-        <Field label="Emissive" extra={<KeyButton keys={surface.tracks.emissive} onAdd={(t) => u((s) => trackKeyOps(s.tracks, 'emissive', fps).add(t, (evaluateTrack(s.tracks.emissive, t) as number) ?? s.material.emissive))} onRemove={(id) => u((s) => trackKeyOps(s.tracks, 'emissive', fps).remove(id))} />}>
+        <Field label="Emissive" title="0 = printed (lit by the scene) · 1 = display, exact colours · above 1 = brighter, glowing" extra={<KeyButton keys={surface.tracks.emissive} onAdd={(t) => u((s) => trackKeyOps(s.tracks, 'emissive', fps).add(t, (evaluateTrack(s.tracks.emissive, t) as number) ?? s.material.emissive))} onRemove={(id) => u((s) => trackKeyOps(s.tracks, 'emissive', fps).remove(id))} />}>
           <EmissiveControl surface={surface} />
         </Field>
         <Field label="Base color" title="Shown where content is transparent (screen off)">
