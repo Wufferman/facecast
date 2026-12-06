@@ -74,6 +74,12 @@ export class PostFX {
     this.setToneMode(TONE_MODE[s.toneMapping ?? 'aces']);
   }
 
+  /** The keyframed stage values only (exposure, bloom strength), leaving the rest as applied. */
+  applyLive(s: SceneSettings) {
+    this.bloom.intensity = s.bloom.strength;
+    this.renderer.toneMappingExposure = s.exposure;
+  }
+
   setToneMode(mode: ToneMappingMode) {
     for (const t of this.tones) if (t.mode !== mode) t.mode = mode;
   }

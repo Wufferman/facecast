@@ -3,6 +3,7 @@ import type { Doc, ModelSource, Scene, SceneSettings, Surface, SurfacePart } fro
 import type { TriangleGraph } from '../core/meshGraph';
 import { evaluateCamera, trackOr, type CameraPose } from '../core/timeline';
 import { cameraRoll, setCameraRoll } from './cameraRoll';
+import { stageAt, stageKey } from '../core/stage';
 import { ScreenOverlay, framePoint } from './screenOverlay';
 import { MediaRegistry } from '../content/media';
 import { assetResolver, getAssetBlob } from '../state/assets';
@@ -816,11 +817,29 @@ export class Engine {
 
   // ---------------------------------------------------------------- time
 
+  /** The stage as last applied (with any page overrides); keyframes animate it in applyTime. */
+  private sceneBase: SceneSettings | null = null;
+  private stageLive = '';
+
   applyScene(s: SceneSettings) {
+    this.sceneBase = s;
+    this.stageLive = '';
     this.stage?.apply(s);
     this.postfx?.apply(s);
     this.shadowKey = '';
     this.invalidate();
+  }
+
+  /** Keyframed stage values (exposure, light, background, bloom) at time t; nothing when unchanged. */
+  private applyStage(doc: Doc, t: number) {
+    const base = this.sceneBase ?? doc.scene;
+    const tracks = doc.scene.tracks;
+    const at = tracks && Object.keys(tracks).length ? stageAt({ ...base, tracks }, t) : base;
+    const key = stageKey(at);
+    if (key === this.stageLive) return;
+    this.stageLive = key;
+    this.stage?.apply(at);
+    this.postfx?.applyLive(at);
   }
 
   /** Applies a preview quality profile to the renderer pipeline. */
@@ -901,6 +920,7 @@ export class Engine {
     const tt = doc.animation.turntable;
     this.pivot.rotation.y = tt.enabled ? (Math.PI * 2 * tt.revolutions * t) / Math.max(0.01, duration) : 0;
     // Objects move relative to each other (keyframed transforms, parenting).
+    this.applyStage(doc, t);
     let objectKey = this.applyObjectTransforms(doc, t);
     if (blend && w !== null) {
       blend.applyObjects(w);

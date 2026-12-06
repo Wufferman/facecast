@@ -32,6 +32,7 @@ import { GENERATORS, GENERATOR_LIST, defaultParams, isGenerator } from '../conte
 import type { ParamDef } from '../content/types';
 import { isAnimatable } from '../content/types';
 import { DEFAULT_MATERIAL } from './docDefaults';
+import { STAGE_TRACKS } from './stage';
 import { DEFAULT_UV } from './uv';
 import { EASES } from './easing';
 import { cssToHex } from './color';
@@ -155,7 +156,7 @@ export interface Setup {
   version: 1;
   name?: string;
   timeline?: Partial<Doc['timeline']>;
-  scene?: Partial<Omit<Doc['scene'], 'hdri' | 'bloom'>> & { bloom?: Partial<Doc['scene']['bloom']> };
+  scene?: Partial<Omit<Doc['scene'], 'hdri' | 'bloom' | 'tracks'>> & { bloom?: Partial<Doc['scene']['bloom']>; keyframes?: Record<string, SetupKey[]> | null };
   animation?: { turntable?: Partial<Doc['animation']['turntable']>; clip?: string | null; clipSpeed?: number };
   /** 3D objects in the scene (position/animate them; leave out to keep them as they are). */
   objects?: SetupObject[];
@@ -225,7 +226,7 @@ export function docToSetup(doc: Doc): Setup {
     version: 1,
     name: doc.name,
     timeline: { ...doc.timeline },
-    scene: structuredClone(scene),
+    scene: (({ tracks, ...rest }) => ({ ...structuredClone(rest), ...(keysOut(tracks ?? {}) ? { keyframes: keysOut(tracks ?? {}) } : {}) }))(scene),
     animation: structuredClone(doc.animation),
     objects: (doc.objects ?? []).map((o) => ({
       name: o.name,
@@ -401,7 +402,7 @@ function referenceParts() {
 Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "scene", "animation", "surfaces": [...], "scenes": [...], "camera" }\`.
 
 - **timeline**: \`duration\` (seconds), \`fps\` (24/25/30/50/60), \`loop\` (bool).
-- **scene**: \`background\` ("gradient" | "solid" | "transparent"), \`color\`, \`color2\` (hex), \`envIntensity\` (0–3), \`exposure\` (0.2–3), \`toneMapping\` ("aces" default, dims whites and shifts strong colours | "agx" | "neutral" | "none": exact colours, white stays white), \`shadow\` (bool), \`upAxis\` ("y" | "z"), \`bloom\`: { \`enabled\`, \`strength\` 0–4, \`threshold\` 0–2 (only pixels brighter than this glow), \`radius\` 0–1 }.
+- **scene**: \`background\` ("gradient" | "solid" | "transparent"), \`color\`, \`color2\` (hex), \`envIntensity\` (0–3), \`exposure\` (0.2–3), \`toneMapping\` ("aces" default, dims whites and shifts strong colours | "agx" | "neutral" | "none": exact colours, white stays white), \`shadow\` (bool), \`upAxis\` ("y" | "z"), \`bloom\`: { \`enabled\`, \`strength\` 0–4, \`threshold\` 0–2 (only pixels brighter than this glow), \`radius\` 0–1 }. \`keyframes\`: tracks \`exposure\`, \`envIntensity\`, \`color\`, \`color2\`, \`bloom\` (strength) animate the stage. A dip to black or white between scenes: a screen Surface with a full-frame rect keyed in \`opacity\`.
 - **animation**: \`turntable\`: { \`enabled\`, \`revolutions\` (per timeline, may be negative) }, \`clip\` (glTF clip name or null), \`clipSpeed\`.
 
 **Objects** — the 3D files in the scene (you can move and animate them, not add new ones). Each is scaled to fit a sphere of radius 1 and stands on the floor at its position:
@@ -869,6 +870,14 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
     return tracks;
   };
 
+  if (setup.scene && setup.scene.keyframes !== undefined) {
+    const before = JSON.stringify(out.scene.tracks ?? {});
+    const tracks = keysIn('Stage', setup.scene.keyframes ?? undefined, (track) => STAGE_TRACKS[track] ?? null, Object.keys(STAGE_TRACKS));
+    if (Object.keys(tracks).length) out.scene.tracks = tracks;
+    else delete out.scene.tracks;
+    const strip = (t: Tracks | undefined) => JSON.stringify(Object.entries(t ?? {}).map(([k, v]) => [k, v.map((x) => [x.t, x.v, x.ease])]));
+    if (strip(JSON.parse(before)) !== strip(out.scene.tracks)) summary.push(`Stage: ${out.scene.tracks ? `animated (${Object.keys(out.scene.tracks).join(', ')})` : 'no longer animated'}`);
+  }
   if (Array.isArray(setup.objects)) createGroups(out.objects, setup.objects, warnings, summary);
   if (Array.isArray(setup.objects)) {
     const byName = new Map(out.objects.map((o) => [o.name, o]));

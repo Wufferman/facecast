@@ -10,6 +10,7 @@ import { KeyButton } from './KeyButton';
 import { usePlayhead } from '../state/playhead';
 import { upsertKey } from '../state/store';
 import { evaluateTrack } from '../core/timeline';
+import { STAGE_TRACKS, stageAt } from '../core/stage';
 import { SAMPLES } from '../three/samples';
 import { engine } from '../three/engine';
 import { useEffect, useRef, useState } from 'react';
@@ -386,6 +387,35 @@ function SceneSection() {
   const setQualityMode = useQuality((s) => s.setMode);
   const autoLow = detectLowEnd();
   const hdriName = useDoc((s) => s.doc.assets.find((a) => a.id === s.doc.scene.hdri)?.name ?? null);
+  const fps = useDoc((s) => s.doc.timeline.fps);
+  // Keyed values show (and edit) the key at the playhead; the time is only watched then.
+  const animated = !!scene.tracks && Object.keys(scene.tracks).length > 0;
+  const time = usePlayhead((s) => (animated ? s.time : 0));
+  const live = stageAt(scene, time);
+  const setStage = (track: keyof typeof STAGE_TRACKS, v: number | string, base: (s: typeof scene) => void) =>
+    m((s) => {
+      if (s.tracks?.[track]?.length) s.tracks[track] = upsertKey(s.tracks[track], usePlayhead.getState().time, v, fps);
+      else base(s);
+    });
+  const keys = (track: keyof typeof STAGE_TRACKS, now: number | string) => (
+    <KeyButton
+      keys={scene.tracks?.[track]}
+      onAdd={(t) =>
+        m((s) => {
+          s.tracks ??= {};
+          s.tracks[track] = upsertKey(s.tracks[track] ?? [], t, now, fps);
+        })
+      }
+      onRemove={(id) =>
+        m((s) => {
+          if (!s.tracks?.[track]) return;
+          s.tracks[track] = s.tracks[track].filter((k) => k.id !== id);
+          if (!s.tracks[track].length) delete s.tracks[track];
+          if (!Object.keys(s.tracks).length) delete s.tracks;
+        })
+      }
+    />
+  );
   return (
     <Section title="Scene & lighting" defaultOpen={false}>
       <Field label="Background">
@@ -400,13 +430,13 @@ function SceneSection() {
         />
       </Field>
       {scene.background !== 'transparent' && (
-        <Field label={scene.background === 'gradient' ? 'Top color' : 'Color'}>
-          <ColorInput value={scene.color} onChange={(v) => m((s) => void (s.color = v))} />
+        <Field label={scene.background === 'gradient' ? 'Top color' : 'Color'} extra={keys('color', live.color)}>
+          <ColorInput value={live.color} onChange={(v) => setStage('color', v, (s) => void (s.color = v))} />
         </Field>
       )}
       {scene.background === 'gradient' && (
-        <Field label="Bottom color">
-          <ColorInput value={scene.color2} onChange={(v) => m((s) => void (s.color2 = v))} />
+        <Field label="Bottom color" extra={keys('color2', live.color2)}>
+          <ColorInput value={live.color2} onChange={(v) => setStage('color2', v, (s) => void (s.color2 = v))} />
         </Field>
       )}
       <Field label="Environment">
@@ -433,11 +463,11 @@ function SceneSection() {
           />
         </div>
       </Field>
-      <Field label="Env. intensity">
-        <NumberInput value={scene.envIntensity} min={0} max={3} step={0.05} onChange={(v) => m((s) => void (s.envIntensity = v))} />
+      <Field label="Env. intensity" extra={keys('envIntensity', live.envIntensity)}>
+        <NumberInput value={live.envIntensity} min={0} max={3} step={0.05} onChange={(v) => setStage('envIntensity', v, (s) => void (s.envIntensity = v))} />
       </Field>
-      <Field label="Exposure">
-        <NumberInput value={scene.exposure} min={0.2} max={3} step={0.05} onChange={(v) => m((s) => void (s.exposure = v))} />
+      <Field label="Exposure" extra={keys('exposure', live.exposure)}>
+        <NumberInput value={live.exposure} min={0} max={3} step={0.05} onChange={(v) => setStage('exposure', v, (s) => void (s.exposure = Math.max(0.2, v)))} />
       </Field>
       <Field label="Tone mapping" title="Filmic (ACES) darkens whites and shifts saturated colours; None shows colours exactly as given.">
         <Select
@@ -474,8 +504,8 @@ function SceneSection() {
       </Field>
       {scene.bloom.enabled && (
         <>
-          <Field label="Bloom strength">
-            <NumberInput value={scene.bloom.strength} min={0} max={4} step={0.05} onChange={(v) => m((s) => void (s.bloom.strength = v))} />
+          <Field label="Bloom strength" extra={keys('bloom', live.bloom.strength)}>
+            <NumberInput value={live.bloom.strength} min={0} max={4} step={0.05} onChange={(v) => setStage('bloom', v, (s) => void (s.bloom.strength = v))} />
           </Field>
           <Field label="Bloom threshold" title="Only pixels brighter than this glow. Emissive surfaces above 1 pass it.">
             <NumberInput value={scene.bloom.threshold} min={0} max={2} step={0.01} onChange={(v) => m((s) => void (s.bloom.threshold = v))} />

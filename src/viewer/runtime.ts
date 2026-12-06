@@ -3,6 +3,7 @@
  * inlined into each exported file. It reuses the editor's compositor,
  * generators, materials, stage and post-processing so the result matches.
  */
+import { stageAt, stageKey } from '../core/stage';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -245,6 +246,7 @@ export async function mount(canvas: HTMLCanvasElement) {
     if (v) v.autoRes = autoResolution(parts);
   }
   let shadowKey = '';
+  let stageLive = '';
   let blend: SceneBlend | null = null;
   const startBlend = (sc: Scene | undefined) => {
     blend?.end();
@@ -315,6 +317,15 @@ export async function mount(canvas: HTMLCanvasElement) {
       objectKey += `|${w}`;
     }
     if (pressEntries.length) press.apply(pressEntries, time);
+    if (doc.scene.tracks) {
+      const at = stageAt(doc.scene, time);
+      const k = stageKey(at);
+      if (k !== stageLive) {
+        stageLive = k;
+        stage.apply(at);
+        postfx.applyLive(at);
+      }
+    }
     const key = `${pivot.rotation.y}|${mixer && clip ? clipPoseKey(root, clip) : 0}|${press.key}|${objectKey}`;
     if (key !== shadowKey) {
       shadowKey = key;

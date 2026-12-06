@@ -325,6 +325,8 @@ export interface SceneSettings {
   /** Which model axis points up. CAD files are often Z-up. */
   upAxis: 'y' | 'z';
   bloom: { enabled: boolean; strength: number; radius: number; threshold: number };
+  /** Animated stage: exposure, envIntensity, color, color2, bloom (strength). */
+  tracks?: Tracks;
 }
 
 export interface AnimationSettings {

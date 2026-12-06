@@ -2196,3 +2196,66 @@ test('groups and exploded views: objects grouped in place, moved as one, explode
     await mcp.stop();
   }
 });
+
+test('stage keyframes: exposure fades the picture to black, the background colour changes over time', async ({ page, baseURL }) => {
+  const errors = await openApp(page);
+  const mcp = startMcp(baseURL!, undefined, undefined, 47633);
+  const text = (r: any) => r.content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n');
+  try {
+    await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    const link = /(http\S+#agent=\d+:\S+)/.exec((await mcp.tool('open_editor', { launch: false, wait_seconds: 0.2 })).content[0].text)![1];
+    await page.goto(link);
+    await expect(page.getByTestId('agent-open')).toContainText('Agent connected');
+    await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+    const applied = JSON.parse(
+      text(
+        await mcp.tool('apply_setup', {
+          setup: {
+            scene: {
+              background: 'solid',
+              toneMapping: 'none',
+              keyframes: {
+                color: [{ t: 0, v: '#000000', ease: 'linear' }, { t: 1, v: '#ff0000' }],
+                exposure: [{ t: 1, v: 1, ease: 'linear' }, { t: 2, v: 0 }],
+              },
+            },
+          },
+        }),
+      ),
+    );
+    expect(applied.summary).toContain('Stage: animated (color, exposure)');
+    const dir = mkdtempSync(join(tmpdir(), 'facecast-stage-'));
+    await mcp.tool('export_stills', { dir, times: [0, 1, 2], width: 320, height: 180 });
+    const files = readdirSync(dir).sort();
+    // Corner (background) and centre (the model) of each still.
+    const samples = await page.evaluate(async (pngs) => {
+      const out: number[][][] = [];
+      for (const b64 of pngs) {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await img.decode();
+        const c = document.createElement('canvas');
+        c.width = img.width;
+        c.height = img.height;
+        const ctx = c.getContext('2d')!;
+        ctx.drawImage(img, 0, 0);
+        const at = (x: number, y: number) => [...ctx.getImageData(Math.round(x * img.width), Math.round(y * img.height), 1, 1).data.slice(0, 3)];
+        out.push([at(0.02, 0.02), at(0.5, 0.5)]);
+      }
+      return out;
+    }, files.map((f) => readFileSync(join(dir, f)).toString('base64')));
+    const [t0, t1, t2] = samples;
+    expect(t0[0][0]).toBeLessThan(20);
+    expect(t1[0][0]).toBeGreaterThan(200);
+    expect(t1[0][1]).toBeLessThan(30);
+    // Exposure 0: the lit model goes black.
+    expect(Math.max(...t1[1])).toBeGreaterThan(40);
+    expect(Math.max(...t2[1])).toBeLessThan(15);
+    // The Stage panel shows the keyed value at the playhead.
+    await mcp.tool('set_playhead', { time: 1.5 });
+    expect(await page.evaluate(() => (window as any).__facecast.doc().scene.tracks.exposure.length)).toBe(2);
+    expect(errors).toEqual([]);
+  } finally {
+    await mcp.stop();
+  }
+});

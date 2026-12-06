@@ -341,3 +341,20 @@ describe('explode', () => {
     ]);
   });
 });
+
+describe('stage keyframes', () => {
+  it('animate exposure, background and bloom; read back the same; checked', async () => {
+    const { stageAt } = await import('../src/core/stage');
+    const r = applyPatch(doc(), { scene: { keyframes: { exposure: [{ t: 0, v: 1 }, { t: 2, v: 0, ease: 'linear' }], color: [{ t: 0, v: '#000000', ease: 'linear' }, { t: 2, v: 'white' }], glow: [{ t: 0, v: 1 }] } } });
+    expect(r.summary).toContain('Stage: animated (exposure, color)');
+    expect(r.warnings.join('\n')).toMatch(/unknown keyframe track "glow"/);
+    const at = stageAt(r.doc.scene, 1);
+    expect(at.exposure).toBeCloseTo(0.5);
+    expect(at.color).toBe('#808080');
+    expect(at.color2).toBe(r.doc.scene.color2);
+    expect(stageAt(r.doc.scene, 3).exposure).toBe(0);
+    expect(docToSetup(r.doc).scene!.keyframes!.color[1].v).toBe('#ffffff');
+    expect(applySetup(r.doc, docToSetup(r.doc), ctx).summary).toEqual(['No visible changes.']);
+    expect(applyPatch(r.doc, { scene: { keyframes: null } }).doc.scene.tracks).toBeUndefined();
+  });
+});
