@@ -14,7 +14,8 @@ import { LIGHTING_PRESETS, SHADOW_OPACITY, stageAt } from '../core/stage';
 import { SAMPLES } from '../three/samples';
 import { engine } from '../three/engine';
 import { useEffect, useRef, useState } from 'react';
-import type { BackgroundMode, FloorSettings, SampleId, SceneObject, StageLight } from '../types';
+import type { BackgroundMode, FloorSettings, LengthUnit, SampleId, SceneObject, StageLight } from '../types';
+import { UNIT_MM, autoUnitMm } from '../types';
 import { detectLowEnd, useQuality, type QualityMode } from '../three/quality';
 import { MaterialsSection } from './MaterialsPanel';
 import { MotionSection } from './MotionPanel';
@@ -268,6 +269,30 @@ function ObjectsSection() {
               ]}
             />
           </Field>
+          {selected.source.kind !== 'group' && (
+            <Field label="Size" title="Fit: scaled to a standard size. A unit: keeps the file's real size, so parts of one CAD set keep their sizes relative to each other">
+              <Select
+                testId="object-units"
+                value={selected.units ?? ''}
+                onChange={(v) =>
+                  mutate((d) => {
+                    const o = d.objects.find((x) => x.id === selected.id);
+                    if (!o) return;
+                    if (v) o.units = v as LengthUnit;
+                    else delete o.units;
+                    if (!d.scene.unitMm) {
+                      const mm = autoUnitMm(d.objects, (x) => (x.units && engine.objects.get(x.id)?.model ? engine.objects.get(x.id)!.fileRadius * UNIT_MM[x.units] : null));
+                      if (mm) d.scene.unitMm = mm;
+                    }
+                  })
+                }
+                options={[
+                  { value: '', label: 'Fit' },
+                  ...(Object.keys(UNIT_MM) as LengthUnit[]).map((u) => ({ value: u, label: `Real size, file in ${u}` })),
+                ]}
+              />
+            </Field>
+          )}
           {objects.length > 1 && (
             <>
               <Field label="Spin" title="Its own turntable: turns this object (or group) about its vertical axis while the rest stays still">

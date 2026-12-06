@@ -678,3 +678,31 @@ describe('surfaces sharing faces', () => {
     expect(r.summary.join(' ')).toContain('"Paint" shares faces with "Mark" and draws over it');
   });
 });
+
+describe('file units (real sizes)', () => {
+  it('picks a round number of mm per scene unit near the largest real radius', async () => {
+    const { autoUnitMm } = await import('../src/types');
+    const o = (units?: 'mm' | 'cm') => ({ ...doc().objects[0], units });
+    expect(autoUnitMm([o('mm')], () => 11)).toBe(10);
+    expect(autoUnitMm([o('mm'), o('mm')], (x) => (x === undefined ? null : 18))).toBe(20);
+    expect(autoUnitMm([o()], () => 11)).toBeNull();
+    expect(autoUnitMm([o('cm')], () => 380)).toBe(500);
+  });
+
+  it('keeps an object at its file size, sets scene.unitMm from it and reports both', () => {
+    const r = applySetup(doc(), { ...docToSetup(doc()), objects: [{ name: 'Phone', units: 'millimetres' }] } as never, { ...ctx, fileRadius: () => 11 });
+    expect(r.errors).toEqual([]);
+    expect(r.doc.objects[0].units).toBe('mm');
+    expect(r.doc.scene.unitMm).toBe(10);
+    expect(r.summary.join('\n')).toContain('Object "Phone": real size (file in mm)');
+    expect(r.summary.join('\n')).toContain('1 scene unit = 10 mm');
+    expect(docToSetup(r.doc).objects![0].units).toBe('mm');
+    expect(docToSetup(r.doc).scene?.unitMm).toBe(10);
+    const bad = applyPatch(r.doc, { objects: { Phone: { units: 'furlongs' } } });
+    expect(bad.warnings.join('\n')).toContain('unknown (mm, cm, m, in)');
+    expect(bad.doc.objects[0].units).toBe('mm');
+    const fitted = applyPatch(r.doc, { objects: { Phone: { units: null } } });
+    expect(fitted.doc.objects[0].units).toBeUndefined();
+    expect(fitted.summary.join('\n')).toContain('fitted to radius 1 again');
+  });
+});

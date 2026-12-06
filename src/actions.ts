@@ -636,7 +636,9 @@ function addObject(source: import('./types').ModelSource, name?: string) {
     let n = name ?? (source.kind === 'sample' ? source.id[0].toUpperCase() + source.id.slice(1) : source.name.replace(/\.[^.]+$/, ''));
     const base = n;
     for (let i = 2; d.objects.some((o) => o.name === n); i++) n = `${base} ${i}`;
-    d.objects.push(makeObject(source, { id, name: n, position: d.objects.length ? nextObjectPosition() : [0, 0, 0] }));
+    // Files added to objects kept at their real size (one CAD set) keep theirs too.
+    const units = source.kind === 'file' ? d.objects.find((o) => o.units)?.units : undefined;
+    d.objects.push(makeObject(source, { id, name: n, position: d.objects.length ? nextObjectPosition() : [0, 0, 0], ...(units ? { units } : {}) }));
     d.model = d.objects[0].source;
   });
   useUI.getState().set({ selectedObjectId: id });

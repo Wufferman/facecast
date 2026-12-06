@@ -49,6 +49,36 @@ export interface SceneObject {
   materials?: Record<string, MaterialOverride>;
   /** Its own turntable: turns about its vertical axis (its parent's up), on top of its rotation. */
   spin?: ObjectSpin;
+  /**
+   * The file's length unit: the object keeps its real size (scene.unitMm millimetres per scene
+   * unit) instead of being fitted to radius 1, so parts of one CAD set keep their relative sizes.
+   */
+  units?: LengthUnit;
+}
+
+export type LengthUnit = 'mm' | 'cm' | 'm' | 'in';
+/** Millimetres in one of each unit. */
+export const UNIT_MM: Record<LengthUnit, number> = { mm: 1, cm: 10, m: 1000, in: 25.4 };
+
+/**
+ * Millimetres per scene unit for objects kept at their real size: a round number (1, 2 or 5
+ * × 10ⁿ) near the largest one's radius, so it is about 1 scene unit, as fitted objects are.
+ * `radiusMm` gives an object's bounding radius in mm (null until loaded).
+ */
+export function autoUnitMm(objects: SceneObject[], radiusMm: (o: SceneObject) => number | null): number | null {
+  let r = 0;
+  for (const o of objects) if (o.units) r = Math.max(r, radiusMm(o) ?? 0);
+  if (!(r > 0)) return null;
+  let best = 1;
+  let err = Infinity;
+  const k = Math.floor(Math.log10(r));
+  for (let e = k - 1; e <= k + 1; e++)
+    for (const a of [1, 2, 5]) {
+      const c = a * 10 ** e;
+      const d = Math.abs(Math.log(r / c));
+      if (d < err) [best, err] = [Number(c.toPrecision(3)), d];
+    }
+  return best;
 }
 
 /** `revolutions` turns (negative = clockwise from above) between `start` and `end` (seconds), then holds. */
@@ -525,6 +555,8 @@ export interface SceneSettings {
   floor?: FloorSettings;
   /** Which model axis points up. CAD files are often Z-up. */
   upAxis: 'y' | 'z';
+  /** Real size: millimetres per scene unit, for objects with file units (set from the first one). */
+  unitMm?: number;
   bloom: { enabled: boolean; strength: number; radius: number; threshold: number };
   /**
    * Depth of field: sharp around the shot's focus point (its target unless it sets one),

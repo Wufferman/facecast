@@ -121,7 +121,10 @@ export function makeObject(source: ModelSource, init: Partial<SceneObject> = {})
     upAxis: init.upAxis ?? 'y',
     tracks: init.tracks ?? {},
     ...(init.ground ? { ground: true } : {}),
+    // Old projects' look changes: kept until the editor turns them into part materials.
+    ...(init.materials && Object.keys(init.materials).length ? { materials: init.materials } : {}),
     ...(init.spin ? { spin: init.spin } : {}),
+    ...(init.units ? { units: init.units } : {}),
   };
 }
 

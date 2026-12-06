@@ -13,6 +13,7 @@ import * as THREE from 'three';
 import type { CameraPose } from '../core/timeline';
 import { uid } from '../core/ids';
 import type { AssetMeta, EditList, SampleId } from '../types';
+import { UNIT_MM } from '../types';
 import type { CameraMoveKind } from '../core/cameraMoves';
 import type { InsertDirection, InsertStyle } from '../core/insertion';
 import { changedPaths, diffSetup, mergeNamed, preparePatch, rebaseSetup, summarizePaths } from '../core/setupMerge';
@@ -1232,12 +1233,21 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
       if (!has('rotation') && Math.abs(pl.rotation) > 0.5) notes.push(`"${layer.name}" can't rotate (${layer.kind}); it shows turned by ${-pl.rotation}° from the up you asked for.`);
       applied = applied.map((k) => `${k} ${values[k]}`);
     }
+    // Objects kept at their real size: the canvas in mm on the product (scale 1).
+    const owner = surface.parts[0] ? doc.objects.find((o) => o.id === (surface.parts[0].object ?? doc.objects[0]?.id)) : undefined;
+    const ownerEntry = surface.parts[0] ? engine.entryOf(surface.parts[0]) : undefined;
+    let shortMm: number | null = null;
+    if (owner?.units && ownerEntry) {
+      const perFileUnit = ownerEntry.normalizer.getWorldScale(new THREE.Vector3()).x;
+      if (perFileUnit > 0) shortMm = Number(((pl.shortSide / perFileUnit) * UNIT_MM[owner.units]).toPrecision(3));
+    }
     const message =
       `On "${surface.name}"${pl.part ? ` (part "${pl.part}")` : ''}: canvas x ${pl.x}%, y ${pl.y}%, rotation ${pl.rotation}° makes (${pl.up.join(', ')}) read as up. ` +
-      `The canvas short side is ${pl.shortSide} scene units there (a size of 10% ≈ ${Number((pl.shortSide * 0.1).toPrecision(3))} units).` +
+      `The canvas short side is ${pl.shortSide} scene units there (a size of 10% ≈ ${Number((pl.shortSide * 0.1).toPrecision(3))} units)` +
+      (shortMm ? `, ${shortMm} mm on the real part (10% ≈ ${Number((shortMm * 0.1).toPrecision(3))} mm).` : '.') +
       (applied.length ? ` Set on "${p.layer}": ${applied.join(', ')}.` : '');
     return {
-      result: { x: pl.x, y: pl.y, rotation: pl.rotation, short_side: pl.shortSide, point: pl.point, normal: pl.normal, distance: pl.distance, inside: pl.inside, ...(pl.mirrored ? { mirrored: true } : {}), message, ...(notes.length ? { warnings: notes } : {}) },
+      result: { x: pl.x, y: pl.y, rotation: pl.rotation, short_side: pl.shortSide, ...(shortMm ? { short_side_mm: shortMm } : {}), point: pl.point, normal: pl.normal, distance: pl.distance, inside: pl.inside, ...(pl.mirrored ? { mirrored: true } : {}), message, ...(notes.length ? { warnings: notes } : {}) },
       note: `x ${pl.x}% y ${pl.y}% ${pl.rotation}°`,
     };
   },

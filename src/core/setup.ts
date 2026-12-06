@@ -4,7 +4,7 @@
  * except geometry and binary assets. Used to hand the setup to an AI agent and
  * apply its answer back.
  */
-import { CAMERA_PATHS, type MaterialValueKey } from '../types';
+import { CAMERA_PATHS, UNIT_MM, autoUnitMm, type LengthUnit, type MaterialValueKey } from '../types';
 import type {
   KeyLight,
   StageLight,
@@ -189,6 +189,8 @@ export interface SetupObject {
   group?: string[];
   /** Its own turntable; null stops it. */
   spin?: { revolutions?: number; start?: number; end?: number; ease?: EaseName } | null;
+  /** The file's length unit: keep its real size (scene.unitMm mm per scene unit); null fits it to radius 1 again. */
+  units?: LengthUnit | null;
 }
 
 /**
@@ -298,7 +300,9 @@ export interface MeshInfo {
 export interface ModelInfo {
   name: string;
   meshes: MeshInfo[];
-  objects?: { name: string; file: string; parent: string | null }[];
+  objects?: { name: string; file: string; parent: string | null; units?: string; size_mm?: [number, number, number] }[];
+  /** Real size: millimetres per scene unit (objects with file units keep their size). */
+  scene_unit_mm?: number;
   /** Canvas aspect (width / height) of each existing Surface, for precise layouts. */
   surfaces?: { name: string; aspect: number | "frame" }[];
   clips: string[];
@@ -353,6 +357,7 @@ export function docToSetup(doc: Doc): Setup {
       keyframes: keysOut(o.tracks ?? {}),
       ...(o.ground ? { ground: true } : {}),
       ...(o.spin ? { spin: { ...o.spin } } : {}),
+      ...(o.units ? { units: o.units } : {}),
       ...(o.source.kind === 'group' ? { group: (doc.objects ?? []).filter((m) => m.parent === o.id).map((m) => m.name) } : {}),
     })),
     materials: (doc.materials ?? []).map((m) => {
@@ -600,11 +605,11 @@ function referenceParts() {
 Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "scene", "animation", "objects": [...], "materials": [...], "rigs": [...], "surfaces": [...], "scenes": [...], "camera" }\`.
 
 - **timeline**: \`duration\` (seconds), \`fps\` (24/25/30/50/60), \`loop\` (bool).
-- **scene**: \`background\` ("gradient" | "solid" | "transparent"), \`color\`, \`color2\` (hex), \`envIntensity\` (0–3), \`exposure\` (0.2–3), \`toneMapping\` ("aces" default, dims whites and shifts strong colours | "agx" | "neutral" | "none": exact colours, white stays white), \`shadow\` (bool), \`floor\`: { \`type\` ("shadow": only the shadow, default | "infinite": a floor fading into the background | "cyclorama": floor curving up into a wall behind, at −z), \`color\` (default: the background's bottom colour, seamless), \`shadow\` 0–1 (0.32), \`contact\` 0–1 (dark shadow where objects touch; 0) }, \`upAxis\` ("y" | "z"), \`bloom\`: { \`enabled\`, \`strength\` 0–4, \`threshold\` 0–2 (only pixels brighter than this glow), \`radius\` 0–1 }. \`dof\` (depth of field): { \`enabled\`, \`strength\` 0–10, \`range\` (depth kept sharp) }, sharp at each shot's \`focus\` [x,y,z] (default its target; keys blend it: rack focus). \`preset\`, \`key\`, \`lights\` (topic "lighting"). \`keyframes\`: tracks \`exposure\`, \`envIntensity\`, \`color\`, \`color2\`, \`bloom\` (strength) animate the stage.
+- **scene**: \`background\` ("gradient" | "solid" | "transparent"), \`color\`, \`color2\` (hex), \`envIntensity\` (0–3), \`exposure\` (0.2–3), \`toneMapping\` ("aces" default, dims whites and shifts strong colours | "agx" | "neutral" | "none": exact colours, white stays white), \`shadow\` (bool), \`floor\`: { \`type\` ("shadow": only the shadow, default | "infinite": a floor fading into the background | "cyclorama": floor curving up into a wall behind, at −z), \`color\` (default: the background's bottom colour, seamless), \`shadow\` 0–1 (0.32), \`contact\` 0–1 (dark shadow where objects touch; 0) }, \`upAxis\` ("y" | "z"), \`unitMm\` (millimetres per scene unit for objects with \`units\`; set automatically to a round number near the largest one's radius), \`bloom\`: { \`enabled\`, \`strength\` 0–4, \`threshold\` 0–2 (only pixels brighter than this glow), \`radius\` 0–1 }. \`dof\` (depth of field): { \`enabled\`, \`strength\` 0–10, \`range\` (depth kept sharp) }, sharp at each shot's \`focus\` [x,y,z] (default its target; keys blend it: rack focus). \`preset\`, \`key\`, \`lights\` (topic "lighting"). \`keyframes\`: tracks \`exposure\`, \`envIntensity\`, \`color\`, \`color2\`, \`bloom\` (strength) animate the stage.
 - **animation**: \`turntable\`: { \`enabled\`, \`revolutions\` (per timeline, may be negative) }, \`clip\` (glTF clip name or null), \`clipSpeed\`.
 
 **Objects** — the 3D files in the scene (you can move and animate them, not add new ones). Each is scaled to fit a sphere of radius 1 and stands on the floor at its position:
-- \`name\` (existing object), \`position\` [x, y, z] in scene units (1 ≈ the object's radius; y is up, 0 = floor), \`rotation\` [x, y, z] in degrees, \`scale\` (1 = as loaded), \`visible\`, \`parent\` (name of an object to attach to: it then moves, turns and scales with the parent, and its position is relative to the parent), \`keyframes\`: tracks \`px\`, \`py\`, \`pz\`, \`rx\`, \`ry\`, \`rz\`, \`scale\`, \`visible\`. \`visible_range\` [start, end]: shown only then. \`ground\`: true for a floor or backdrop (checks ignore it). To restyle parts of the file (keeping its textures), use the top-level \`materials\` with \`"fromFile": true\`. \`spin\`: { \`revolutions\` (−: clockwise), \`start\`, \`end\` (s; default the whole timeline), \`ease\` (linear) } turns just this object (or group) about its vertical axis; null stops it. \`group\`: [object names] makes this object a group of them (a new name creates it at their middle): they keep their place and move, turn and scale with it; their positions become relative to it.
+- \`name\` (existing object), \`position\` [x, y, z] in scene units (1 ≈ the object's radius; y is up, 0 = floor), \`rotation\` [x, y, z] in degrees, \`scale\` (1 = as loaded), \`visible\`, \`parent\` (name of an object to attach to: it then moves, turns and scales with the parent, and its position is relative to the parent), \`keyframes\`: tracks \`px\`, \`py\`, \`pz\`, \`rx\`, \`ry\`, \`rz\`, \`scale\`, \`visible\`. \`visible_range\` [start, end]: shown only then. \`ground\`: true for a floor or backdrop (checks ignore it). \`units\` ("mm" | "cm" | "m" | "in"; null = fitted again): keep the file's real size instead of fitting it to radius 1, so parts of one CAD set keep their sizes relative to each other (objects then show \`size_mm\`, the size in the file at scale 1; scene.unitMm says how many mm one scene unit is; \`scale\` still multiplies). To restyle parts of the file (keeping its textures), use the top-level \`materials\` with \`"fromFile": true\`. \`spin\`: { \`revolutions\` (−: clockwise), \`start\`, \`end\` (s; default the whole timeline), \`ease\` (linear) } turns just this object (or group) about its vertical axis; null stops it. \`group\`: [object names] makes this object a group of them (a new name creates it at their middle): they keep their place and move, turn and scale with it; their positions become relative to it.
 - Animate objects together: e.g. a phone sliding onto a charger (\`px\` keys), a lid opening (\`rx\`), a device dropping in (\`py\` from 2 to 0, ease "easeOut"), earbuds attached to their case (\`parent\`). The turntable spins everything; \`spin\` turns one object or group.
 - Inserting one object into another (a card into a slot, a plug into a socket, a watch onto a dock): give the inserted object its final, seated \`position\`/\`rotation\` as the last keys, and start it outside along the insertion axis (e.g. 1–1.5 × its size above for a top slot). For a natural move, add a key where it is lined up just outside the opening (same rotation as seated), hold it ~0.1 s, then push straight in with "easeInOut"; the first key may come from the side, tilted 15–25°. Attaching it to the receiving object (\`parent\`) makes the axes follow that object.
 
@@ -929,6 +934,8 @@ function isDescendant(objects: Doc['objects'], id: string, ancestor: string): bo
 }
 
 export interface ApplyContext {
+  /** An object's bounding radius in its file's own units (null until loaded). */
+  fileRadius?(objectId: string): number | null;
   /** Resolves a mesh target to triangles; returns an error string when it can't. */
   resolveTarget(target: Exclude<SetupTarget, 'existing' | 'screen' | 'state'>): SurfacePart[] | string;
   /** The region of a Surface's canvas no other part lies on ([x0, y0, x1, y1] in %), or an error. */
@@ -1074,6 +1081,12 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       if (!sc.shadow && f.shadow !== undefined) warnings.push('scene.floor.shadow has no effect while scene.shadow is false.');
     }
     if (s.upAxis === 'y' || s.upAxis === 'z') sc.upAxis = s.upAxis;
+    if (s.unitMm === null) delete sc.unitMm;
+    else if (s.unitMm !== undefined) {
+      const v = Number(s.unitMm);
+      if (Number.isFinite(v) && v > 0) sc.unitMm = Math.min(1e6, Math.max(1e-3, v));
+      else warnings.push(`scene.unitMm must be a positive number (millimetres per scene unit); kept.`);
+    }
     if (s.key === null) delete sc.key;
     else if (s.key && typeof s.key === 'object') {
       const k: KeyLight = { ...sc.key };
@@ -1202,7 +1215,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       const v3 = (v: unknown, fb: [number, number, number], lo: number, hi: number): [number, number, number] =>
         Array.isArray(v) && v.length === 3 ? [clamp(v[0], lo, hi, fb[0]), clamp(v[1], lo, hi, fb[1]), clamp(v[2], lo, hi, fb[2])] : fb;
       // Keys get new ids on every apply: compare what they do, so only real changes are reported.
-      const state = () => JSON.stringify([o.position, o.rotation, o.scale, o.visible, o.parent, !!o.ground, o.spin ?? null, Object.entries(o.tracks).map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])])]);
+      const state = () => JSON.stringify([o.position, o.rotation, o.scale, o.visible, o.parent, !!o.ground, o.spin ?? null, o.units ?? null, Object.entries(o.tracks).map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])])]);
       const before = state();
       o.position = v3(so.position, o.position, -100, 100);
       o.rotation = v3(so.rotation, o.rotation, -3600, 3600);
@@ -1242,6 +1255,12 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
         if (so.ground) o.ground = true;
         else delete o.ground;
       }
+      if (so.units === null) delete o.units;
+      else if (so.units !== undefined) {
+        const u = String(so.units).toLowerCase().replace(/^(millimet(er|re)s?)$/, 'mm').replace(/^(centimet(er|re)s?)$/, 'cm').replace(/^(met(er|re)s?)$/, 'm').replace(/^(inch(es)?|")$/, 'in');
+        if (u in UNIT_MM) o.units = u as LengthUnit;
+        else warnings.push(`Object "${so.name}": units ${JSON.stringify(so.units)} unknown (mm, cm, m, in); kept as it was.`);
+      }
       if (so.spin === null) delete o.spin;
       else if (so.spin && typeof so.spin === 'object') {
         const sp = so.spin;
@@ -1263,12 +1282,24 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       }
       if (state() !== before) {
         const spin = o.spin ? `, spinning ${o.spin.revolutions} turn${Math.abs(o.spin.revolutions) === 1 ? '' : 's'} ${o.spin.start}–${o.spin.end}s` : '';
-        const what = (Object.keys(o.tracks).length ? `animated (${Object.keys(o.tracks).join(', ')})` : 'moved') + spin;
+        const sized = (o.units ?? null) !== (JSON.parse(before)[7] ?? null);
+        const what = sized ? (o.units ? `real size (file in ${o.units})` : 'fitted to radius 1 again') : (Object.keys(o.tracks).length ? `animated (${Object.keys(o.tracks).join(', ')})` : 'moved') + spin;
         summary.push(`Object "${o.name}": ${what}`);
       }
     }
   }
   if (Array.isArray(setup.objects)) groupMembers(out.objects, setup.objects, warnings, summary);
+  // Real sizes need a scale: a round number of mm per scene unit, from the largest such object.
+  if (!out.scene.unitMm && out.objects.some((o) => o.units) && ctx.fileRadius) {
+    const mm = autoUnitMm(out.objects, (o) => {
+      const r = ctx.fileRadius!(o.id);
+      return r && o.units ? r * UNIT_MM[o.units] : null;
+    });
+    if (mm) {
+      out.scene.unitMm = mm;
+      summary.push(`Real sizes: 1 scene unit = ${mm} mm (scene.unitMm)`);
+    }
+  }
 
   if (Array.isArray(setup.materials)) {
     const materials: PartMaterial[] = [];

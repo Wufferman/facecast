@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { setGroupSource } from '../content/compositor';
 import { legacyMaterials } from './legacyMaterials';
-import type { Doc, ModelSource, PartMaterial, Scene, SceneSettings, Surface, SurfacePart, Vec3 } from '../types';
+import type { Doc, ModelSource, PartMaterial, Scene, SceneObject, SceneSettings, Surface, SurfacePart, Vec3 } from '../types';
+import { UNIT_MM } from '../types';
 import type { TriangleGraph } from '../core/meshGraph';
 import { evaluateCamera, trackOr, type CameraPose } from '../core/timeline';
 import { cameraRoll, setCameraRoll } from './cameraRoll';
@@ -352,6 +353,12 @@ export class Engine {
     return loaded;
   }
 
+  /** Scene units per file unit for an object kept at its real size, or null (fit radius 1). */
+  static fixedScale(doc: Doc, o: SceneObject): number | null {
+    const mm = doc.scene.unitMm;
+    return o.units && mm && mm > 0 ? UNIT_MM[o.units] / mm : null;
+  }
+
   /**
    * Makes the loaded objects match the document: loads new files, drops removed objects,
    * re-parents, and applies up axes. Resolves once everything needed is loaded.
@@ -388,14 +395,16 @@ export class Engine {
               disposeObject3D(object);
               return;
             }
+            entry.fixedScale = Engine.fixedScale(doc, o);
             entry.setModel(object, clips, o.upAxis);
             this.onObjectLoaded(entry);
           }),
         );
       } else if (e.upAxis !== o.upAxis && e.model) {
+        e.fixedScale = Engine.fixedScale(doc, o);
         e.setUpAxis(o.upAxis);
         structural = true;
-      }
+      } else if (e.model && e.setFixedScale(Engine.fixedScale(doc, o))) structural = true;
     }
     this.objects = ordered;
     // Parenting: an object hangs under its parent's root (or the turntable pivot).

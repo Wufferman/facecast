@@ -5,6 +5,7 @@ import { Engine, engine } from './engine';
 import { useDoc } from '../state/store';
 import { useUI } from '../state/ui';
 import type { Doc } from '../types';
+import { UNIT_MM, autoUnitMm } from '../types';
 
 /** Pushes document changes into the imperative engine. */
 export function useEngineSync() {
@@ -14,12 +15,12 @@ export function useEngineSync() {
 
     // What requires (re)loading or re-parenting; plain transform edits don't.
     const structure = (doc: Doc) =>
-      JSON.stringify((doc.objects ?? []).map((o) => [o.id, o.name, Engine.sourceId(o.source), o.parent, o.upAxis]));
+      JSON.stringify([doc.scene.unitMm ?? null, (doc.objects ?? []).map((o) => [o.id, o.name, Engine.sourceId(o.source), o.parent, o.upAxis, o.units ?? null])]);
 
     const sync = async (doc: Doc) => {
       const key = structure(doc);
       if (key !== lastStructure) {
-        const prevSources = new Set(JSON.parse(lastStructure || '[]').map((x: unknown[]) => x[2]));
+        const prevSources = new Set(((JSON.parse(lastStructure || '[null, []]') as [unknown, unknown[][]])[1] ?? []).map((x) => x[2]));
         const newSources = (doc.objects ?? []).filter((o) => !prevSources.has(Engine.sourceId(o.source)));
         lastStructure = key;
         if (newSources.length) useUI.getState().set({ loading: `Loading ${newSources.map((o) => o.name).join(', ')}…` });
@@ -36,6 +37,11 @@ export function useEngineSync() {
       }
       // Old projects: look changes on objects become part materials, once their models are in.
       const cur = useDoc.getState().doc;
+      // Objects at real size need millimetres per scene unit: pick it once they are loaded.
+      if (!cur.scene.unitMm && cur.objects.some((o) => o.units)) {
+        const mm = autoUnitMm(cur.objects, (o) => (o.units && engine.objects.get(o.id)?.model ? engine.objects.get(o.id)!.fileRadius * UNIT_MM[o.units] : null));
+        if (mm) return useDoc.getState().load({ ...cur, scene: { ...cur.scene, unitMm: mm } }, { keepHistory: true });
+      }
       if (cur.objects.some((o) => o.materials)) {
         const converted = withoutLegacyMaterials(cur, engine);
         if (converted !== cur) return useDoc.getState().load(converted, { keepHistory: true });

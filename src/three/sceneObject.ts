@@ -88,6 +88,12 @@ export class ObjectEntry {
   mixer: THREE.AnimationMixer | null = null;
   /** Height after normalisation (radius-1 units). */
   height = 1;
+  /** Scene units per file unit when the object keeps its real size; null = fit to radius 1. */
+  fixedScale: number | null = null;
+  /** Bounding radius in the file's own units. */
+  fileRadius = 1;
+  /** Bounding box size in the file's own units (after the up axis). */
+  fileSize: [number, number, number] = [0, 0, 0];
   sourceId = '';
   upAxis: 'y' | 'z' = 'y';
   graphs = new Map<number, TriangleGraph>();
@@ -167,12 +173,22 @@ export class ObjectEntry {
     });
     if (box.isEmpty()) return;
     const sphere = box.getBoundingSphere(new THREE.Sphere());
-    const s = 1 / Math.max(1e-9, sphere.radius);
+    this.fileRadius = sphere.radius;
+    this.fileSize = box.getSize(new THREE.Vector3()).toArray() as [number, number, number];
+    const s = this.fixedScale ?? 1 / Math.max(1e-9, sphere.radius);
     const c = box.getCenter(new THREE.Vector3());
     this.normalizer.scale.setScalar(s);
     this.normalizer.position.set(-c.x * s, -box.min.y * s, -c.z * s);
     this.height = (box.max.y - box.min.y) * s;
     this.root.updateWorldMatrix(false, true);
+  }
+
+  /** Real size (scene units per file unit) or null to fit radius 1; re-fits when it changes. */
+  setFixedScale(v: number | null): boolean {
+    if (v === this.fixedScale) return false;
+    this.fixedScale = v;
+    this.normalize();
+    return true;
   }
 
   graph(meshKey: number): TriangleGraph | null {

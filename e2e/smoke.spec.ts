@@ -3315,3 +3315,45 @@ test('motion rigs: an agent stretches a section and swings a part; overlays buil
   await viewer.waitForTimeout(1500);
   expect(playerErrors).toEqual([]);
 });
+
+test('file units: objects keep their real sizes relative to each other; sizes in mm for the agent', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+  await page.evaluate(() => (window as any).__facecast.actions.addSampleObject('handheld'));
+  await page.waitForFunction(() => (window as any).__facecast.engine.objects.size === 2 && [...(window as any).__facecast.engine.objects.values()].every((e: any) => e.model));
+  const sizes = () =>
+    page.evaluate(() => {
+      const f = (window as any).__facecast;
+      return f.doc().objects.map((o: any) => {
+        const e = f.engine.objects.get(o.id);
+        e.root.updateWorldMatrix(true, true);
+        return e.normalizer.getWorldScale(new e.root.position.constructor()).x;
+      });
+    });
+  const [a0, b0] = await sizes();
+  expect(Math.abs(a0 - b0) / a0).toBeLessThan(0.01);
+  const [first, second] = await page.evaluate(() => (window as any).__facecast.doc().objects.map((o: any) => o.name));
+  const r = await page.evaluate(([a, b]) => (window as any).__facecast.agent('apply_setup', { setup: { objects: { [a]: { units: 'mm' }, [b]: { units: 'cm' } } } }), [first, second]);
+  expect(JSON.stringify(r)).toContain('1 scene unit =');
+  await page.waitForFunction(() => (window as any).__facecast.doc().scene.unitMm > 0);
+  await expect.poll(async () => { const [a, b] = await sizes(); return Math.round((b / a) * 100) / 100; }).toBe(10);
+  // The largest object is about one scene unit across its radius, like fitted ones.
+  const radius = await page.evaluate(() => {
+    const f = (window as any).__facecast;
+    const o = f.doc().objects[1];
+    return (f.engine.objects.get(o.id).fileRadius * 10) / f.doc().scene.unitMm;
+  });
+  expect(radius).toBeGreaterThan(0.5);
+  expect(radius).toBeLessThan(2.1);
+  const scene = await page.evaluate(() => (window as any).__facecast.agent('get_scene', {}));
+  const model = (scene as any).model ?? (scene as any).result?.model;
+  expect(model.scene_unit_mm).toBeGreaterThan(0);
+  expect(model.objects[0].units).toBe('mm');
+  expect(model.objects[1].size_mm[0]).toBeCloseTo(model.objects[0].size_mm[0] * 10, 0);
+  // The panel shows it; Fit goes back to the standard size.
+  await page.evaluate((id) => (window as any).__facecast.ui().set({ selectedObjectId: id }), await page.evaluate(() => (window as any).__facecast.doc().objects[0].id));
+  await expect(page.getByTestId('object-units')).toHaveValue('mm');
+  await page.getByTestId('object-units').selectOption('');
+  await expect.poll(async () => { const [a] = await sizes(); return Math.abs(a - a0) / a0 < 0.01; }).toBe(true);
+  expect(errors).toEqual([]);
+});

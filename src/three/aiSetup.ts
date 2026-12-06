@@ -5,6 +5,7 @@ import { buildSurfaceGeometry } from './overlay';
 import { isFontAsset } from '../content/fonts';
 import type { Engine } from './engine';
 import type { Doc, MaterialPart, SurfacePart, UVSettings } from '../types';
+import { UNIT_MM } from '../types';
 import { originalMaterials } from './sceneObject';
 import { restBounds } from './rigDriver';
 import { facingVector, type ApplyContext, type Facing, type MeshInfo, type ModelInfo, type SetupTarget } from '../core/setup';
@@ -146,15 +147,25 @@ export function modelInfo(engine: Engine, doc: Doc): ModelInfo {
   const label = (o: Doc['objects'][number]) => (o.source.kind === 'sample' ? `${o.name} (sample "${o.source.id}")` : o.source.kind === 'group' ? `${o.name} (group)` : `${o.name} (${o.source.name})`);
   const modelName = doc.objects.length ? doc.objects.map(label).join(', ') : 'none';
   const surfaces = doc.surfaces.map((s) => ({ name: s.name, aspect: s.screen ? ('frame' as const) : r3(engine.surfaceVisual(s.id)?.aspect ?? 1) }));
-  const objects = doc.objects.map((o) => ({ name: o.name, file: o.source.kind === 'sample' ? `sample ${o.source.id}` : o.source.kind === 'group' ? 'group (no file)' : o.source.name, parent: doc.objects.find((p) => p.id === o.parent)?.name ?? null }));
+  const objects = doc.objects.map((o) => {
+    const size = o.units ? engine.objects.get(o.id)?.fileSize : null;
+    return {
+      name: o.name,
+      file: o.source.kind === 'sample' ? `sample ${o.source.id}` : o.source.kind === 'group' ? 'group (no file)' : o.source.name,
+      parent: doc.objects.find((p) => p.id === o.parent)?.name ?? null,
+      ...(o.units ? { units: o.units } : {}),
+      ...(o.units && size ? { size_mm: size.map((v) => Number((v * UNIT_MM[o.units!]).toPrecision(3))) as [number, number, number] } : {}),
+    };
+  });
   const soundtrack = doc.audio ? { name: doc.audio.name, duration: doc.audio.duration, offset: doc.audio.offset } : null;
-  return { name: modelName, meshes, surfaces, objects, clips: engine.clipNames, assets, soundtrack };
+  return { name: modelName, meshes, surfaces, objects, ...(doc.scene.unitMm && doc.objects.some((o) => o.units) ? { scene_unit_mm: doc.scene.unitMm } : {}), clips: engine.clipNames, assets, soundtrack };
 }
 
 /** Resolves { mesh, facing, tolerance } to triangles of the loaded model. */
 export function targetResolver(engine: Engine): ApplyContext {
   const names = meshNames(engine);
   return {
+    fileRadius: (id) => engine.objects.get(id)?.model ? engine.objects.get(id)!.fileRadius : null,
     measure(parts: MaterialPart[]) {
       const box = new THREE.Box3();
       for (const p of parts) {
