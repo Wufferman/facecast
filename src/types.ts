@@ -126,6 +126,7 @@ export type Tracks = Record<string, Keyframe[]>;
 
 export type MediaKind = 'image' | 'video' | 'gif' | 'lottie';
 export type GeneratorKind =
+  | 'callout'
   | 'shape'
   | 'label'
   | 'icon'
@@ -223,6 +224,13 @@ export interface Layer {
   follow?: string;
   /** With follow: offset from the followed point, % of the frame [x, y]. */
   followOffset?: [number, number];
+  /**
+   * A point to follow, in scene units: on the followed object (its own space, so it moves and
+   * turns with it), or in the world without follow. A callout's leader line ends there.
+   */
+  anchor?: Vec3;
+  /** Hidden while something is in front of the followed point (seen from the camera). */
+  occlude?: boolean;
   /** Screen Surfaces: show the layer only in frames of these shapes (per-format captions). */
   aspects?: FrameShape[];
 }

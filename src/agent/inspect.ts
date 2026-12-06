@@ -556,7 +556,7 @@ export function inspectMoment(doc: Doc, t: number, opts: InspectOptions): Moment
       // Drawn over the frame: always in view, 1080 px on the short side of the frame.
       const line: Line = { key: `S:${s.id}`, head: `screen surface ${q(s.name)}`, fields: [['frame', s.visible ? 'over the frame' : 'hidden']] };
       lines.push(line);
-      const stack = s.visible ? screenStack([s], opts.aspect, (n) => engine.locate(doc, n, cam)) : null;
+      const stack = s.visible ? screenStack([s], opts.aspect, (n, anchor, occlude) => engine.locate(doc, n, cam, anchor, occlude)) : null;
       if (!stack) continue;
       const rep = surfaceLayers(stack, doc, t, opts.aspect, 1080);
       lines.push(...rep.lines);

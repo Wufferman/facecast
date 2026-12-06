@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import type { Doc, ModelSource, Scene, SceneSettings, Surface, SurfacePart } from '../types';
+import type { Doc, ModelSource, Scene, SceneSettings, Surface, SurfacePart, Vec3 } from '../types';
 import type { TriangleGraph } from '../core/meshGraph';
 import { evaluateCamera, trackOr, type CameraPose } from '../core/timeline';
 import { cameraRoll, setCameraRoll } from './cameraRoll';
 import { stageAt, stageKey } from '../core/stage';
-import { ScreenOverlay, framePoint } from './screenOverlay';
+import { ScreenOverlay, locateIn } from './screenOverlay';
 import { MediaRegistry } from '../content/media';
 import { assetResolver, getAssetBlob } from '../state/assets';
 
@@ -632,20 +632,25 @@ export class Engine {
   }
 
   /** Where an object or Surface (by name) is in the frame now, % from left and top. */
-  locate(doc: Doc, name: string, camera: THREE.Camera | null = this.camera): [number, number] | null {
+  locate(doc: Doc, name: string | undefined, camera: THREE.Camera | null = this.camera, anchor?: Vec3, occlude?: boolean): [number, number] | null {
     if (!camera) return null;
-    const key = name.toLowerCase();
-    const box = new THREE.Box3();
-    const o = doc.objects.find((x) => x.name.toLowerCase() === key);
-    const root = o && this.objects.get(o.id)?.root;
-    if (root) box.setFromObject(root);
-    else {
-      const s = doc.surfaces.find((x) => x.name.toLowerCase() === key);
-      for (const m of s ? this.surfaceOverlays(s.id) : []) box.expandByObject(m);
-    }
-    if (box.isEmpty()) return null;
-    camera.updateMatrixWorld();
-    return framePoint(box.getCenter(new THREE.Vector3()), camera);
+    return locateIn(
+      {
+        root: (key) => {
+          const o = doc.objects.find((x) => x.name.toLowerCase() === key);
+          return o && this.objects.get(o.id)?.root;
+        },
+        surface: (key) => {
+          const s = doc.surfaces.find((x) => x.name.toLowerCase() === key);
+          return s ? this.surfaceOverlays(s.id) : [];
+        },
+        occluders: () => this.meshes.filter((m) => !this.hiddenMeshes.has(m)),
+      },
+      camera,
+      name,
+      anchor,
+      occlude,
+    );
   }
 
   surfaceVisual(id: string): SurfaceVisual | undefined {
@@ -1009,7 +1014,7 @@ export class Engine {
     }
     if (this.gl && this.camera) {
       const size = this.gl.getDrawingBufferSize(this.tmpV2);
-      this.screen.update(doc.surfaces, surfaceT, duration, opts.playing, size.x, size.y, (name) => this.locate(doc, name));
+      this.screen.update(doc.surfaces, surfaceT, duration, opts.playing, size.x, size.y, (name, anchor, occlude) => this.locate(doc, name, this.camera, anchor, occlude));
     }
     this.stats.visibleSurfaces = visibleCount;
     this.stats.totalSurfaces = doc.surfaces.length;

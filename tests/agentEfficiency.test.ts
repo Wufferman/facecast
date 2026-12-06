@@ -265,7 +265,7 @@ describe('screen surfaces', () => {
 
   it('follow, aspects and sizePx only work on screen surfaces', () => {
     const r = applyPatch(doc(), { surfaces: { Badge: { target: { mesh: 'Logo' }, layers: [{ name: 'A', kind: 'label', follow: 'Phone', sizePx: 20 }] } } });
-    expect(r.warnings.join('\n')).toMatch(/follow and aspects only work on screen/);
+    expect(r.warnings.join('\n')).toMatch(/follow, anchor and aspects only work on screen/);
     expect(r.warnings.join('\n')).toMatch(/sizePx only works on screen/);
     expect(r.doc.surfaces.find((s) => s.name === 'Badge')!.layers[0].follow).toBeUndefined();
   });

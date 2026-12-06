@@ -212,6 +212,97 @@ export const label: GeneratorDef = {
   },
 };
 
+/**
+ * A label with a leader line to a point: dot on the point, a line to the label and a short
+ * shelf under its near edge. On a screen Surface with \`follow\` / \`anchor\`, the point tracks a
+ * spot on a 3D object as the camera moves.
+ */
+export const callout: GeneratorDef = {
+  kind: 'callout',
+  label: 'Callout',
+  category: 'Basic',
+  description: 'A label with a leader line to a point (toX, toY); on a screen Surface it can point at a spot on an object.',
+  params: [
+    { key: 'text', label: 'Text', type: 'text', default: 'Feature' },
+    ...pos({ x: 70, y: 30 }),
+    { key: 'toX', label: 'Point X (% of width)', type: 'number', default: 50, min: -50, max: 150, step: 0.5 },
+    { key: 'toY', label: 'Point Y (% of height)', type: 'number', default: 50, min: -50, max: 150, step: 0.5 },
+    { key: 'size', label: 'Text size (% of short side)', type: 'number', default: 4, min: 0.5, max: 50, step: 0.1 },
+    { key: 'color', label: 'Text colour', type: 'color', default: '#ffffff' },
+    ...typeParams({ weight: '600', lineHeight: false }),
+    { key: 'line', label: 'Line colour', type: 'color', default: '#ffffff' },
+    { key: 'lineWidth', label: 'Line width (% of short side)', type: 'number', default: 0.25, min: 0, max: 5, step: 0.05 },
+    { key: 'dot', label: 'Dot size (% of short side)', type: 'number', default: 0.8, min: 0, max: 10, step: 0.1 },
+    { key: 'elbow', label: 'Shelf under the label', type: 'bool', default: true },
+    { key: 'background', label: 'Label background', type: 'color', default: TRANSPARENT },
+    { key: 'draw', label: 'Draw (%)', type: 'number', default: 100, min: 0, max: 100, step: 0.5, hint: 'Animate 0 → 100: the line draws out from the point, then the text fades in' },
+  ],
+  key: () => 0,
+  draw(ctx, w, h, _f, p) {
+    const m = Math.min(w, h);
+    const x = (num(p, 'x', 70) / 100) * w;
+    const y = (num(p, 'y', 30) / 100) * h;
+    const px = (num(p, 'toX', 50) / 100) * w;
+    const py = (num(p, 'toY', 50) / 100) * h;
+    const size = (num(p, 'size', 4) / 100) * m;
+    const draw = Math.min(100, Math.max(0, num(p, 'draw', 100)));
+    // The label sits on the far side of x from the point.
+    const dir = x >= px ? 1 : -1;
+    const gap = size * 0.35;
+    const shelf = bool(p, 'elbow', true) ? size * 1.2 : 0;
+    const pts: [number, number][] = [[px, py], ...(shelf ? ([[x - dir * (gap + shelf), y]] as [number, number][]) : []), [x - dir * gap, y]];
+    const lw = (num(p, 'lineWidth', 0.25) / 100) * m;
+    const line = str(p, 'line', '#ffffff');
+    const k = Math.min(1, draw / 60);
+    if (k > 0 && line !== TRANSPARENT) {
+      const dot = (num(p, 'dot', 0.8) / 100) * m;
+      ctx.fillStyle = line;
+      if (dot > 0) {
+        ctx.beginPath();
+        ctx.arc(px, py, dot, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (lw > 0) {
+        let left = k * pts.slice(1).reduce((a, q, i) => a + Math.hypot(q[0] - pts[i][0], q[1] - pts[i][1]), 0);
+        ctx.strokeStyle = line;
+        ctx.lineWidth = lw;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        for (let i = 1; i < pts.length && left > 0; i++) {
+          const [ax, ay] = pts[i - 1];
+          const [bx, by] = pts[i];
+          const len = Math.hypot(bx - ax, by - ay);
+          const t = len > 0 ? Math.min(1, left / len) : 1;
+          ctx.lineTo(ax + (bx - ax) * t, ay + (by - ay) * t);
+          left -= len;
+        }
+        ctx.stroke();
+      }
+    }
+    const alpha = Math.min(1, Math.max(0, (draw - 60) / 40));
+    if (alpha <= 0) return;
+    ctx.globalAlpha *= alpha;
+    const fill = textStyle(ctx, p, size, { weight: '600' });
+    const content = applyCase(str(p, 'text', ''), str(p, 'case', 'none'));
+    ctx.textAlign = dir > 0 ? 'left' : 'right';
+    ctx.textBaseline = 'middle';
+    const bg = str(p, 'background', TRANSPARENT);
+    if (bg !== TRANSPARENT) {
+      const tw = ctx.measureText(content).width;
+      const pad = size * 0.4;
+      const bx = dir > 0 ? x - pad : x - tw - pad;
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.roundRect(bx, y - size * 0.5 - pad, tw + pad * 2, size + pad * 2, pad);
+      ctx.fill();
+    }
+    ctx.fillStyle = str(p, 'color', '#ffffff');
+    fill(content, x, y);
+  },
+};
+
 const pathCache = new Map<string, Path2D>();
 function path2d(d: string): Path2D | null {
   let p = pathCache.get(d);

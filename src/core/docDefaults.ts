@@ -80,6 +80,8 @@ function fillLayer(l: Partial<Layer>): Layer {
     ...(l.matte === 'alpha' || l.matte === 'invert' ? { matte: l.matte } : {}),
     ...(l.audio?.length ? { audio: l.audio } : {}),
     ...(l.follow ? { follow: l.follow, ...(l.followOffset ? { followOffset: l.followOffset } : {}) } : {}),
+    ...(l.anchor ? { anchor: l.anchor } : {}),
+    ...(l.occlude ? { occlude: true } : {}),
     ...(l.aspects?.length ? { aspects: l.aspects } : {}),
   };
 }

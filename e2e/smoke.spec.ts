@@ -2499,6 +2499,93 @@ test('object spin: one object turns on its own while the other stays still', asy
   }
 });
 
+test('callouts: the leader line ends on a point of the object from any angle, and hides when the point is covered', async ({ page, baseURL }) => {
+  const errors = await openApp(page);
+  const mcp = startMcp(baseURL!, undefined, undefined, 47638);
+  const text = (r: any) => r.content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n');
+  try {
+    await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    const link = /(http\S+#agent=\d+:\S+)/.exec((await mcp.tool('open_editor', { launch: false, wait_seconds: 0.2 })).content[0].text)![1];
+    await page.goto(link);
+    await expect(page.getByTestId('agent-open')).toContainText('Agent connected');
+    await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+    const object = await page.evaluate(() => (window as any).__facecast.doc().objects[0].name);
+    const callout = (anchor: number[], occlude: boolean) => ({
+      surfaces: [
+        {
+          name: 'Notes',
+          target: 'screen',
+          layers: [
+            { name: 'Cam', kind: 'callout', follow: object, anchor, occlude, params: { text: 'Camera', x: 80, y: 15, line: '#ff0000', dot: 2, lineWidth: 0.4, color: '#ff0000' } },
+          ],
+        },
+      ],
+    });
+    // Red pixels' centre in a still, as % of the frame (null when none).
+    const redAt = async (camera: object) => {
+      const dir = mkdtempSync(join(tmpdir(), 'facecast-callout-'));
+      await mcp.tool('export_stills', { dir, times: [0], width: 480, height: 270, camera });
+      const png = readFileSync(join(dir, readdirSync(dir)[0])).toString('base64');
+      return page.evaluate(async (b64) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await img.decode();
+        const c = document.createElement('canvas');
+        c.width = img.width;
+        c.height = img.height;
+        const ctx = c.getContext('2d')!;
+        ctx.drawImage(img, 0, 0);
+        const d = ctx.getImageData(0, 0, img.width, img.height).data;
+        // The dot: the red blob farthest from the label (left and down of it here).
+        let best: [number, number] | null = null;
+        let n = 0;
+        for (let y = 0; y < img.height; y++)
+          for (let x = 0; x < img.width; x++) {
+            const i = (y * img.width + x) * 4;
+            if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] < 60) {
+              n++;
+              if (!best || x + (img.height - y) < best[0] + (img.height - best[1])) best = [x, y];
+            }
+          }
+        return { n, at: best ? [(best[0] / img.width) * 100, (best[1] / img.height) * 100] : null };
+      }, png);
+    };
+    const front = { position: [0.4, 1, 3.4], target: [0, 0.9, 0], fov: 35 };
+    const side = { position: [2.8, 1.6, 2], target: [0, 0.9, 0], fov: 35 };
+    const r = JSON.parse(text(await mcp.tool('apply_setup', { setup: callout([0, 1.4, 0.2], false) })));
+    expect(r.adjusted ?? []).toEqual([]);
+    for (const cam of [front, side]) {
+      const expected = await page.evaluate(
+        ({ cam, object }) => {
+          const f = (window as any).__facecast;
+          const c = f.engine.camera.clone();
+          c.position.set(...cam.position);
+          c.lookAt(...cam.target);
+          c.fov = cam.fov;
+          c.aspect = 16 / 9;
+          c.updateProjectionMatrix();
+          return f.engine.locate(f.doc(), object, c, [0, 1.4, 0.2]);
+        },
+        { cam, object },
+      );
+      const got = await redAt(cam);
+      expect(got.n).toBeGreaterThan(30);
+      expect(Math.abs(got.at![0] - expected[0])).toBeLessThan(2.5);
+      expect(Math.abs(got.at![1] - expected[1])).toBeLessThan(2.5);
+    }
+    // A point straight behind the phone: hidden with occlude, drawn without.
+    await mcp.tool('apply_setup', { setup: callout([0, 0.9, -1.5], true) });
+    expect((await redAt(front)).n).toBe(0);
+    await mcp.tool('apply_setup', { setup: callout([0, 0.9, -1.5], false) });
+    expect((await redAt(front)).n).toBeGreaterThan(30);
+    const layer = await page.evaluate(() => (window as any).__facecast.doc().surfaces.find((s: any) => s.name === 'Notes').layers[0]);
+    expect(layer.anchor).toEqual([0, 0.9, -1.5]);
+    expect(errors).toEqual([]);
+  } finally {
+    await mcp.stop();
+  }
+});
+
 test('stage values blend in scene transitions like the camera does', async ({ page }) => {
   const errors = await openApp(page);
   await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);

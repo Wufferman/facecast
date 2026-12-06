@@ -13,7 +13,7 @@ import { SurfaceVisual, autoResolution } from '../three/surfaceVisual';
 import { PressDriver } from '../three/press';
 import { applyObjectTransform } from '../three/sceneObject';
 import { MediaRegistry } from '../content/media';
-import { ScreenOverlay, framePoint } from '../three/screenOverlay';
+import { ScreenOverlay, locateIn, type LocateScene } from '../three/screenOverlay';
 import { advancePlayback, evaluateCamera, findScene } from '../core/timeline';
 import { setCameraRoll } from '../three/cameraRoll';
 import { SceneBlend, transitionInto } from '../three/transition';
@@ -237,6 +237,28 @@ export async function mount(canvas: HTMLCanvasElement) {
   for (const v of visuals.values()) v.maxTextureSize = profile.surfaceRes;
   // Size each live texture to its Surface's size on screen-relevant scale (small LEDs get small textures).
   const overlayMeshes = new Map<string, { geometry: THREE.BufferGeometry; mesh: THREE.Object3D }[]>();
+  /** Screen layers that follow objects, Surfaces or points (callouts). */
+  let occluders: THREE.Object3D[] | null = null;
+  const locateScene: LocateScene = {
+    root: (key) => {
+      const o = doc.objects?.find((x) => x.name.toLowerCase() === key);
+      return o && objectRoots.get(o.id);
+    },
+    surface: (key) => {
+      const s = doc.surfaces.find((x) => x.name.toLowerCase() === key);
+      return ((s && overlayMeshes.get(s.id)) || []).map((p) => p.mesh);
+    },
+    occluders: () => {
+      if (!occluders) {
+        const overlays = new Set([...overlayMeshes.values()].flat().map((p) => p.mesh));
+        occluders = [];
+        root.traverse((o) => {
+          if ((o as THREE.Mesh).isMesh && !overlays.has(o)) occluders!.push(o);
+        });
+      }
+      return occluders;
+    },
+  };
   root.traverse((o) => {
     const m = o as THREE.Mesh;
     const id = m.userData?.surfaceId as string | undefined;
@@ -339,20 +361,7 @@ export async function mount(canvas: HTMLCanvasElement) {
     const surfaceT = playing ? Math.floor(time * profile.surfaceFps) / profile.surfaceFps : time;
     for (const s of doc.surfaces) visuals.get(s.id)?.update(s, surfaceT, doc.timeline.duration, playing);
     const buf = renderer.getDrawingBufferSize(new THREE.Vector2());
-    screen.update(doc.surfaces, surfaceT, doc.timeline.duration, playing, buf.x, buf.y, (name) => {
-      const key = name.toLowerCase();
-      const box = new THREE.Box3();
-      const o = doc.objects?.find((x) => x.name.toLowerCase() === key);
-      const r = o && objectRoots.get(o.id);
-      if (r) box.setFromObject(r);
-      else {
-        const s = doc.surfaces.find((x) => x.name.toLowerCase() === key);
-        for (const p of (s && overlayMeshes.get(s.id)) || []) box.expandByObject(p.mesh);
-      }
-      if (box.isEmpty()) return null;
-      camera.updateMatrixWorld();
-      return framePoint(box.getCenter(new THREE.Vector3()), camera);
-    });
+    screen.update(doc.surfaces, surfaceT, doc.timeline.duration, playing, buf.x, buf.y, (name, anchor, occlude) => locateIn(locateScene, camera, name, anchor, occlude));
     if (follow) {
       const scenePose = evaluateCamera(doc.cameraKeys, doc.shots, time);
       const pose = scenePose && blend && w !== null ? blend.blendPose(scenePose, w) : scenePose;

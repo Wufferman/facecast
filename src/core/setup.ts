@@ -99,6 +99,8 @@ export interface SetupLayer {
   follow?: string | null;
   /** Screen Surfaces: % of the frame added to the followed point. */
   followOffset?: [number, number];
+  anchor?: [number, number, number];
+  occlude?: boolean;
   /** Screen Surfaces: only in frames of these shapes. */
   aspects?: FrameShape[];
   /** Screen Surfaces: size in pixels of a 1080 px short side (sets params.size). */
@@ -277,6 +279,8 @@ export function docToSetup(doc: Doc): Setup {
         ...(l.motion?.length ? { motion: structuredClone(l.motion) } : {}),
         ...(l.audio?.length ? { audio: structuredClone(l.audio) } : {}),
         ...(l.follow ? { follow: l.follow, ...(l.followOffset ? { followOffset: [...l.followOffset] as [number, number] } : {}) } : {}),
+        ...(l.anchor ? { anchor: l.anchor.map(r3) as [number, number, number] } : {}),
+        ...(l.occlude ? { occlude: true } : {}),
         ...(l.aspects?.length ? { aspects: [...l.aspects] } : {}),
         keyframes: keysOut(l.tracks),
       })),
@@ -501,7 +505,8 @@ ${MOTION_TYPES.map((t) => `  - \`${t}\` (${MOTION_INFO[t].group.toLowerCase()}):
 `;
   const screen = `### Screen Surfaces (captions, HUD, callouts)
 - \`"target": "screen"\`: the canvas is the frame itself, drawn over the finished picture: never lit, blurred, bloomed or tone-mapped, so colours are exact and text stays sharp. Layer layout is the same (x, y in % of the frame; sizes in % of its short side). Several screen Surfaces stack in list order.
-- Per layer: \`sizePx\` sets \`size\` in pixels of a 1080 px short side (exact for label, shape, icon; text sizes by height). \`aspects\`: ["landscape" | "portrait" | "square"] shows the layer only in frames of those shapes, e.g. one caption layout per export format. \`follow\`: an object or Surface name; the layer's x, y track its centre in the frame, plus \`followOffset\` [dx, dy] (%): labels and callouts that stay on a moving part.
+- Per layer: \`sizePx\` sets \`size\` in pixels of a 1080 px short side (exact for label, shape, icon; text sizes by height). \`aspects\`: ["landscape" | "portrait" | "square"] shows the layer only in frames of those shapes, e.g. one caption layout per export format. \`follow\`: an object or Surface name; the layer's x, y track its centre in the frame, plus \`followOffset\` [dx, dy] (%): labels that stay on a moving part. \`anchor\` [x, y, z]: a point on the followed object instead of its centre (its own scene units; turns with it), or in the world without follow. \`occlude\`: true hides the layer while the point is behind something.
+- **Callouts** (kind "callout"): a label at x, y with a leader line to toX, toY; with follow/anchor the line ends on that 3D point as the camera moves (the label stays put, or keeps \`followOffset\` from the point), and it hides when the point leaves the frame. \`draw\` 0 → 100 draws the line, then the text. E.g. \`{ "kind": "callout", "follow": "Phone", "anchor": [0.3, 1.6, 0.1], "occlude": true, "params": { "text": "48 MP camera", "x": 75, "y": 20 } }\`.
 - inspect and render_frame measure them like any Surface (px = frame pixels at 1080p).
 - A dip to black or white between scenes: a full-frame rect keyed in \`opacity\`.
 
@@ -748,7 +753,7 @@ const clamp = (n: unknown, lo: number, hi: number, fallback: number) => {
 /** Validates a setup against the project and builds the resulting document. Never throws. */
 const TOP_FIELDS = ['format', 'version', 'name', 'timeline', 'scene', 'animation', 'objects', 'surfaces', 'scenes', 'camera'] as const;
 const SURFACE_FIELDS = ['name', 'target', 'visible', 'resolution', 'material', 'uv', 'layers', 'keyframes', 'pressDepth'] as const;
-const LAYER_FIELDS = ['name', 'kind', 'visible', 'opacity', 'blend', 'fit', 'matte', 'asset', 'params', 'span', 'keyframes', 'motion', 'audio', 'follow', 'followOffset', 'aspects', 'sizePx'] as const;
+const LAYER_FIELDS = ['name', 'kind', 'visible', 'opacity', 'blend', 'fit', 'matte', 'asset', 'params', 'span', 'keyframes', 'motion', 'audio', 'follow', 'followOffset', 'anchor', 'occlude', 'aspects', 'sizePx'] as const;
 const SHAPES: FrameShape[] = ['landscape', 'portrait', 'square'];
 
 const OVERRIDE_FIELDS = ['color', 'roughness', 'metalness', 'opacity', 'emissive', 'emissiveIntensity'] as const;
@@ -779,9 +784,9 @@ function materialsIn(where: string, given: SetupObject['materials'], warnings: s
 
 /** follow / followOffset / aspects of a layer; only screen Surfaces have them. */
 function screenFields(where: string, sl: SetupLayer, screen: boolean, warnings: string[]): Partial<Layer> {
-  if (sl.follow == null && sl.followOffset == null && sl.aspects == null) return {};
+  if (sl.follow == null && sl.followOffset == null && sl.aspects == null && sl.anchor == null && sl.occlude == null) return {};
   if (!screen) {
-    warnings.push(`${where}: follow and aspects only work on screen Surfaces (target "screen"); skipped.`);
+    warnings.push(`${where}: follow, anchor and aspects only work on screen Surfaces (target "screen"); skipped.`);
     return {};
   }
   const out: Partial<Layer> = {};
@@ -790,6 +795,12 @@ function screenFields(where: string, sl: SetupLayer, screen: boolean, warnings: 
     const o = sl.followOffset;
     if (Array.isArray(o) && o.length === 2) out.followOffset = [clamp(o[0], -100, 100, 0), clamp(o[1], -100, 100, 0)];
   }
+  if (sl.anchor != null) {
+    const a = vec3Of(sl.anchor);
+    if (a) out.anchor = a;
+    else warnings.push(`${where}: anchor must be [x, y, z] (scene units, on the followed object); skipped.`);
+  }
+  if (sl.occlude === true && (out.follow || out.anchor)) out.occlude = true;
   if (Array.isArray(sl.aspects)) {
     const bad = sl.aspects.filter((a) => !SHAPES.includes(a));
     if (bad.length) warnings.push(`${where}: aspects ${bad.join(', ')} are not one of ${SHAPES.join(', ')}.`);
