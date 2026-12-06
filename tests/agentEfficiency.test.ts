@@ -453,3 +453,44 @@ describe('object spin', () => {
   });
 });
 
+
+describe('edit lists', () => {
+  it('pick scenes and ranges into cut-downs, trimmed, checked against their name, by name in patches', async () => {
+    const { editPieces, editLength, editFrames, editToTimeline } = await import('../src/core/edits');
+    const d = doc();
+    d.timeline.duration = 30;
+    let r = applyPatch(d, {
+      scenes: [
+        { name: 'Intro', start: 0, end: 5 },
+        { name: 'Hero', start: 5, end: 15 },
+        { name: 'Outro', start: 25, end: 30 },
+      ],
+      edits: [
+        { name: '15s', cuts: ['Intro', { scene: 'hero', from: 2, to: 7 }, 'Outro'], size: [1080, 1920], reframe: 'fit' },
+        { name: '6 s', cuts: [{ start: 10, end: 13 }, 'Outro', 'Nope'] },
+      ],
+    });
+    expect(r.warnings.join(' ')).toContain('Edit "6 s": no scene named "Nope"');
+    expect(r.warnings.join(' ')).toContain('Edit "6 s" runs 8.00 s, not 6 s.');
+    expect(r.summary).toContain('Edit "15s": Intro → Hero → Outro (15.00 s, 1080×1920 fit)');
+    const e = r.doc.edits![0];
+    const pieces = editPieces(r.doc, e);
+    expect(pieces.map((p) => [p.label, p.start, p.end])).toEqual([['Intro', 0, 5], ['Hero', 7, 12], ['Outro', 25, 30]]);
+    expect(editLength(pieces)).toBe(15);
+    // 5.5 s into the edit is 0.5 s into the trimmed Hero.
+    expect(editToTimeline(pieces, 5.5)).toEqual({ t: 7.5, piece: 1 });
+    const f = editFrames(pieces, 10);
+    expect(f.times.length).toBe(150);
+    expect(f.times[50]).toBe(7);
+    expect(f.segments).toEqual([{ start: 0, frames: 50 }, { start: 7, frames: 50 }, { start: 25, frames: 50 }]);
+    // Round trip: scenes by name, trims kept.
+    const out = docToSetup(r.doc).edits!;
+    expect(out[0]).toEqual({ name: '15s', cuts: ['Intro', { scene: 'Hero', from: 2, to: 7 }, 'Outro'], size: [1080, 1920], reframe: 'fit' });
+    expect(out[1].cuts).toEqual([{ start: 10, end: 13 }, 'Outro']);
+    // A renamed scene keeps its cuts; patches address edits by name; null removes one.
+    r = applyPatch(r.doc, { scenes: { Hero: { name: 'Product' } }, edits: { '6 s': null, '15s': { reframe: 'crop' } } });
+    expect(r.doc.edits!.map((x) => x.name)).toEqual(['15s']);
+    expect(r.doc.edits![0].reframe).toBe('crop');
+    expect(editPieces(r.doc, r.doc.edits![0]).map((p) => p.label)).toEqual(['Intro', 'Product', 'Outro']);
+  });
+});

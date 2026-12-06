@@ -292,10 +292,33 @@ export async function encodeVideo(format: VideoFormat, job: FrameJob, audio?: Vi
   }
   if (pcm && audio) {
     const { encodePcm } = await import('../audio/encode');
-    // Sample in the decoded audio that lines up with the first exported frame.
-    const from = Math.round((job.start - audio.offset) * AUDIO_RATE);
-    const length = Math.round((job.frames / job.fps) * AUDIO_RATE);
-    await encodePcm(pcm.codec, pcm.channels, AUDIO_RATE, 128000, (chunk, meta) => (mp4 ? mp4.addAudioChunk(chunk, meta) : webm!.addAudioChunk(chunk, meta)), { from, length });
+    const out = (chunk: EncodedAudioChunk, meta?: EncodedAudioChunkMetadata) => (mp4 ? mp4.addAudioChunk(chunk, meta) : webm!.addAudioChunk(chunk, meta));
+    if (job.segments?.length) {
+      // An edit: the soundtrack cut at the same points, with a few ms of fade at each join.
+      const fade = Math.round(AUDIO_RATE * 0.006);
+      const lengths = job.segments.map((g) => Math.round((g.frames / job.fps) * AUDIO_RATE));
+      const total = lengths.reduce((a, b) => a + b, 0);
+      const channels = pcm.channels.map((src) => {
+        const dst = new Float32Array(total);
+        let at = 0;
+        job.segments!.forEach((g, i) => {
+          const from = Math.round((g.start - audio.offset) * AUDIO_RATE);
+          const n = lengths[i];
+          for (let k = 0; k < n; k++) {
+            const gain = Math.min(1, (k + 1) / fade, (n - k) / fade);
+            dst[at + k] = (src[from + k] ?? 0) * (job.segments!.length > 1 ? gain : 1);
+          }
+          at += n;
+        });
+        return dst;
+      });
+      await encodePcm(pcm.codec, channels, AUDIO_RATE, 128000, out);
+    } else {
+      // Sample in the decoded audio that lines up with the first exported frame.
+      const from = Math.round((job.start - audio.offset) * AUDIO_RATE);
+      const length = Math.round((job.frames / job.fps) * AUDIO_RATE);
+      await encodePcm(pcm.codec, pcm.channels, AUDIO_RATE, 128000, out, { from, length });
+    }
   }
   if (mp4) {
     mp4.finalize();

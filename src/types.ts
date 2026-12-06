@@ -452,6 +452,33 @@ export interface Scene {
   transition?: { duration: number; ease: EaseName };
 }
 
+/** One piece of an edit list: a scene, optionally trimmed, or a range of the timeline. */
+export interface EditCut {
+  /** Scene id; `from` / `to` trim it (seconds from the scene's start). */
+  scene?: string;
+  from?: number;
+  to?: number;
+  /** A range of the timeline (seconds), when no scene is given. */
+  start?: number;
+  end?: number;
+}
+
+/**
+ * How a frame of another shape is filled. 'crop': the same vertical view (a narrower frame
+ * cuts the sides). 'fit': everything a 16:9 frame shows stays in (a taller frame adds room).
+ */
+export type Reframe = 'crop' | 'fit';
+
+/** A cut-down: pieces of the timeline played back to back, rendered as one video. */
+export interface EditList {
+  id: string;
+  name: string;
+  cuts: EditCut[];
+  /** Output size in px (e.g. 1080×1920 for a vertical version); missing = the export's. */
+  size?: [number, number];
+  reframe?: Reframe;
+}
+
 export interface Doc {
   version: 1;
   name: string;
@@ -465,6 +492,8 @@ export interface Doc {
   cameraKeys: CameraKey[];
   /** Named, activatable sections of the timeline. */
   scenes: Scene[];
+  /** Cut-downs (30 s / 15 s / 6 s …): scenes picked into a new running order, without copies. */
+  edits?: EditList[];
   animation: AnimationSettings;
   scene: SceneSettings;
   assets: AssetMeta[];

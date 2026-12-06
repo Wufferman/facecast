@@ -13,7 +13,7 @@ import { MaterialLooks } from '../three/materialLooks';
 import * as THREE from 'three';
 import type { CameraPose } from '../core/timeline';
 import { uid } from '../core/ids';
-import type { AssetMeta, SampleId } from '../types';
+import type { AssetMeta, EditList, SampleId } from '../types';
 import type { CameraMoveKind } from '../core/cameraMoves';
 import type { InsertDirection, InsertStyle } from '../core/insertion';
 import { changedPaths, diffSetup, mergeNamed, preparePatch, rebaseSetup, summarizePaths } from '../core/setupMerge';
@@ -563,11 +563,29 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     if (typeof p.surface === 'string') return renderSurface(p);
     if (Array.isArray(p.compare)) return compareFrames(p);
     const clampT = (t: number) => Math.min(doc.timeline.duration, Math.max(0, t));
-    const times = (Array.isArray(p.times) && p.times.length ? p.times.slice(0, 16).map((t) => clampT(n(t, 0))) : [clampT(n(p.time, usePlayhead.getState().time))]) as number[];
+    let times = (Array.isArray(p.times) && p.times.length ? p.times.slice(0, 16).map((t) => clampT(n(t, 0))) : [clampT(n(p.time, usePlayhead.getState().time))]) as number[];
+    // An edit list: times count from the edit's start; by default the middle of each cut.
+    let labels: string[] | null = null;
+    let edit: EditList | null = null;
+    if (typeof p.edit === 'string' && p.edit) {
+      const { editPieces, editToTimeline, findEdit } = await import('../core/edits');
+      edit = findEdit(doc, p.edit) ?? null;
+      if (!edit) throw new Error(`No edit list named "${p.edit}". Edits: ${(doc.edits ?? []).map((x) => x.name).join(', ') || 'none'}`);
+      const pieces = editPieces(doc, edit);
+      if (!pieces.length) throw new Error(`Edit "${edit.name}" has no cuts that exist.`);
+      const starts = pieces.map((_, i) => pieces.slice(0, i).reduce((a, x) => a + x.end - x.start, 0));
+      const at: number[] = Array.isArray(p.times) && p.times.length ? p.times.slice(0, 16).map((t) => Math.max(0, n(t, 0))) : typeof p.time === 'number' ? [p.time] : pieces.slice(0, 16).map((x, i) => starts[i] + (x.end - x.start) / 2);
+      const mapped = at.map((t) => editToTimeline(pieces, t));
+      times = mapped.map((m) => m.t);
+      labels = mapped.map((m, i) => `${at[i].toFixed(2)} s · ${pieces[m.piece].label}`);
+    }
     const sheet = times.length > 1;
-    // Contact sheets default to smaller cells so the whole sheet stays readable and quick.
-    const width = Math.round(Math.min(1920, Math.max(64, n(p.width, sheet ? 480 : 960))));
-    const height = Math.round(Math.min(1920, Math.max(64, n(p.height, sheet ? 270 : 540))));
+    // Contact sheets default to smaller cells so the whole sheet stays readable and quick; an
+    // edit of another shape keeps its shape.
+    const aspect = edit?.size ? edit.size[0] / edit.size[1] : 16 / 9;
+    const long = sheet ? 480 : 960;
+    const width = Math.round(Math.min(1920, Math.max(64, n(p.width, aspect >= 1 ? long : (long * 0.75) * aspect))));
+    const height = Math.round(Math.min(1920, Math.max(64, n(p.height, aspect >= 1 ? long / aspect : long * 0.75))));
     const transparent = !!p.transparent;
     const png = transparent || p.format === 'png';
     await settle(times[0]);
@@ -611,6 +629,7 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
         transparent,
         followCamera: p.camera !== 'view',
         ...(pose ? { pose } : {}),
+        ...(edit?.reframe === 'fit' ? { fitAspect: 16 / 9 } : {}),
         onProgress: sheet ? (d, total) => progress?.(d, total, `frame ${d} of ${total}`) : undefined,
       },
       (canvas, i, t) => {
@@ -637,7 +656,7 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
           regions.push(box ? `x ${r(cx - f / 2)}–${r(cx + f / 2)}% y ${r(cy - f / 2)}–${r(cy + f / 2)}%` : 'not in view (whole frame)');
         }
         if (sheet) {
-          const label = `${t.toFixed(2)} s`;
+          const label = labels?.[i] ?? `${t.toFixed(2)} s`;
           ctx.font = '600 13px system-ui, sans-serif';
           const w = ctx.measureText(label).width + 10;
           ctx.fillStyle = 'rgba(0,0,0,.65)';
@@ -659,8 +678,9 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
         rows,
         message:
           (sheet
-            ? `${times.length} frames (${cols}×${rows} grid, left to right): ${times.map((t) => `${t.toFixed(2)} s`).join(', ')}`
-            : `t = ${times[0].toFixed(2)} s, ${width}×${height}`) +
+            ? `${times.length} frames (${cols}×${rows} grid, left to right): ${times.map((t, i) => (labels ? `${labels[i]} (timeline ${t.toFixed(2)} s)` : `${t.toFixed(2)} s`)).join(', ')}`
+            : `t = ${labels ? `${labels[0]} (timeline ${times[0].toFixed(2)} s)` : `${times[0].toFixed(2)} s`}, ${width}×${height}`) +
+          (edit ? `; edit "${edit.name}"${edit.reframe ? `, ${edit.reframe}` : ''}` : '') +
           (zoomed ? `; zoomed on ${zoomName ? `"${zoomName}"` : 'the region'}: ${regions.length > 1 && new Set(regions).size === 1 ? regions[0] : regions.join(', ')} of the frame` : '') +
           // The pose it looked from, ready to keep as a camera shot.
           (pose ? `; camera ${JSON.stringify(pose)}` : ''),
@@ -720,37 +740,50 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     const fromName = /\.(mp4|webm|gif)$/i.exec(String(p.file_name ?? ''))?.[1].toLowerCase();
     const format = String(p.format ?? fromName ?? 'mp4') as 'mp4' | 'webm' | 'gif';
     if (!['mp4', 'webm', 'gif'].includes(format)) throw new Error(`Unknown format "${format}" (mp4, webm or gif).`);
-    const width = Math.round(Math.min(3840, Math.max(64, n(p.width, 1280))));
-    const height = Math.round(Math.min(3840, Math.max(64, n(p.height, 720))));
+    const { editPieces, editFrames, editLength, findEdit } = await import('../core/edits');
+    const size = (v: unknown, d: number) => Math.round(Math.min(3840, Math.max(64, n(v, d))));
     const fps = Math.round(Math.min(60, Math.max(1, n(p.fps, format === 'gif' ? 15 : doc.timeline.fps))));
     const transparent = !!p.transparent;
-    // What to render: one range, one clip (a named scene) or every clip as its own file.
-    const byName = (name: string) => {
+    // What to render: one range, a clip (named scene), an edit list, or several of either, each its own file.
+    type Output = { name: string | null; pieces: { label: string; start: number; end: number }[]; width: number; height: number; reframe?: 'crop' | 'fit' };
+    const plain = (name: string | null, pieces: Output['pieces']): Output => ({ name, pieces, width: size(p.width, 1280), height: size(p.height, 720) });
+    const sceneByName = (name: string) => {
       const sc = doc.scenes.find((x) => x.name.toLowerCase() === name.toLowerCase());
       if (!sc) throw new Error(`No clip (scene) named "${name}". Clips: ${doc.scenes.map((x) => x.name).join(', ') || 'none — make one with camera_move clip or a setup scene'}`);
       return sc;
     };
-    let ranges: { name: string | null; start: number; end: number }[];
-    const many = p.clips === true || p.clips === 'all' || Array.isArray(p.clips);
-    if (many) {
-      const list = Array.isArray(p.clips) ? p.clips.map((x) => byName(String(x))) : doc.scenes;
+    const editByName = (name: string): Output => {
+      const e = findEdit(doc, name);
+      if (!e) throw new Error(`No edit list named "${name}". Edits: ${(doc.edits ?? []).map((x) => x.name).join(', ') || 'none — add "edits" with apply_setup'}`);
+      const pieces = editPieces(doc, e);
+      if (!pieces.length) throw new Error(`Edit "${e.name}" has no cuts that exist.`);
+      // The edit's own size unless the call gives one.
+      return { name: e.name, pieces, width: size(p.width, e.size?.[0] ?? 1280), height: size(p.height, e.size?.[1] ?? 720), ...(e.reframe ? { reframe: e.reframe } : {}) };
+    };
+    let outputs: Output[];
+    const listOf = (v: unknown) => v === true || v === 'all' || Array.isArray(v);
+    const many = listOf(p.clips) || listOf(p.edits);
+    if (listOf(p.edits)) {
+      const names = Array.isArray(p.edits) ? p.edits.map(String) : (doc.edits ?? []).map((e) => e.name);
+      if (!names.length) throw new Error('This project has no edit lists. Add "edits" with apply_setup.');
+      outputs = names.map(editByName);
+    } else if (typeof p.edit === 'string' && p.edit) outputs = [editByName(p.edit)];
+    else if (listOf(p.clips)) {
+      const list = Array.isArray(p.clips) ? p.clips.map((x) => sceneByName(String(x))) : doc.scenes;
       if (!list.length) throw new Error('This project has no clips (named scenes). Export a range with start and end, or make clips first.');
-      ranges = list.map((sc) => ({ name: sc.name, start: sc.start, end: sc.end }));
+      outputs = list.map((sc) => plain(sc.name, [{ label: sc.name, start: sc.start, end: sc.end }]));
     } else if (typeof p.clip === 'string' && p.clip) {
-      const sc = byName(p.clip);
-      ranges = [{ name: sc.name, start: sc.start, end: sc.end }];
+      const sc = sceneByName(p.clip);
+      outputs = [plain(sc.name, [{ label: sc.name, start: sc.start, end: sc.end }])];
     } else {
       const start = Math.min(doc.timeline.duration, Math.max(0, n(p.start, 0)));
-      ranges = [{ name: null, start, end: Math.min(doc.timeline.duration, Math.max(start + 1 / fps, n(p.end, doc.timeline.duration))) }];
+      const end = Math.min(doc.timeline.duration, Math.max(start + 1 / fps, n(p.end, doc.timeline.duration)));
+      outputs = [plain(null, [{ label: '', start, end }])];
     }
-    const spans = ranges.map((r) => {
-      const start = Math.min(doc.timeline.duration, Math.max(0, r.start));
-      const end = Math.min(doc.timeline.duration, Math.max(start + 1 / fps, r.end));
-      return { ...r, start, end, frames: Math.max(1, Math.round((end - start) * fps)) };
-    });
-    const total = spans.reduce((a, r) => a + r.frames, 0);
+    const plans = outputs.map((o) => ({ ...o, ...editFrames(o.pieces, fps) }));
+    const total = plans.reduce((a, o) => a + o.times.length, 0);
     const abort = new AbortController();
-    const label = `${format} ${width}×${height}${many ? `, ${spans.length} clips` : spans[0].name ? `, clip "${spans[0].name}"` : ''}`;
+    const label = `${format}${many ? `, ${plans.length} files` : plans[0].name ? ` "${plans[0].name}"` : ''}`;
     exporting = { abort, label };
     const stem = String(p.file_name ?? `export.${format}`).replace(/\.[^.]+$/, '');
     const slug = (x: string) => x.replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'clip';
@@ -759,17 +792,20 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     let bytesOut = 0;
     try {
       let done = 0;
-      for (const [i, r] of spans.entries()) {
-        await settle(r.start);
+      for (const [i, o] of plans.entries()) {
+        await settle(o.times[0]);
         const job = {
-          width,
-          height,
+          width: o.width,
+          height: o.height,
           fps,
-          start: r.start,
-          frames: r.frames,
+          start: o.times[0],
+          frames: o.times.length,
+          // Contiguous ranges render as before; edits jump between their pieces.
+          ...(o.pieces.length > 1 ? { times: o.times, segments: o.segments } : {}),
           transparent,
+          ...(o.reframe === 'fit' ? { fitAspect: 16 / 9 } : {}),
           signal: abort.signal,
-          onProgress: (d: number) => progress?.(done + d, total, `${many ? `clip ${i + 1} of ${spans.length} ("${r.name}"), ` : ''}frame ${done + d} of ${total}`),
+          onProgress: (d: number) => progress?.(done + d, total, `${many ? `file ${i + 1} of ${plans.length} ("${o.name}"), ` : ''}frame ${done + d} of ${total}`),
         };
         let blob: Blob;
         if (format === 'gif') {
@@ -780,11 +816,10 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
           const a = doc.audio;
           const audioBlob = a?.assetId ? getAssetBlob(a.assetId) : null;
           const quality = (['standard', 'high', 'max'] as const).find((q) => q === p.quality) ?? 'high';
-          // The soundtrack from the clip's start, so each clip has its own part of it.
           blob = (await encodeVideo(format, job, a && audioBlob ? { blob: audioBlob, offset: a.offset, volume: a.volume } : null, quality)).blob;
         }
         if (abort.signal.aborted) throw new Error('Export cancelled');
-        done += r.frames;
+        done += o.times.length;
         bytesOut += blob.size;
         const buf = new Uint8Array(await blob.arrayBuffer());
         if (!many) data = buf;
@@ -792,19 +827,23 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
           // Nested binary doesn't travel as raw bytes: base64, which the server decodes.
           let bin = '';
           for (let k = 0; k < buf.length; k += 0x8000) bin += String.fromCharCode(...buf.subarray(k, k + 0x8000));
-          files.push({ name: `${stem}-${slug(r.name!)}.${format}`, data: btoa(bin) });
+          files.push({ name: `${stem}-${slug(o.name!)}.${format}`, data: btoa(bin) });
         }
       }
     } finally {
       exporting = null;
     }
     progress?.(total, total, 'encoding finished');
-    const range = (r: (typeof spans)[number]) => `${r.name ? `"${r.name}" ` : ''}${r.start.toFixed(2)}–${r.end.toFixed(2)} s`;
-    const message = `${format}, ${width}×${height}, ${fps} fps, ${spans.map(range).join('; ')}`;
+    const range = (pc: Output['pieces'][number]) => `${pc.label && !/ s$/.test(pc.label) ? `"${pc.label}" ` : ''}${pc.start.toFixed(2)}–${pc.end.toFixed(2)} s`;
+    const describe = (o: Output) =>
+      o.pieces.length > 1 || (o.name && !o.pieces[0].label.startsWith(o.name))
+        ? `${o.name ? `"${o.name}" ` : ''}${o.width}×${o.height}${o.reframe ? ` ${o.reframe}` : ''}, ${editLength(o.pieces).toFixed(2)} s: ${o.pieces.map(range).join(' + ')}`
+        : `${o.width}×${o.height}, ${range(o.pieces[0])}`;
+    const message = `${format}, ${fps} fps; ${plans.map(describe).join('; ')}`;
     const note = `${format}${many ? ` ×${files.length}` : ''} ${(bytesOut / 1048576).toFixed(1)} MB`;
-    if (many) return { result: { files, format, width, height, fps, frames: total, message }, note };
-    const r = spans[0];
-    return { result: { data: data!, format, width, height, fps, start: r.start, end: r.end, frames: total, message }, note };
+    if (many) return { result: { files, format, fps, frames: total, message }, note };
+    const o = plans[0];
+    return { result: { data: data!, format, width: o.width, height: o.height, fps, start: o.pieces[0].start, end: o.pieces[o.pieces.length - 1].end, frames: total, message }, note };
   },
 
   /** Stops the export that is running (a background export_video job). */

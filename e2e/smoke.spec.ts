@@ -2419,6 +2419,68 @@ test('exports over MCP: every clip as its own file, and a background job with pr
   }
 });
 
+test('edit lists: a cut-down plays scenes in a new order at its own size, as a storyboard, a file and from the dialog', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+  const r = await page.evaluate(async () => {
+    const api = (window as any).__facecast;
+    const agent = async (m: string, p: Record<string, unknown> = {}) => (await api.agent(m, p)).result;
+    const applied = await agent('apply_setup', {
+      setup: {
+        scene: { background: 'solid', color: '#ffffff', toneMapping: 'none', floor: { type: 'shadow', shadow: 0 } },
+        scenes: [{ name: 'Open', start: 0, end: 1 }, { name: 'Close', start: 2, end: 3 }],
+        edits: [
+          { name: 'Vertical', cuts: ['Close', { scene: 'Open', from: 0.5 }], size: [180, 320], reframe: 'fit' },
+          { name: 'Vertical crop', cuts: ['Close', { scene: 'Open', from: 0.5 }], size: [180, 320] },
+        ],
+      },
+    });
+    // Share of the frame the model covers (non-white pixels).
+    const covered = async (res: any) => {
+      const img = new Image();
+      img.src = URL.createObjectURL(new Blob([res.image], { type: res.mime }));
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.width;
+      c.height = img.height;
+      const ctx = c.getContext('2d')!;
+      ctx.drawImage(img, 0, 0);
+      const d = ctx.getImageData(0, 0, img.width, img.height).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 700) n++;
+      return { share: n / (d.length / 4), w: img.width, h: img.height };
+    };
+    const board = await agent('render_frame', { edit: 'Vertical', format: 'png' });
+    const fit = await covered(await agent('render_frame', { edit: 'Vertical', time: 0.5, format: 'png' }));
+    const crop = await covered(await agent('render_frame', { edit: 'Vertical crop', time: 0.5, format: 'png' }));
+    const video = await agent('export_media', { edit: 'Vertical', format: 'gif', fps: 10 });
+    let bad = '';
+    await api.agent('export_media', { edit: 'Nope', format: 'gif' }).catch((e: Error) => (bad = e.message));
+    return { summary: applied.summary, board: board.message, boardSize: [board.width, board.height, board.cols], fit, crop, video: { w: video.width, h: video.height, frames: video.frames, message: video.message, gif: String.fromCharCode(...video.data.slice(0, 3)) }, bad };
+  });
+  expect(r.summary.join(' ')).toContain('Edit "Vertical": Close → Open (1.50 s, 180×320 fit)');
+  // A storyboard: the middle of each cut, labelled with edit time and cut, at the edit's shape.
+  expect(r.board).toMatch(/2 frames .*0\.50 s · Close \(timeline 2\.50 s\), 1\.25 s · Open \(timeline 0\.75 s\); edit "Vertical", fit/);
+  expect(r.boardSize[0] / r.boardSize[1]).toBeCloseTo(180 / 320, 1);
+  // "fit" keeps the 16:9 width in view: the model is smaller in the tall frame than with "crop".
+  expect(r.fit.share).toBeGreaterThan(0.01);
+  expect(r.fit.share).toBeLessThan(r.crop.share * 0.8);
+  // The export: the edit's size, its cuts back to back (10 + 5 frames at 10 fps).
+  expect(r.video).toMatchObject({ w: 180, h: 320, frames: 15, gif: 'GIF' });
+  expect(r.video.message).toContain('"Vertical" 180×320 fit, 1.50 s: "Close" 2.00–3.00 s + "Open" 0.50–1.00 s');
+  expect(r.bad).toContain('No edit list named "Nope". Edits: Vertical, Vertical crop');
+
+  // The export dialog offers the edits, shows their cuts and renders them at their size.
+  await page.getByTestId('export-open').click();
+  await page.getByTestId('export-range').selectOption({ label: 'Edit: Vertical (1.5 s, 180×320)' });
+  await expect(page.getByTestId('export-edit-cuts')).toHaveText('Close → Open · 180×320, fit');
+  await expect(page.getByTestId('render-all-edits')).toHaveText('Render all 2 edits');
+  const download = page.waitForEvent('download');
+  await page.getByTestId('render-movie').click();
+  expect((await download).suggestedFilename()).toMatch(/-vertical-180x320\.(mp4|webm)$/);
+  expect(errors).toEqual([]);
+});
+
 test('camera paths: a linear push stays on its line in the engine, and the key editor sets the path', async ({ page }) => {
   const errors = await openApp(page);
   await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);

@@ -17,6 +17,10 @@ export interface FrameJob {
   transparent: boolean;
   /** Exact times to render instead of start + i / fps (frames = times.length). */
   times?: number[];
+  /** Pieces of the timeline played back to back (an edit list): for cutting the soundtrack to match. */
+  segments?: { start: number; frames: number }[];
+  /** Reframe: frames narrower than this aspect widen the view to show as much across (see engine.fitAspect). */
+  fitAspect?: number;
   /** false: keep the editor's current view instead of following the timeline camera. */
   followCamera?: boolean;
   /** Look from this pose instead (the timeline and the editor's view are left as they are). */
@@ -65,6 +69,10 @@ export async function renderFrames(job: FrameJob, onFrame: (canvas: HTMLCanvasEl
     gl.setSize(job.width, job.height, false);
     camera.aspect = job.width / job.height;
     camera.updateProjectionMatrix();
+    if (job.fitAspect) {
+      engine.fitAspect = job.fitAspect;
+      engine.applyPose(engine.currentPose());
+    }
     if (job.pose) engine.applyPose(job.pose);
     engine.postfx.setSize(job.width, job.height);
     if (job.transparent) engine.stage.apply({ ...doc.scene, background: 'transparent' });
@@ -90,6 +98,11 @@ export async function renderFrames(job: FrameJob, onFrame: (canvas: HTMLCanvasEl
     camera.aspect = prevAspect;
     camera.updateProjectionMatrix();
     engine.postfx.setSize(prevSize.x, prevSize.y);
+    if (engine.fitAspect) {
+      const pose = engine.currentPose();
+      engine.fitAspect = null;
+      engine.applyPose(pose);
+    }
     engine.stage.apply(useDoc.getState().doc.scene);
     gl.setClearAlpha(prevClear);
     if (!followCamera || !useUI.getState().cameraFollow) engine.applyPose(prevPose);

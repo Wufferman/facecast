@@ -10,6 +10,8 @@ import { slug, saveProject, loadProjectFile, setPublish } from '../actions';
 import { normalizeDomains } from '../core/locked';
 import { AbortedError } from '../export/render';
 import { getAssetBlob } from '../state/assets';
+import { editFrames, editLength, editPieces, type EditPiece } from '../core/edits';
+import type { EditList } from '../types';
 
 type Res = { id: string; label: string; w: number; h: number };
 const MOVIE_PRESETS: Res[] = [
@@ -91,38 +93,52 @@ function resolve(presets: Res[], id: string, custom: [number, number]): [number,
  * What part of the timeline to render: all of it, one clip (a named scene, e.g. made with
  * Camera move → Save as clip) or a custom start and length.
  */
-function useClipRange(initialDuration: number, durationTestId?: string, maxDuration = 600) {
+function useClipRange(initialDuration: number, durationTestId?: string, maxDuration = 600, withEdits = false) {
   const scenes = useDoc((s) => s.doc.scenes);
+  const doc = useDoc((s) => s.doc);
+  const edits = withEdits ? (doc.edits ?? []) : [];
   const [range, setRange] = useState('all');
   const [start, setStart] = useState(0);
   const [duration, setDuration] = useState(initialDuration);
   const scene = scenes.find((s) => s.id === range);
-  const eff = scene ? { start: scene.start, duration: Math.max(0.05, scene.end - scene.start), name: scene.name } : { start: range === 'custom' ? start : 0, duration, name: null as string | null };
+  const edit = edits.find((e) => e.id === range) ?? null;
+  const pieces = edit ? editPieces(doc, edit) : null;
+  const eff = edit && pieces?.length
+    ? { start: pieces[0].start, duration: editLength(pieces), name: edit.name }
+    : scene
+      ? { start: scene.start, duration: Math.max(0.05, scene.end - scene.start), name: scene.name }
+      : { start: range === 'custom' ? start : 0, duration, name: null as string | null };
   const fields = (
     <>
-      {scenes.length > 0 && (
-        <Field label="Range" title="Render one clip (a named scene on the timeline) or a custom part">
+      {(scenes.length > 0 || edits.length > 0) && (
+        <Field label="Range" title="Render one clip (a named scene on the timeline), an edit (a cut-down of clips) or a custom part">
           <Select
             value={range}
             onChange={setRange}
-            options={[{ value: 'all', label: 'From the start' }, ...scenes.map((s) => ({ value: s.id, label: `Clip: ${s.name} (${s.start.toFixed(1)}–${s.end.toFixed(1)} s)` })), { value: 'custom', label: 'Custom range' }]}
+            options={[
+              { value: 'all', label: 'From the start' },
+              ...scenes.map((s) => ({ value: s.id, label: `Clip: ${s.name} (${s.start.toFixed(1)}–${s.end.toFixed(1)} s)` })),
+              ...edits.map((e) => ({ value: e.id, label: `Edit: ${e.name} (${editLength(editPieces(doc, e)).toFixed(1)} s${e.size ? `, ${e.size[0]}×${e.size[1]}` : ''})` })),
+              { value: 'custom', label: 'Custom range' },
+            ]}
             testId="export-range"
           />
         </Field>
       )}
+      {edit && pieces && <div className="muted small" data-testid="export-edit-cuts">{pieces.map((p) => p.label).join(' → ') || 'No cuts'}{edit.size ? ` · ${edit.size[0]}×${edit.size[1]}${edit.reframe === 'fit' ? ', fit' : ''}` : ''}</div>}
       {range === 'custom' && (
         <Field label="Start (s)">
           <NumberInput value={start} min={0} max={600} step={0.1} slider={false} onChange={setStart} testId="export-start" />
         </Field>
       )}
-      {!scene && (
+      {!scene && !edit && (
         <Field label="Duration (s)">
           <NumberInput value={duration} min={0.1} max={maxDuration} step={0.1} slider={false} onChange={setDuration} testId={durationTestId} />
         </Field>
       )}
     </>
   );
-  return { ...eff, fields, scenes };
+  return { ...eff, fields, scenes, edit: pieces?.length ? edit : null, pieces, edits };
 }
 
 function MovieTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
@@ -132,7 +148,7 @@ function MovieTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
   const [custom, setCustom] = useState<[number, number]>([1600, 900]);
   const [fps, setFps] = useState(doc.timeline.fps);
   const [quality, setQuality] = useState<'standard' | 'high' | 'max'>('high');
-  const range = useClipRange(doc.timeline.duration, 'movie-duration');
+  const range = useClipRange(doc.timeline.duration, 'movie-duration', 600, true);
   const { duration } = range;
   const [transparent, setTransparent] = useState(false);
   const [support, setSupport] = useState<{ mp4: boolean; webm: boolean } | null>(null);
@@ -149,11 +165,24 @@ function MovieTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
   }, [support, format]);
   const frames = Math.max(1, Math.round(duration * fps));
   const alphaOk = format !== 'mp4';
-  /** Renders one range and downloads it. */
-  const renderRange = async (start: number, length: number, clipName: string | null, signal: AbortSignal, progress: (d: number, t: number) => void) => {
-    const n = Math.max(1, Math.round(length * fps));
-    const job = { width: w, height: h, fps, start, frames: n, transparent: transparent && alphaOk, signal, onProgress: progress };
-    const name = `${slug(doc.name)}${clipName ? `-${slug(clipName)}` : ''}-${w}x${h}`;
+  /** Renders one range, or the pieces of an edit back to back at its size, and downloads it. */
+  const renderRange = async (start: number, length: number, clipName: string | null, signal: AbortSignal, progress: (d: number, t: number) => void, edit?: { list: EditList; pieces: EditPiece[] }) => {
+    const [ow, oh] = edit?.list.size ?? [w, h];
+    const cut = edit ? editFrames(edit.pieces, fps) : null;
+    const n = cut ? cut.times.length : Math.max(1, Math.round(length * fps));
+    const job = {
+      width: ow,
+      height: oh,
+      fps,
+      start: cut ? cut.times[0] : start,
+      frames: n,
+      ...(cut && edit!.pieces.length > 1 ? { times: cut.times, segments: cut.segments } : {}),
+      ...(edit?.list.reframe === 'fit' ? { fitAspect: 16 / 9 } : {}),
+      transparent: transparent && alphaOk,
+      signal,
+      onProgress: progress,
+    };
+    const name = `${slug(doc.name)}${clipName ? `-${slug(clipName)}` : ''}-${ow}x${oh}`;
     if (format === 'png') {
       const { renderPngSequence } = await import('../export/images');
       downloadBlob(await renderPngSequence(job, slug(doc.name)), `${name}-png.zip`);
@@ -166,7 +195,18 @@ function MovieTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
       downloadBlob(out.blob, `${name}.${format}`);
     }
   };
-  const go = () => run(`${format.toUpperCase()} export`, frames, (signal, progress) => renderRange(range.start, duration, range.name, signal, progress));
+  const go = () => run(`${format.toUpperCase()} export`, frames, (signal, progress) => renderRange(range.start, duration, range.name, signal, progress, range.edit && range.pieces ? { list: range.edit, pieces: range.pieces } : undefined));
+  const goEdits = () => {
+    const all = range.edits.map((list) => ({ list, pieces: editPieces(doc, list) })).filter((e) => e.pieces.length);
+    const total = all.reduce((a, e) => a + editFrames(e.pieces, fps).times.length, 0);
+    return run(`${all.length} edits`, total, async (signal, progress) => {
+      let done = 0;
+      for (const e of all) {
+        await renderRange(0, 0, e.list.name, signal, (d) => progress(done + d, total), e);
+        done += editFrames(e.pieces, fps).times.length;
+      }
+    });
+  };
   const goAll = () => {
     const clips = range.scenes;
     const total = clips.reduce((n, c) => n + Math.max(1, Math.round((c.end - c.start) * fps)), 0);
@@ -223,6 +263,11 @@ function MovieTab({ run }: { run: ReturnType<typeof useBusy>['run'] }) {
         <button className="btn primary" onClick={go} disabled={format !== 'png' && support !== null && !support[format]} data-testid="render-movie">
           <Icon name="film" /> Render {range.name ? `“${range.name}”` : format === 'png' ? 'PNG sequence' : format.toUpperCase()}
         </button>
+        {range.edits.length > 1 && (
+          <button className="btn" onClick={goEdits} disabled={format !== 'png' && support !== null && !support[format]} title="Render every edit (cut-down) as its own file, each at its own size" data-testid="render-all-edits">
+            Render all {range.edits.length} edits
+          </button>
+        )}
         {range.scenes.length > 1 && (
           <button className="btn" onClick={goAll} disabled={format !== 'png' && support !== null && !support[format]} title="Render every clip (named scene) as its own file" data-testid="render-all-clips">
             Render all {range.scenes.length} clips

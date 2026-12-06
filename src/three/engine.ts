@@ -514,12 +514,23 @@ export class Engine {
     return { position: [c.x + dir.x, c.y + dir.y, c.z + dir.z], target, fov };
   }
 
+  /**
+   * Reframing for exports of another shape: when set, frames narrower than this aspect widen
+   * the view so they still show everything a frame of this aspect shows across.
+   */
+  fitAspect: number | null = null;
+  /** The pose's own fov, before reframing widens it. */
+  private poseFov: number | null = null;
+
   applyPose(pose: CameraPose) {
     const cam = this.camera;
     if (!cam) return;
     cam.position.set(...pose.position);
-    if (Math.abs(cam.fov - pose.fov) > 1e-4) {
-      cam.fov = pose.fov;
+    let fov = pose.fov;
+    this.poseFov = pose.fov;
+    if (this.fitAspect && cam.aspect < this.fitAspect) fov = (2 * Math.atan((Math.tan((fov * Math.PI) / 360) * this.fitAspect) / cam.aspect) * 180) / Math.PI;
+    if (Math.abs(cam.fov - fov) > 1e-4) {
+      cam.fov = fov;
       cam.updateProjectionMatrix();
     }
     if (this.controls) {
@@ -539,7 +550,7 @@ export class Engine {
     const cam = this.camera!;
     const target = this.controls?.target ?? this.bounds.center.clone();
     const roll = cameraRoll(cam);
-    return { position: cam.position.toArray() as CameraPose['position'], target: target.toArray() as CameraPose['target'], fov: cam.fov, ...(roll ? { roll } : {}) };
+    return { position: cam.position.toArray() as CameraPose['position'], target: target.toArray() as CameraPose['target'], fov: this.fitAspect && this.poseFov !== null ? this.poseFov : cam.fov, ...(roll ? { roll } : {}) };
   }
 
   // ---------------------------------------------------------------- surfaces

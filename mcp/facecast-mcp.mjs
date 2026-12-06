@@ -1262,7 +1262,7 @@ const DEFAULT_TOOLS = [
   },
   {
     "name": "render_frame",
-    "description": "Renders the scene exactly as an export would (after waiting for models, fonts and media) and returns the image, so you can judge how it looks. For positions, sizes, overlaps, cut-off or hidden content and motion, inspect is cheaper and more exact. Default 960×540 JPEG at the playhead. times: up to 16 times rendered into one labelled contact sheet (cells default 480×270) — the fastest way to check an animation. zoom: an object or Surface name (followed at every time) or [x, y, w, h] in % of the frame: renders that region at full detail (up to 4×) in each image — for judging text, colour and fine detail in small cells. camera: \"view\" for the editor's view, a pose, or {frame: [names]} to fit them, without touching the timeline. format \"png\" for lossless; transparent implies png.",
+    "description": "Renders the scene exactly as an export would (after waiting for models, fonts and media) and returns the image, so you can judge how it looks. For positions, sizes, overlaps, cut-off or hidden content and motion, inspect is cheaper and more exact. Default 960×540 JPEG at the playhead. times: up to 16 times rendered into one labelled contact sheet (cells default 480×270) — the fastest way to check an animation. zoom: an object or Surface name (followed at every time) or [x, y, w, h] in % of the frame: renders that region at full detail (up to 4×) in each image — for judging text, colour and fine detail in small cells. edit: an edit list by name (a storyboard of its cuts, or times within it). camera: \"view\" for the editor's view, a pose, or {frame: [names]} to fit them, without touching the timeline. format \"png\" for lossless; transparent implies png.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1312,6 +1312,10 @@ const DEFAULT_TOOLS = [
         "surface": {
           "type": "string",
           "description": "A Surface's name: its content flat and head-on (default 512 px long side) instead of the 3D view — the cheapest way to judge how a screen's design looks"
+        },
+        "edit": {
+          "type": "string",
+          "description": "An edit list (cut-down) by name: times count from its start; default one frame from the middle of each cut, at its size"
         },
         "zoom": {
           "description": "Close-up of part of the frame: an object or Surface name, or [x, y, w, h] in % of the frame",
@@ -2072,7 +2076,7 @@ const DEFAULT_TOOLS = [
   },
   {
     "name": "export_video",
-    "description": "Renders the timeline (or start–end, or a clip) to a video or GIF file at a local path: mp4 (H.264), webm (VP9, full colour) or gif. clip: one clip (named scene) by name; clips: true (every clip) or a list of names renders each as its own file next to path, named <path>-<clip>.<ext>. Frame by frame, so long or large videos take a while: background: true returns at once and export_status reports progress, waits for it or cancels it. The soundtrack is included in mp4/webm when the browser can encode it.",
+    "description": "Renders the timeline (or start–end, or a clip) to a video or GIF file at a local path: mp4 (H.264), webm (VP9, full colour) or gif. clip: one clip (named scene) by name; clips: true (every clip) or a list of names renders each as its own file next to path, named <path>-<clip>.<ext>. edit: an edit list (cut-down, see the setup's \"edits\") by name, rendered at its size; edits: true (all) or a list of names, each its own file. Frame by frame, so long or large videos take a while: background: true returns at once and export_status reports progress, waits for it or cancels it. The soundtrack is included in mp4/webm when the browser can encode it.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2120,6 +2124,24 @@ const DEFAULT_TOOLS = [
         },
         "clips": {
           "description": "true: every clip, or a list of clip names — each its own file",
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "edit": {
+          "type": "string",
+          "description": "An edit list (cut-down) to render instead of start–end"
+        },
+        "edits": {
+          "description": "true: every edit list, or a list of names — each its own file",
           "anyOf": [
             {
               "type": "boolean"

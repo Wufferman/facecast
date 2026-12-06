@@ -9,6 +9,8 @@ import type {
   KeyLight,
   StageLight,
   CameraPath,
+  EditCut,
+  EditList,
   FloorSettings,
   AudioBand,
   AudioLink,
@@ -43,6 +45,7 @@ import { EASES } from './easing';
 import { cssToHex } from './color';
 import { didYouMean } from './suggest';
 import { uid } from './ids';
+import { editLength, editPieces } from './edits';
 import { MOTION_INFO, MOTION_TYPES } from '../content/motion';
 import { fontAssetOf, fontFamilyValue, isFontAsset } from '../content/fonts';
 import { FONT_OPTIONS } from '../content/typography';
@@ -132,6 +135,14 @@ export interface SetupScene {
   transition?: { duration: number; ease?: EaseName };
 }
 
+/** A cut-down: scenes (names, or { scene, from, to } to trim) or { start, end } timeline ranges, in order. */
+export interface SetupEdit {
+  name: string;
+  cuts: (string | { scene?: string; from?: number; to?: number; start?: number; end?: number })[];
+  size?: [number, number] | null;
+  reframe?: 'crop' | 'fit';
+}
+
 export interface SetupObject {
   /** Name of an existing object (files can't be added from a setup). */
   name: string;
@@ -179,6 +190,7 @@ export interface Setup {
   objects?: SetupObject[];
   surfaces: SetupSurface[];
   scenes?: SetupScene[];
+  edits?: SetupEdit[];
   camera?: SetupCamera;
 }
 
@@ -295,6 +307,20 @@ export function docToSetup(doc: Doc): Setup {
       next: s.next ? sceneName.get(s.next) ?? null : null,
       ...(s.transition ? { transition: { ...s.transition } } : {}),
     })),
+    ...(doc.edits?.length
+      ? {
+          edits: doc.edits.map((e) => ({
+            name: e.name,
+            cuts: e.cuts.map((c) => {
+              if (!c.scene) return { start: r3(c.start ?? 0), end: r3(c.end ?? 0) };
+              const scene = sceneName.get(c.scene) ?? '';
+              return c.from === undefined && c.to === undefined ? scene : { scene, ...(c.from !== undefined ? { from: r3(c.from) } : {}), ...(c.to !== undefined ? { to: r3(c.to) } : {}) };
+            }),
+            ...(e.size ? { size: e.size } : {}),
+            ...(e.reframe ? { reframe: e.reframe } : {}),
+          })),
+        }
+      : {}),
     camera: {
       shots: doc.shots.map((s) => ({ name: s.name, position: s.position.map(r3) as [number, number, number], target: s.target.map(r3) as [number, number, number], fov: r3(s.fov), ...(s.roll ? { roll: r3(s.roll) } : {}), ...(s.focus ? { focus: s.focus.map(r3) as [number, number, number] } : {}) })),
       keys: doc.cameraKeys.map((k) => ({ t: r3(k.t), shot: shotName.get(k.shotId) ?? '', ease: k.ease, ...(k.path && k.path !== 'orbit' ? { path: k.path } : {}) })),
@@ -453,6 +479,8 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 `;
   const tail = `
 **Scenes** — named timeline sections viewers can switch between with buttons: \`{ "name", "start", "end", "loop" (bool), "next" (name of the scene that follows when loop is false, or null to stop), "transition" }\`. Scenes may overlap; effects inside a scene come from the layer spans/keyframes at those times. Activating a scene plays its own animation from its start, wherever playback was, and blends into it from what is on screen (camera, object placement, surface content and glow): \`"transition": { "duration": 0.6, "ease": "easeInOut" }\` (the default when omitted; duration 0 cuts). Design each scene to stand on its own: a button can start it at any moment.
+
+**Edits** (cut-downs, e.g. 30 s / 15 s / 6 s, without copying anything): \`edits\`: [{ "name", "cuts": ["<scene>" | { "scene", "from", "to" } (trimmed: s from the scene's start) | { "start", "end" } (a timeline range)], "size": [w, h] (e.g. [1080, 1920]), "reframe": "crop" (default: same height of view, sides cut) | "fit" (all of the 16:9 width stays in) }], played back to back. A name like "15s" is checked against the length. render_frame \`edit\` shows each cut; export_video \`edit\` / \`edits\` renders them.
 
 **Camera**: \`shots\`: [{ "name", "position": [x, y, z], "target": [x, y, z], "fov" (degrees), "roll" (degrees, + turns the picture clockwise) }] in scene units; \`keys\`: [{ "t", "shot": "<shot name>", "ease", "path", "cut" }] — a key's ease shapes the move away from it, its \`path\` how it travels: "orbit" (default), "linear" (straight dolly), "spline" (smooth curve through the neighbouring shots; middle keys "ease": "linear" flow through). \`"cut": true\` jumps to the key's shot. In a patch, edit keys by time: \`"keys": { "4.5": { "shot": "Close" }, "7": null }\`; shots merge by name. Leave camera as-is unless asked; to just look, give render_frame or inspect a \`camera\`.
 
@@ -751,7 +779,7 @@ const clamp = (n: unknown, lo: number, hi: number, fallback: number) => {
 };
 
 /** Validates a setup against the project and builds the resulting document. Never throws. */
-const TOP_FIELDS = ['format', 'version', 'name', 'timeline', 'scene', 'animation', 'objects', 'surfaces', 'scenes', 'camera'] as const;
+const TOP_FIELDS = ['format', 'version', 'name', 'timeline', 'scene', 'animation', 'objects', 'surfaces', 'scenes', 'edits', 'camera'] as const;
 const SURFACE_FIELDS = ['name', 'target', 'visible', 'resolution', 'material', 'uv', 'layers', 'keyframes', 'pressDepth'] as const;
 const LAYER_FIELDS = ['name', 'kind', 'visible', 'opacity', 'blend', 'fit', 'matte', 'asset', 'params', 'span', 'keyframes', 'motion', 'audio', 'follow', 'followOffset', 'anchor', 'occlude', 'aspects', 'sizePx'] as const;
 const SHAPES: FrameShape[] = ['landscape', 'portrait', 'square'];
@@ -1358,6 +1386,66 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
     const after = scenes.map((s) => s.name).join(', ');
     if (before !== after) summary.push(`Scenes: ${before || '—'} → ${after || '—'}`);
     out.scenes = scenes;
+  }
+
+  // Edit lists, after scenes: their cuts name scenes of this same setup.
+  const editsIn = setup.edits as unknown;
+  if (Array.isArray(editsIn) || (editsIn && typeof editsIn === 'object')) {
+    const given = (Array.isArray(editsIn) ? editsIn : Object.entries(editsIn as Record<string, object | null>).filter(([, v]) => v).map(([name, v]) => ({ ...v, name }))) as SetupEdit[];
+    const edits: EditList[] = [];
+    for (const e of given) {
+      if (!e?.name) continue;
+      const where = `Edit "${e.name}"`;
+      unknownFields(where, e, ['name', 'cuts', 'size', 'reframe']);
+      const cuts: EditCut[] = [];
+      for (const c of Array.isArray(e.cuts) ? e.cuts : []) {
+        const sceneName = typeof c === 'string' ? c : c && typeof c === 'object' ? c.scene : undefined;
+        if (sceneName !== undefined) {
+          const lower = String(sceneName).toLowerCase();
+          // A scene renamed in the same patch is found by its unchanged time range.
+          const was = doc.scenes.find((x) => x.name.toLowerCase() === lower);
+          const sc = out.scenes.find((x) => x.name.toLowerCase() === lower) ?? (was ? out.scenes.find((x) => x.start === was.start && x.end === was.end && !doc.scenes.some((y) => y.name === x.name)) : undefined);
+          if (!sc) {
+            warnings.push(`${where}: no scene named "${sceneName}"${didYouMean(String(sceneName), out.scenes.map((x) => x.name))}; cut skipped.`);
+            continue;
+          }
+          const cut: EditCut = { scene: sc.id };
+          if (typeof c === 'object') {
+            unknownFields(`${where}, cut "${sc.name}"`, c, ['scene', 'from', 'to']);
+            const len = sc.end - sc.start;
+            if (Number.isFinite(c.from)) cut.from = clamp(c.from, 0, len, 0);
+            if (Number.isFinite(c.to)) cut.to = clamp(c.to, (cut.from ?? 0) + 0.05, len, len);
+          }
+          cuts.push(cut);
+        } else if (c && typeof c === 'object' && Number.isFinite(c.start) && Number.isFinite(c.end)) {
+          unknownFields(`${where}, cut`, c, ['start', 'end']);
+          const start = clampT(c.start);
+          cuts.push({ start, end: Math.max(start + 0.05, clamp(c.end, 0, duration, duration)) });
+        } else warnings.push(`${where}: a cut is a scene name, { "scene", "from", "to" } or { "start", "end" }; ${JSON.stringify(c)} skipped.`);
+      }
+      const size = Array.isArray(e.size) && e.size.length === 2 && e.size.every((v) => Number.isFinite(v)) ? (e.size.map((v) => Math.round(Math.min(3840, Math.max(64, v)))) as [number, number]) : undefined;
+      if (e.size && !size) warnings.push(`${where}: size is [width, height] in px; ignored.`);
+      if (e.reframe !== undefined && e.reframe !== 'crop' && e.reframe !== 'fit') warnings.push(`${where}: reframe is "crop" or "fit"; "${e.reframe}" ignored.`);
+      const list: EditList = {
+        id: doc.edits?.find((x) => x.name === e.name)?.id ?? uid('ed'),
+        name: String(e.name),
+        cuts,
+        ...(size ? { size } : {}),
+        ...(e.reframe === 'crop' || e.reframe === 'fit' ? { reframe: e.reframe } : {}),
+      };
+      edits.push(list);
+      const pieces = editPieces({ ...out, edits }, list);
+      const len = editLength(pieces);
+      // A name that says how long it should be ("15s", "6 sec") is checked.
+      const want = /(?:^|\D)(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds)\b/i.exec(list.name)?.[1];
+      if (want && Math.abs(len - Number(want)) > 0.25) warnings.push(`${where} runs ${len.toFixed(2)} s, not ${want} s.`);
+      const before = JSON.stringify(doc.edits?.find((x) => x.name === list.name) ?? null);
+      if (before !== JSON.stringify(list))
+        summary.push(`${where}: ${pieces.map((p) => p.label).join(' → ') || 'no cuts'} (${len.toFixed(2)} s${size ? `, ${size[0]}×${size[1]}${list.reframe ? ` ${list.reframe}` : ''}` : ''})`);
+    }
+    for (const e of doc.edits ?? []) if (!edits.some((x) => x.name === e.name)) summary.push(`Edit "${e.name}" removed`);
+    if (edits.length) out.edits = edits;
+    else delete out.edits;
   }
 
   if (setup.camera) {
