@@ -2078,9 +2078,15 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
     if (Number.isFinite(st.size)) style.size = clamp(st.size, 1, 20, 4.5);
     if (st.position === 'top' || st.position === 'bottom') style.position = st.position;
     const col = (v: unknown) => (typeof v === 'string' ? cssToHex(v) : null);
-    if (st.color !== undefined) col(st.color) ? (style.color = col(st.color)!) : warnings.push('captions.style.color: not a colour; ignored.');
+    if (st.color !== undefined) {
+      if (col(st.color)) style.color = col(st.color)!;
+      else warnings.push('captions.style.color: not a colour; ignored.');
+    }
     if (st.background === null) style.background = null;
-    else if (st.background !== undefined) col(st.background) ? (style.background = col(st.background)!) : warnings.push('captions.style.background: not a colour; ignored.');
+    else if (st.background !== undefined) {
+      if (col(st.background)) style.background = col(st.background)!;
+      else warnings.push('captions.style.background: not a colour; ignored.');
+    }
     if (Number.isFinite(st.backgroundOpacity)) style.backgroundOpacity = clamp(st.backgroundOpacity, 0, 1, 0.6);
     out.captions = { cues, ...(c.burnIn ? { burnIn: true } : {}), ...(Object.keys(style).length ? { style } : {}) };
     if (JSON.stringify(out.captions) !== JSON.stringify(doc.captions ?? null)) {
