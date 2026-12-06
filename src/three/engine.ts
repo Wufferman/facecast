@@ -648,7 +648,30 @@ export class Engine {
         this.surfaces.delete(id);
       }
     }
+    this.stackSurfaces(doc);
     this.media.retain(layerIds);
+  }
+
+  /**
+   * Surfaces on the same mesh (a colour over the whole shell, a logo on its top) stack in
+   * list order: a later Surface draws over an earlier one, by depth offset and draw order, so
+   * the result doesn't depend on the camera or on which is transparent.
+   */
+  private stackSurfaces(doc: Doc) {
+    const placed: { meshes: Set<THREE.Mesh>; level: number }[] = [];
+    for (const s of doc.surfaces) {
+      const entry = this.surfaces.get(s.id);
+      if (!entry || s.screen || s.state) continue;
+      const meshes = new Set(s.parts.map((p) => this.meshOf(p)).filter((m): m is THREE.Mesh => !!m));
+      let level = 0;
+      for (const o of placed) if ([...meshes].some((m) => o.meshes.has(m))) level = Math.max(level, o.level + 1);
+      placed.push({ meshes, level });
+      const m = entry.visual.material;
+      m.polygonOffsetFactor = -2 - level;
+      m.polygonOffsetUnits = -2 - 4 * level;
+      // Highlights draw at 3: stay below them.
+      for (const o of entry.overlays) o.renderOrder = 2 + Math.min(level, 90) / 100;
+    }
   }
 
   /** Where an object or Surface (by name) is in the frame now, % from left and top. */

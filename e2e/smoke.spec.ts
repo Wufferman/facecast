@@ -2617,6 +2617,51 @@ test('screen states: designed once, played on a Surface over time with a push, e
   expect(errors).toEqual([]);
 });
 
+test('surfaces sharing faces stack in list order, and layers off the faces are reported', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+  const r = await page.evaluate(async () => {
+    const api = (window as any).__facecast;
+    const agent = async (m: string, p: Record<string, unknown> = {}) => (await api.agent(m, p)).result;
+    const green = async () => {
+      const res = await agent('render_frame', { time: 1, width: 480, height: 270, format: 'png' });
+      const img = new Image();
+      img.src = URL.createObjectURL(new Blob([res.image], { type: res.mime }));
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.width;
+      c.height = img.height;
+      const ctx = c.getContext('2d')!;
+      ctx.drawImage(img, 0, 0);
+      const d = ctx.getImageData(0, 0, img.width, img.height).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i + 1] > 120 && d[i + 1] > d[i] + 25 && d[i + 1] > d[i + 2] + 25) n++;
+      return n;
+    };
+    const paint = { name: 'Paint', target: { mesh: 'Display' }, material: { baseColor: '#802020', baseOpacity: 1 }, layers: [{ name: 'Red', kind: 'solid', params: { color: '#a02020' } }] };
+    const logo = { name: 'Logo', target: { mesh: 'Display', facing: 'front' }, material: { baseOpacity: 0 }, layers: [{ name: 'Mark', kind: 'shape', params: { fill: '#00ff00', w: 50, h: 50 } }] };
+    const keep = (await agent('get_scene', {})).setup.surfaces;
+    const over = await agent('apply_setup', { setup: { surfaces: [...keep, paint, logo] }, replace: true });
+    await agent('set_playhead', { time: 1 });
+    const greenOver = await green();
+    const under = await agent('apply_setup', { setup: { surfaces: [...keep, logo, paint] }, replace: true });
+    const greenUnder = await green();
+    // A mark in the corner of a round button's canvas lies on no face.
+    const corner = await agent('apply_setup', {
+      setup: { surfaces: { Ring: { target: { mesh: 'Button', facing: 'front' }, material: { baseOpacity: 0 }, layers: [{ name: 'Dot', kind: 'shape', params: { fill: '#ffffff', w: 8, h: 8, x: 5, y: 5 } }] } } },
+    });
+    return { over: over.summary, under: under.summary, greenOver, greenUnder, check: corner.check ?? '', cornerWarnings: corner.warnings ?? [] };
+  });
+  expect(r.over.join(' ')).toContain('"Logo" shares faces with "Paint" and draws over it');
+  expect(r.under.join(' ')).toContain('"Paint" shares faces with "Logo" and draws over it');
+  // The logo shows over the paint, and the paint covers it once it is later in the list.
+  expect(r.greenOver).toBeGreaterThan(50);
+  expect(r.greenUnder).toBeLessThan(r.greenOver / 10);
+  expect(String(r.check)).toContain('"Dot" shape');
+  expect(String(r.check)).toContain('where the Surface has no faces');
+  expect(errors).toEqual([]);
+});
+
 test('place_on_mesh: a spot in the frame becomes canvas x/y and rotation, whichever way the canvas is turned', async ({ page }) => {
   const errors = await openApp(page);
   await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);

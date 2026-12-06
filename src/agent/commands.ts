@@ -231,13 +231,20 @@ const reported = new Set<string>();
  * changed layers show (after their clip starts and fades in), so a mistake comes back with
  * the edit instead of needing another call.
  */
+/** The Surface lies on other faces, or they are mapped differently. */
+const reshaped = (a: Doc['surfaces'][number], b: Doc['surfaces'][number]) => (a.parts !== b.parts || a.uv !== b.uv) && JSON.stringify([a.parts, a.uv]) !== JSON.stringify([b.parts, b.uv]);
+
 async function checkEdit(before: Doc, after: Doc): Promise<string | null> {
   const touched = after.surfaces.filter((s) => {
     const b = before.surfaces.find((x) => x.id === s.id);
-    return !b || JSON.stringify(b.layers) !== JSON.stringify(s.layers);
+    return !b || JSON.stringify(b.layers) !== JSON.stringify(s.layers) || reshaped(b, s);
   });
   if (!touched.length) return null;
-  const changed = touched.flatMap((s) => s.layers.filter((l) => !before.surfaces.find((x) => x.id === s.id)?.layers.some((o) => JSON.stringify(o) === JSON.stringify(l))));
+  // New faces or UVs move every layer on the canvas: check them all.
+  const changed = touched.flatMap((s) => {
+    const b = before.surfaces.find((x) => x.id === s.id);
+    return s.layers.filter((l) => !b || reshaped(b, s) || !b.layers.some((o) => JSON.stringify(o) === JSON.stringify(l)));
+  });
   const d = after.timeline.duration;
   const settleAt = (l: (typeof changed)[number]) => (l.span ? l.span.start + l.span.fadeIn : 0) + Math.max(0, ...(l.motion ?? []).map((m) => (m.delay ?? 0) + (m.duration ?? 0.5)));
   const t = Math.min(d, Math.max(0, ...changed.map(settleAt)) + 0.05);

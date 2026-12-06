@@ -496,7 +496,7 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 - Inserting one object into another (a card into a slot, a plug into a socket, a watch onto a dock): give the inserted object its final, seated \`position\`/\`rotation\` as the last keys, and start it outside along the insertion axis (e.g. 1–1.5 × its size above for a top slot). For a natural move, add a key where it is lined up just outside the opening (same rotation as seated), hold it ~0.1 s, then push straight in with "easeInOut"; the first key may come from the side, tilted 15–25°. Attaching it to the receiving object (\`parent\`) makes the axes follow that object.
 
 **Surface** — an area of the model showing content:
-- \`name\` (unique), \`target\`: \`"existing"\` (keep the faces of the existing Surface with this name) or \`{ "mesh": "<mesh name>" }\` (whole mesh) or \`{ "mesh": "<mesh name>", "facing": "front" | "back" | "left" | "right" | "top" | "bottom", "tolerance": 25 }\` (only the faces of that mesh pointing that way; front = towards the default camera, +z). With several objects, mesh names read "Object › Mesh" (or add \`"object": "<name>"\`). Add \`"uncovered": true\` to leave out faces another part lies on (glass under a bezel): the canvas then fits what is visible. \`"screen"\`: captions and HUD over the frame (topic "screen"). \`"state"\`: a reusable screen state (boot, ready, result…), played by other Surfaces' \`plays\`, or the contents of a group layer (precomp) (topic "composing").
+- \`name\` (unique), \`target\`: \`"existing"\` (keep the faces of the existing Surface with this name) or \`{ "mesh": "<mesh name>" }\` (whole mesh) or \`{ "mesh": "<mesh name>", "facing": "front" | "back" | "left" | "right" | "top" | "bottom", "tolerance": 25 }\` (only the faces of that mesh pointing that way; front = towards the default camera, +z). With several objects, mesh names read "Object › Mesh" (or add \`"object": "<name>"\`). Add \`"uncovered": true\` to leave out faces another part lies on (glass under a bezel): the canvas then fits what is visible. \`"screen"\`: captions and HUD over the frame (topic "screen"). Several Surfaces can lie on the same faces (a colour over the whole shell, then a logo with \`baseOpacity\` 0 on its top): a later Surface in the list draws over an earlier one, and transparent canvas shows the one below. A \`facing\` filter fits the canvas to the faces it keeps, so layer positions (% of the canvas) change with it; inspect warns about layers left where there are no faces. \`"state"\`: a reusable screen state (boot, ready, result…), played by other Surfaces' \`plays\`, or the contents of a group layer (precomp) (topic "composing").
 - \`visible\` (bool), \`resolution\` (max texture px: 256/512/1024/2048).
 - \`material\`: \`baseColor\` (hex, shown where layers are transparent — the "screen off" colour), \`baseOpacity\` (0–1; 0 lets the original model show through), \`emissive\` (0–10; how strongly the content glows; screens ~1.5, LEDs 3–5), \`glass\` (bool, glossy cover), \`roughness\` (0–1), \`look\` ("none" | "lcd" | "oled" | "pixel"), \`pixelDensity\` (pixels across, for the looks).
 - \`uv\`: \`projection\` ("planar": onto the best-fit plane, up = world up, or away from the camera on up/down faces | "box" | "cylindrical" around \`axis\`), \`rotation\` (degrees, + turns content clockwise; 90 makes a wide canvas tall, apply_setup reports the new aspect), \`scale\` (both axes, about the centre; 2 = content twice as big), \`offset\` [u, v] (canvas fractions, + moves content right / up), \`flipU\`, \`flipV\`. \`window\` [x0, y0, x1, y1] (% of the canvas, y down) crops: that region becomes the whole canvas. \`"fit": "visible"\` sets the window to what no other part covers (a bezel); inspect reports covered canvas. To put a logo at a spot on a part, don't guess: place_on_mesh gives the canvas x/y and rotation for a scene point or a frame spot (and can move the layer there).
@@ -1512,6 +1512,32 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       continue;
     }
     g.layer.group = st.id;
+  }
+  // Surfaces can share faces (a colour over the shell, a logo on its top): say which draws on top,
+  // when that is new (new faces, or the two swapped places in the list).
+  const onFaces = surfaces.filter((x) => !x.screen && !x.state && x.parts.length);
+  const oldIndex = (x: Surface) => doc.surfaces.findIndex((o) => o.id === x.id);
+  const fresh = (x: Surface) => {
+    const was = doc.surfaces.find((o) => o.id === x.id);
+    return !was || JSON.stringify(was.parts) !== JSON.stringify(x.parts);
+  };
+  const tris = new Map<Surface, Map<string, Set<number>>>();
+  const trisOf = (x: Surface) => {
+    let m = tris.get(x);
+    if (!m) tris.set(x, (m = new Map(x.parts.map((p) => [`${p.object ?? ''}|${p.meshKey}`, new Set(p.triangles)]))));
+    return m;
+  };
+  for (const [i, below] of onFaces.entries()) {
+    for (const above of onFaces.slice(i + 1)) {
+      const swapped = oldIndex(below) >= 0 && oldIndex(above) >= 0 && oldIndex(below) > oldIndex(above);
+      if (!fresh(below) && !fresh(above) && !swapped) continue;
+      const mine = trisOf(below);
+      const shared = above.parts.some((p) => {
+        const set = mine.get(`${p.object ?? ''}|${p.meshKey}`);
+        return !!set && p.triangles.some((t) => set.has(t));
+      });
+      if (shared) summary.push(`"${above.name}" shares faces with "${below.name}" and draws over it (later Surfaces in the list draw on top; transparent canvas shows the one below)`);
+    }
   }
   out.surfaces = surfaces;
 

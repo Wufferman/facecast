@@ -662,3 +662,23 @@ describe('layer groups (precomps)', () => {
     expect(groupTime({}, -1)).toBe(0);
   });
 });
+
+describe('surfaces sharing faces', () => {
+  it('says which of two Surfaces on the same faces draws on top, and again when they swap', () => {
+    let r = applyPatch(doc(), {
+      surfaces: [
+        { name: 'Paint', target: { mesh: 'Logo' }, layers: [{ name: 'Red', kind: 'solid' }] },
+        { name: 'Mark', target: { mesh: 'Logo' }, material: { baseOpacity: 0 }, layers: [{ name: 'Dot', kind: 'shape' }] },
+      ],
+    });
+    expect(r.errors).toEqual([]);
+    expect(r.summary.join(' ')).toContain('"Mark" shares faces with "Paint" and draws over it');
+    // Unchanged: nothing to say.
+    r = applyPatch(r.doc, { surfaces: { Mark: { layers: { Dot: { params: { x: 40 } } } } } });
+    expect(r.summary.join(' ')).not.toContain('shares faces');
+    // Swapped in the list: the other one is on top now.
+    const s = docToSetup(r.doc);
+    r = applySetup(r.doc, { ...s, surfaces: [s.surfaces[1], s.surfaces[0]] } as never, ctx);
+    expect(r.summary.join(' ')).toContain('"Paint" shares faces with "Mark" and draws over it');
+  });
+});

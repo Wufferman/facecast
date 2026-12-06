@@ -311,7 +311,52 @@ interface LayerReport {
   showing: number;
 }
 
-function surfaceLayers(surface: Surface, doc: Doc, t: number, aspect: number, shortPx: number): LayerReport {
+const faceMasks = new WeakMap<THREE.Mesh[], { w: number; h: number; mask: Uint8Array }>();
+
+/**
+ * Which canvas pixels lie on the Surface's faces (1) and which on nothing (0): the canvas spans
+ * the bounding box of the faces' UVs, so a rounded or cut-out part leaves canvas with no face.
+ */
+function faceMask(overlays: THREE.Mesh[], w: number, h: number): Uint8Array | null {
+  if (!overlays.length) return null;
+  const hit = faceMasks.get(overlays);
+  if (hit && hit.w === w && hit.h === h) return hit.mask;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#fff';
+  g.beginPath();
+  for (const o of overlays) {
+    const geo = o.geometry as THREE.BufferGeometry;
+    const uv = geo.getAttribute('uv');
+    if (!uv) continue;
+    const index = geo.getIndex();
+    const count = index ? index.count : uv.count;
+    for (let k = 0; k + 2 < count; k += 3) {
+      for (let j = 0; j < 3; j++) {
+        const i = index ? index.getX(k + j) : k + j;
+        const x = uv.getX(i) * w;
+        const y = (1 - uv.getY(i)) * h;
+        if (j === 0) g.moveTo(x, y);
+        else g.lineTo(x, y);
+      }
+      g.closePath();
+    }
+  }
+  g.fill('nonzero');
+  // Hairline gaps between neighbouring triangles are faces too.
+  g.lineWidth = 1;
+  g.strokeStyle = '#fff';
+  g.stroke();
+  const d = g.getImageData(0, 0, w, h).data;
+  const mask = new Uint8Array(w * h);
+  for (let k = 0; k < w * h; k++) mask[k] = d[k * 4 + 3] > 0 ? 1 : 0;
+  faceMasks.set(overlays, { w, h, mask });
+  return mask;
+}
+
+function surfaceLayers(surface: Surface, doc: Doc, t: number, aspect: number, shortPx: number, overlays: THREE.Mesh[] = []): LayerReport {
   const duration = doc.timeline.duration;
   const w = aspect >= 1 ? MEASURE : Math.max(8, Math.round(MEASURE * aspect));
   const h = aspect >= 1 ? Math.max(8, Math.round(MEASURE / aspect)) : MEASURE;
@@ -395,6 +440,20 @@ function surfaceLayers(surface: Surface, doc: Doc, t: number, aspect: number, sh
     r.y1 += 1 / h;
     const full = r.x0 <= 0.01 && r.y0 <= 0.01 && r.x1 >= 0.99 && r.y1 >= 0.99;
     line.fields.push(['box', full ? 'full' : r.text()]);
+    // Content where the Surface has no faces doesn't show (a logo left outside a "facing" subset).
+    const faces = full ? null : faceMask(overlays, w, h);
+    if (faces) {
+      let on = 0;
+      for (let k = 0; k < w * h; k++) if (mask[k] > DRAWN && faces[k]) on++;
+      const share = on / drawn;
+      if (share < 0.9) {
+        line.fields.push(['faces', share < 0.05 ? 'off the faces: not shown' : `${pct(1 - share)}% off the faces`]);
+        if (share < 0.6)
+          warnings.push(
+            `${label} ${where} draws ${share < 0.05 ? 'entirely' : `${pct(1 - share)}% of itself`} where the Surface has no faces (${r.text()} of its canvas), so ${share < 0.05 ? 'it does not show' : 'that part does not show'}. The canvas spans the box around the faces the Surface covers (a "facing" filter changes it): place it with place_on_mesh, or look at render_frame with surface ${q(surface.name)}`,
+          );
+      }
+    }
     if (st.opacity < 0.99) line.fields.push(['opacity', `opacity ${r2(st.opacity)}`]);
     if (TEXT_KINDS.has(layer.kind)) {
       // Readability: size on screen and contrast with what is behind it.
@@ -718,7 +777,7 @@ export function inspectMoment(doc: Doc, t: number, opts: InspectOptions): Moment
     }
     const vis = engine.surfaceVisual(s.id);
     const aspect = vis ? vis.compositor.canvas.width / Math.max(1, vis.compositor.canvas.height) : 1;
-    const rep = surfaceLayers(s, doc, t, aspect || 1, view.shortPx);
+    const rep = surfaceLayers(s, doc, t, aspect || 1, view.shortPx, engine.surfaceOverlays(s.id));
     // Hidden is only a problem while it shows something.
     if (share >= 0.25 && rep.showing) warnings.push(`${name} is ${pct(share)}% hidden behind ${who} while it shows content`);
     lines.push(...rep.lines);
