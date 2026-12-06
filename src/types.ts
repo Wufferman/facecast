@@ -300,11 +300,21 @@ export interface CameraShot {
   roll?: number;
 }
 
+/**
+ * How the camera travels from a key to the next: 'orbit' swings round the target (keeps its
+ * distance, the default), 'linear' moves in a straight line (a dolly or push), 'spline' flows
+ * through the neighbouring keys' shots on a smooth curve.
+ */
+export type CameraPath = 'orbit' | 'linear' | 'spline';
+export const CAMERA_PATHS: CameraPath[] = ['orbit', 'linear', 'spline'];
+
 export interface CameraKey {
   id: string;
   t: number;
   shotId: string;
   ease: EaseName;
+  /** Missing = 'orbit'. */
+  path?: CameraPath;
 }
 
 export type BackgroundMode = 'solid' | 'gradient' | 'transparent';

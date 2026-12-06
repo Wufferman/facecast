@@ -4,7 +4,9 @@
  * except geometry and binary assets. Used to hand the setup to an AI agent and
  * apply its answer back.
  */
+import { CAMERA_PATHS } from '../types';
 import type {
+  CameraPath,
   FloorSettings,
   AudioBand,
   AudioLink,
@@ -149,7 +151,7 @@ export interface SetupObject {
 
 export interface SetupCamera {
   shots?: { name: string; position: [number, number, number]; target: [number, number, number]; fov?: number; roll?: number }[];
-  keys?: { t: number; shot: string; ease?: EaseName; cut?: boolean }[];
+  keys?: { t: number; shot: string; ease?: EaseName; cut?: boolean; path?: CameraPath }[];
 }
 
 export interface Setup {
@@ -282,7 +284,7 @@ export function docToSetup(doc: Doc): Setup {
     })),
     camera: {
       shots: doc.shots.map((s) => ({ name: s.name, position: s.position.map(r3) as [number, number, number], target: s.target.map(r3) as [number, number, number], fov: r3(s.fov), ...(s.roll ? { roll: r3(s.roll) } : {}) })),
-      keys: doc.cameraKeys.map((k) => ({ t: r3(k.t), shot: shotName.get(k.shotId) ?? '', ease: k.ease })),
+      keys: doc.cameraKeys.map((k) => ({ t: r3(k.t), shot: shotName.get(k.shotId) ?? '', ease: k.ease, ...(k.path && k.path !== 'orbit' ? { path: k.path } : {}) })),
     },
   };
 }
@@ -439,7 +441,7 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
   const tail = `
 **Scenes** — named timeline sections viewers can switch between with buttons: \`{ "name", "start", "end", "loop" (bool), "next" (name of the scene that follows when loop is false, or null to stop), "transition" }\`. Scenes may overlap; effects inside a scene come from the layer spans/keyframes at those times. Activating a scene plays its own animation from its start, wherever playback was, and blends into it from what is on screen (camera, object placement, surface content and glow): \`"transition": { "duration": 0.6, "ease": "easeInOut" }\` (the default when omitted; duration 0 cuts). Design each scene to stand on its own: a button can start it at any moment.
 
-**Camera**: \`shots\`: [{ "name", "position": [x, y, z], "target": [x, y, z], "fov" (degrees), "roll" (degrees, + turns the picture clockwise) }] in scene units; \`keys\`: [{ "t", "shot": "<shot name>", "ease", "cut" }] — the camera orbits the target between shots; a key's ease shapes the move away from it, \`"cut": true\` jumps to the key's shot. In a patch, edit keys by time: \`"keys": { "4.5": { "shot": "Close" }, "7": null }\`; shots merge by name. Leave camera as-is unless asked; to just look, give render_frame or inspect a \`camera\`.
+**Camera**: \`shots\`: [{ "name", "position": [x, y, z], "target": [x, y, z], "fov" (degrees), "roll" (degrees, + turns the picture clockwise) }] in scene units; \`keys\`: [{ "t", "shot": "<shot name>", "ease", "path", "cut" }] — a key's ease shapes the move away from it, its \`path\` how it travels: "orbit" (default), "linear" (straight dolly), "spline" (smooth curve through the neighbouring shots; middle keys "ease": "linear" flow through). \`"cut": true\` jumps to the key's shot. In a patch, edit keys by time: \`"keys": { "4.5": { "shot": "Close" }, "7": null }\`; shots merge by name. Leave camera as-is unless asked; to just look, give render_frame or inspect a \`camera\`.
 
 `;
   const composing = `### Composing with basic layers (shape, label, icon, path, pattern)
@@ -1266,9 +1268,17 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       .filter((k) => {
         const ok = !!k && shotIds.has(k.shot);
         if (!ok) warnings.push(`Camera key at ${k?.t}s references unknown shot ${JSON.stringify(k?.shot)}; skipped.`);
+        if (ok && k.path !== undefined && k.path !== null && !CAMERA_PATHS.includes(k.path)) warnings.push(`Camera key at ${k.t}s: path ${JSON.stringify(k.path)} is not one of ${CAMERA_PATHS.join(', ')}; it orbits.`);
         return ok;
       })
-      .map((k) => ({ id: uid('k'), t: clampT(k.t), shotId: shotIds.get(k.shot)!, ease: EASES.includes(k.ease as EaseName) ? (k.ease as EaseName) : 'easeInOut', cut: k.cut === true }))
+      .map((k) => ({
+        id: uid('k'),
+        t: clampT(k.t),
+        shotId: shotIds.get(k.shot)!,
+        ease: EASES.includes(k.ease as EaseName) ? (k.ease as EaseName) : 'easeInOut',
+        ...(k.path && k.path !== 'orbit' && CAMERA_PATHS.includes(k.path) ? { path: k.path } : {}),
+        cut: k.cut === true,
+      }))
       .sort((a, b) => a.t - b.t)
       // A key's ease shapes the move away from it: a cut to a key holds the key before it.
       .map((k, i, all) => {

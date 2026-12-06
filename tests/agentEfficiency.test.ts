@@ -86,6 +86,35 @@ describe('camera', () => {
     at(2).forEach((v, i) => expect(v).toBeCloseTo([0, 0.6, 1.5][i]));
   });
 
+  it('paths: linear moves straight, spline flows through the keys, orbit stays the default', () => {
+    const shots = [
+      { id: 'a', name: 'A', position: [-2, 1, 3] as [number, number, number], target: [0, 0, 0] as [number, number, number], fov: 30 },
+      { id: 'b', name: 'B', position: [0, 1, 1] as [number, number, number], target: [0, 0, 0] as [number, number, number], fov: 30 },
+      { id: 'c', name: 'C', position: [2, 1, 3] as [number, number, number], target: [0, 0, 0] as [number, number, number], fov: 30 },
+    ];
+    const keys = (path?: 'linear' | 'spline' | 'orbit') => [
+      { id: '1', t: 0, shotId: 'a', ease: 'linear' as const, ...(path ? { path } : {}) },
+      { id: '2', t: 1, shotId: 'b', ease: 'linear' as const, ...(path ? { path } : {}) },
+      { id: '3', t: 2, shotId: 'c', ease: 'linear' as const },
+    ];
+    // Linear: the midpoint of the chord; orbit keeps the log-mean distance instead.
+    const lin = evaluateCamera(keys('linear'), shots, 0.5)!.position;
+    lin.forEach((v, i) => expect(v).toBeCloseTo([-1, 1, 2][i]));
+    const orb = evaluateCamera(keys(), shots, 0.5)!.position;
+    expect(Math.abs(orb[0] + 1) + Math.abs(orb[2] - 2)).toBeGreaterThan(0.05);
+    // Spline: passes through the keys, and at B moves sideways (no corner), unlike linear.
+    const sp = (t: number) => evaluateCamera(keys('spline'), shots, t)!.position;
+    sp(1).forEach((v, i) => expect(v).toBeCloseTo([0, 1, 1][i]));
+    const before = sp(0.99), after = sp(1.01);
+    expect(Math.abs(after[2] - before[2])).toBeLessThan(0.01);
+    expect(after[0] - before[0]).toBeGreaterThan(0.03);
+    // Through setups: kept, default left out, unknown warned.
+    const r = applyPatch(doc(), { camera: { keys: { '2': { path: 'linear' }, '0': { path: 'zigzag' } } } });
+    expect(r.doc.cameraKeys.map((k) => k.path)).toEqual([undefined, 'linear', undefined]);
+    expect(r.warnings.join(' ')).toContain('path "zigzag"');
+    expect(docToSetup(r.doc).camera!.keys!.map((k) => k.path)).toEqual([undefined, 'linear', undefined]);
+  });
+
   it('rolls: shots keep their roll through setups and blend it between keys', () => {
     const r = applyPatch(doc(), { camera: { shots: { Close: { roll: 90 } } } });
     expect(r.doc.shots.find((s) => s.name === 'Close')?.roll).toBe(90);

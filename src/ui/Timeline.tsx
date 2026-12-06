@@ -5,7 +5,8 @@ import { useUI } from '../state/ui';
 import { IconButton, Select } from './controls';
 import { addCameraKey, gotoShot, playSceneFromView } from '../actions';
 import { DEFAULT_TRANSITION } from '../three/transition';
-import type { Doc, EaseName, Keyframe, Layer, LayerSpan, Scene } from '../types';
+import type { CameraPath, Doc, EaseName, Keyframe, Layer, LayerSpan, Scene } from '../types';
+import { CAMERA_PATHS } from '../types';
 import { uid } from '../core/ids';
 import { EASES } from '../core/easing';
 import { Icon } from './icons';
@@ -450,6 +451,24 @@ export function Timeline() {
               {EASES.map((e) => (
                 <option key={e} value={e}>
                   {e}
+                </option>
+              ))}
+            </select>
+            <select
+              value={camKey.path ?? 'orbit'}
+              title="Path to the next camera key: orbit swings round the target, linear moves straight (a dolly), spline curves smoothly through the neighbouring keys"
+              data-testid="camera-key-path"
+              onChange={(e) =>
+                mutate((d) => {
+                  const k = d.cameraKeys.find((x) => x.id === camKey.id)!;
+                  if (e.target.value === 'orbit') delete k.path;
+                  else k.path = e.target.value as CameraPath;
+                })
+              }
+            >
+              {CAMERA_PATHS.map((p) => (
+                <option key={p} value={p}>
+                  {p}
                 </option>
               ))}
             </select>

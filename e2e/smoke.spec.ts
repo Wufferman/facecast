@@ -2318,6 +2318,42 @@ test('floors: an infinite floor in its own colour, a seamless cyclorama, and a c
   }
 });
 
+test('camera paths: a linear push stays on its line in the engine, and the key editor sets the path', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+  const r = await page.evaluate(() =>
+    (window as any).__facecast.applySetup({
+      format: 'facecast-setup',
+      version: 1,
+      surfaces: [],
+      camera: {
+        shots: [
+          { name: 'Wide', position: [3, 1, 3], target: [0, 0.5, 0], fov: 30 },
+          { name: 'Close', position: [0, 0.6, 1.5], target: [0, 0.5, 0], fov: 30 },
+        ],
+        keys: [{ t: 0, shot: 'Wide', ease: 'linear', path: 'linear' }, { t: 2, shot: 'Close' }],
+      },
+    }),
+  );
+  expect(r.errors).toEqual([]);
+  // Halfway: the midpoint of the straight line between the shots.
+  await page.evaluate(() => { (window as any).__facecast.ui().set({ cameraFollow: true }); (window as any).__facecast.playhead.getState().setTime(1); });
+  await page.waitForFunction(() => {
+    const p = (window as any).__facecast.engine.camera.position;
+    return Math.abs(p.x - 1.5) < 0.02 && Math.abs(p.y - 0.8) < 0.02 && Math.abs(p.z - 2.25) < 0.02;
+  });
+  // The camera key editor shows the path and switches it back to orbit.
+  const id = await page.evaluate(() => (window as any).__facecast.doc().cameraKeys[0].id);
+  await page.evaluate((id) => (window as any).__facecast.ui().set({ selectedCameraKey: id }), id);
+  const path = page.getByTestId('camera-key-path');
+  await expect(path).toHaveValue('linear');
+  await path.selectOption('spline');
+  expect(await page.evaluate(() => (window as any).__facecast.doc().cameraKeys[0].path)).toBe('spline');
+  await path.selectOption('orbit');
+  expect(await page.evaluate(() => (window as any).__facecast.doc().cameraKeys[0].path)).toBeUndefined();
+  expect(errors).toEqual([]);
+});
+
 test('stage values blend in scene transitions like the camera does', async ({ page }) => {
   const errors = await openApp(page);
   await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);

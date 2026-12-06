@@ -106,6 +106,30 @@ export function interpolatePose(a: CameraPose, b: CameraPose, k: number): Camera
   return { position: fromSpherical(s, target), target, fov: lerp(a.fov, b.fov, k), ...(roll ? { roll } : {}) };
 }
 
+/** Straight-line move: position and target move in a line (a dolly; pushes don't curve). */
+export function linearPose(a: CameraPose, b: CameraPose, k: number): CameraPose {
+  const roll = lerp(a.roll ?? 0, b.roll ?? 0, k);
+  return { position: lerp3(a.position, b.position, k), target: lerp3(a.target, b.target, k), fov: lerp(a.fov, b.fov, k), ...(roll ? { roll } : {}) };
+}
+
+/**
+ * Hermite segment from p0 (time t0) to p1 (t1) with Catmull-Rom tangents taken from the
+ * neighbours over time, so the speed carries on through a key (with linear ease on it).
+ * Without a neighbour the tangent is the segment's own direction.
+ */
+function hermite3(p0: Vec3, p1: Vec3, t0: number, t1: number, prev: { t: number; p: Vec3 } | null, next: { t: number; p: Vec3 } | null, s: number): Vec3 {
+  const dt = t1 - t0;
+  if (dt <= 0) return p1;
+  const tangent = (a: Vec3, b: Vec3, span: number): Vec3 => (span > 1e-9 ? [(b[0] - a[0]) / span, (b[1] - a[1]) / span, (b[2] - a[2]) / span] : [0, 0, 0]);
+  const own = tangent(p0, p1, dt);
+  const m0 = prev ? tangent(prev.p, p1, t1 - prev.t) : own;
+  const m1 = next ? tangent(p0, next.p, next.t - t0) : own;
+  const s2 = s * s;
+  const s3 = s2 * s;
+  const h00 = 2 * s3 - 3 * s2 + 1, h10 = s3 - 2 * s2 + s, h01 = -2 * s3 + 3 * s2, h11 = s3 - s2;
+  return [0, 1, 2].map((i) => h00 * p0[i] + h10 * dt * m0[i] + h01 * p1[i] + h11 * dt * m1[i]) as Vec3;
+}
+
 /** Camera pose at time t from camera keys, or null when there are none. */
 export function evaluateCamera(keys: CameraKey[], shots: CameraShot[], t: number): CameraPose | null {
   const byId = new Map(shots.map((s) => [s.id, s]));
@@ -124,6 +148,17 @@ export function evaluateCamera(keys: CameraKey[], shots: CameraShot[], t: number
     if (t >= a.t && t <= b.t) {
       const span = b.t - a.t;
       const k = span <= 0 ? 1 : ease(a.ease, (t - a.t) / span);
+      if (a.path === 'linear') return linearPose(pose(a), pose(b), k);
+      if (a.path === 'spline') {
+        // Neighbours across a cut (a step key) don't bend the curve.
+        const p = i > 0 && ks[i - 1].ease !== 'step' ? ks[i - 1] : null;
+        const n = i + 2 < ks.length && b.ease !== 'step' ? ks[i + 2] : null;
+        const pa = pose(a), pb = pose(b);
+        const along = (get: (q: CameraPose) => Vec3) =>
+          hermite3(get(pa), get(pb), a.t, b.t, p ? { t: p.t, p: get(pose(p)) } : null, n ? { t: n.t, p: get(pose(n)) } : null, k);
+        const flat = linearPose(pa, pb, k);
+        return { ...flat, position: along((q) => q.position), target: along((q) => q.target) };
+      }
       return interpolatePose(pose(a), pose(b), k);
     }
   }
