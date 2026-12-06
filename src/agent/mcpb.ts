@@ -85,6 +85,6 @@ export async function downloadBundle(): Promise<Blob> {
   const res = await fetch(`${base}${SERVER_FILE}`);
   if (!res.ok) throw new Error(`Could not load ${SERVER_FILE} (HTTP ${res.status})`);
   const server = await res.text();
-  const version = /const VERSION = '([^']+)'/.exec(server)?.[1] ?? '0.1.0';
+  const version = /const VERSION = '([^']+)'/.exec(server)?.[1] ?? '1.0.0';
   return new Blob([buildBundle(server, base, version) as BlobPart], { type: 'application/zip' });
 }

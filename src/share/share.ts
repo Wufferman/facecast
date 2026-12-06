@@ -52,11 +52,8 @@ export const useShare = create<ShareState>(() => ({
   waiting: [],
 }));
 
-/** The connected helper can share (facecast-mcp 0.5.0 or newer). */
-export const canShare = () => {
-  const a = useAgent.getState();
-  return a.status === 'connected' && a.features.includes('share');
-};
+/** The facecast helper is connected (it shares). */
+export const canShare = () => useAgent.getState().status === 'connected';
 
 const toast = (text: string, kind: 'info' | 'success' | 'error' = 'info') => useUI.getState().toast(text, kind);
 
@@ -281,7 +278,7 @@ async function push() {
 
 // Forget the network state when the helper goes away; ask again when it is back.
 useAgent.subscribe((s, p) => {
-  if (s.status === p.status && s.features === p.features) return;
+  if (s.status === p.status) return;
   if (canShare()) void refreshShare().catch(() => undefined);
   else if (s.status !== 'connected') setState({});
 });

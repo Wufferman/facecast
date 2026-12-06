@@ -1149,14 +1149,14 @@ test('the editor shows while an agent edits, highlights what changed and offers 
 
 test("an older facecast-mcp takes the editor's current tools and offers an update", async ({ page, baseURL }) => {
   const errors = await openApp(page);
-  // An "installed" server one version behind, whose built-in tool list predates the undo tool.
+  // An "installed" server one version behind (here faked as 0.9.9), whose built-in tool list lacks the undo tool.
   const src = readFileSync('mcp/facecast-mcp.mjs', 'utf8');
   const current = /const VERSION = '([^']+)'/.exec(src)![1];
   const a = src.indexOf('const DEFAULT_TOOLS = ');
   const b = src.indexOf('/* TOOLS:END */');
   const tools = JSON.parse(src.slice(a + 'const DEFAULT_TOOLS = '.length, b).trim().replace(/;$/, ''));
   const old =
-    src.slice(0, a).replace(`const VERSION = '${current}'`, "const VERSION = '0.3.9'") +
+    src.slice(0, a).replace(`const VERSION = '${current}'`, "const VERSION = '0.9.9'") +
     `const DEFAULT_TOOLS = ${JSON.stringify(tools.filter((t: any) => t.name !== 'undo'))};\n` +
     src.slice(b);
   const file = join(mkdtempSync(join(tmpdir(), 'facecast-old-mcp-')), 'facecast-mcp.mjs');
@@ -1188,7 +1188,7 @@ test("an older facecast-mcp takes the editor's current tools and offers an updat
     // The user is offered the update, and so is the agent (once in a while, not on every result).
     await expect(page.locator('.agent-btn .update-pip')).toBeVisible();
     await page.getByTestId('agent-open').click();
-    await expect(page.getByTestId('agent-update')).toContainText(`0.3.9 → ${current}`);
+    await expect(page.getByTestId('agent-update')).toContainText(`0.9.9 → ${current}`);
     const download = page.waitForEvent('download');
     await page.getByTestId('agent-update-download').click();
     expect((await download).suggestedFilename()).toBe('facecast.mcpb');
@@ -1456,35 +1456,6 @@ test('the installed extension is the helper: the editor connects to it with one 
     await page.evaluate(() => sessionStorage.clear());
     await page.goto('./?fresh');
     await expect(page.getByTestId('agent-open')).toContainText('Agent connected', { timeout: 15_000 });
-  } finally {
-    await mcp.stop();
-  }
-  expect(errors).toEqual([]);
-});
-
-test('the first facecast-mcp (0.1.0) still renders frames, and its agent hears about the update', async ({ page, baseURL }) => {
-  const errors = await openApp(page);
-  // The very first release, as people may still have it installed.
-  const mcp = startMcp(baseURL!, undefined, 'e2e/fixtures/facecast-mcp-0.1.0.mjs', 47695);
-  try {
-    await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
-    const link = /(http\S+#agent=\d+:\S+)/.exec((await mcp.tool('open_editor', { launch: false, wait_seconds: 0.2 })).content[0].text)![1];
-    await page.goto(link);
-    await expect(page.getByTestId('agent-open')).toContainText('Agent connected');
-    await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
-
-    const frame = await mcp.tool('render_frame', { time: 1, width: 320, height: 180 });
-    expect(frame.isError, JSON.stringify(frame).slice(0, 400)).toBeFalsy();
-    expect(frame.content[0].type).toBe('image');
-    expect(frame.content[0].mimeType).toBe('image/png');
-    // A real PNG.
-    expect(Buffer.from(frame.content[0].data, 'base64').subarray(1, 4).toString()).toBe('PNG');
-    expect(frame.content[1].text).toBe('t = 1.00 s, 320×180');
-
-    // The agent hears once that the server is outdated (this server can't say so itself).
-    const said = [await mcp.tool('set_playhead', { time: 0.5 }), await mcp.tool('set_playhead', { time: 0.6 })].map((r) => r.content[0].text);
-    expect(said[0]).toContain('outdated');
-    expect(said[1]).not.toContain('outdated');
   } finally {
     await mcp.stop();
   }

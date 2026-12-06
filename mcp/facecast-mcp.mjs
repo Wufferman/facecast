@@ -29,9 +29,8 @@ import dgram from 'node:dgram';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 
-const VERSION = '0.9.0';
+const VERSION = '1.0.0';
 /** What this server can do beyond the basic bridge; the editor says what it can do in /hello. */
-const FEATURES = ['blobs', 'progress', 'catalog', 'share'];
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 // ---------------------------------------------------------------- options
@@ -81,7 +80,6 @@ let waiter = null; // a held /next response
 const queue = []; // commands waiting for the tab
 const inflight = new Map(); // id → { resolve, reject, timer, restart, progress, blobs }
 const outBlobs = new Map(); // key → Buffer the editor fetches (files sent to it)
-let editorFeatures = new Set();
 let nextId = 1;
 const connectWaiters = new Set();
 /** The MCP request a tool runs for (progress notifications go to it). */
@@ -94,7 +92,7 @@ function withBlobs(result, blobs) {
   for (const [k, v] of Object.entries(out)) if (v && typeof v === 'object' && typeof v.$blob === 'string') out[k] = blobs.get(v.$blob) ?? null;
   return out;
 }
-/** Bytes from a result field: raw (new editors) or base64 text (older ones). */
+/** Bytes from a result field (the editor sends them raw). */
 const bytes = (v) => (Buffer.isBuffer(v) ? v : Buffer.from(String(v ?? ''), 'base64'));
 const readBody = (req) =>
   new Promise((ok, fail) => {
@@ -191,12 +189,11 @@ const server = http.createServer((req, res) => {
     if (activeTab && activeTab !== tab) dropTab('The editor was opened in another tab.');
     activeTab = tab;
     lastSeen = Date.now();
-    editorFeatures = new Set((url.searchParams.get('features') ?? '').split(',').filter(Boolean));
     const latest = url.searchParams.get('latest') ?? '';
     if (/^\d+\.\d+\.\d+$/.test(latest)) latestVersion = latest;
     for (const w of connectWaiters) w();
     log('editor connected');
-    send(res, 200, { name: 'facecast-mcp', version: VERSION, features: FEATURES, mode: HELPER ? 'helper' : 'mcp' }, origin);
+    send(res, 200, { name: 'facecast-mcp', version: VERSION, mode: HELPER ? 'helper' : 'mcp' }, origin);
     if (share.on) pushState();
     return;
   }
@@ -344,12 +341,10 @@ async function call(method, params = {}, timeoutMs = 60_000) {
   const sent = { ...params };
   for (const [k, v] of Object.entries(sent)) {
     if (!Buffer.isBuffer(v)) continue;
-    if (editorFeatures.has('blobs')) {
-      const key = `${id}-${k}`;
-      outBlobs.set(key, v);
-      keys.push(key);
-      sent[k] = { $blob: key };
-    } else sent[k] = v.toString('base64');
+    const key = `${id}-${k}`;
+    outBlobs.set(key, v);
+    keys.push(key);
+    sent[k] = { $blob: key };
   }
   const ctx = requestContext.getStore();
   return new Promise((ok, fail) => {
@@ -440,7 +435,6 @@ function saveShare() {
 
 /** Events for the editor tab, delivered with its commands. Only the latest state/live is kept. */
 function emit(ev) {
-  if (!editorFeatures.has('share')) return;
   if (ev.type === 'state' || ev.type === 'live') {
     const i = queue.findIndex((q) => q.event?.type === ev.type);
     if (i >= 0) queue.splice(i, 1);
@@ -2422,16 +2416,8 @@ const BATCH = {
   run: async ({ steps, continue_on_error, render, inspect, atomic }) => {
     const content = [];
     let failed = 0;
-    // Editors before 0.9.0 have no undo_group: the batch then runs as separate steps.
-    let grouped = false;
-    if (atomic) {
-      try {
-        await call('undo_group', { phase: 'begin', label: `Batch: ${(steps ?? []).map((s) => s.tool).join(', ')}`.slice(0, 80) });
-        grouped = true;
-      } catch {
-        content.push({ type: 'text', text: 'atomic: this editor is too old to group steps; they run as separate undo steps.' });
-      }
-    }
+    const grouped = !!atomic;
+    if (grouped) await call('undo_group', { phase: 'begin', label: `Batch: ${(steps ?? []).map((s) => s.tool).join(', ')}`.slice(0, 80) });
     for (const [i, step] of (steps ?? []).entries()) {
       const tool = allTools().find((t) => t.name === step.tool && t.name !== 'batch');
       const head = `[${i + 1}] ${step.tool}`;

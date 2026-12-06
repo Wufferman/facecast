@@ -39,7 +39,7 @@ function ShareDialog({ onClose }: { onClose: () => void }) {
   const [link, setLink] = useState('');
   const [withHistory, setWithHistory] = useState(true);
   const connected = agent.status === 'connected';
-  const able = connected && agent.features.includes('share');
+  const able = connected;
   useEffect(() => setName((n) => n || share.name), [share.name]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -68,16 +68,6 @@ function ShareDialog({ onClose }: { onClose: () => void }) {
               Send a project to someone nearby without saving files, hand it over so they finish while you watch, or watch each other work live. Each
               computer runs the small facecast helper; projects go straight from one computer to the other, never through the internet.
             </p>
-            {connected ? (
-              <p className="share-warn" data-testid="share-update">
-                The connected facecast helper ({agent.serverVersion}) is too old to share. Update it from <b>Agent</b> (download facecast.mcpb), or download{' '}
-                <a href={serverUrl} download={SERVER_FILE}>
-                  {SERVER_FILE}
-                </a>{' '}
-                again.
-              </p>
-            ) : (
-              <>
               <section className="ai-step">
                 <h3>
                   <span className="step-no">1</span> Installed facecast in your AI app?
@@ -107,8 +97,6 @@ function ShareDialog({ onClose }: { onClose: () => void }) {
                   </button>
                 </div>
               </section>
-              </>
-            )}
           </>
         )}
 
