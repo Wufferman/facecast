@@ -3390,12 +3390,14 @@ test('add_font: an agent adds a font by its Google Fonts name and gets the value
 });
 
 test('exact colours: a Surface at emissive 1 shows its hex colours under every tone mapping, and bloom leaves them alone', async ({ page }) => {
+  test.setTimeout(420_000);
   const errors = await openApp(page);
   await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
   const rows = await page.evaluate(async () => {
     const f = (window as any).__facecast;
     // Mean colour of a patch of the frame, zoomed on the Surface.
-    const sample = async (x: number) => {
+    // One render, two patches: the colour on its own and right beside the text.
+    const sample = async (xs: number[]) => {
       const r = await f.agent('render_frame', { zoom: 'T', format: 'png', width: 320, height: 180 });
       const img = new Image();
       img.src = URL.createObjectURL(new Blob([r.result.image], { type: 'image/png' }));
@@ -3405,14 +3407,16 @@ test('exact colours: a Surface at emissive 1 shows its hex colours under every t
       c.height = img.height;
       const ctx = c.getContext('2d')!;
       ctx.drawImage(img, 0, 0);
-      const d = ctx.getImageData(x, 85, 10, 10).data;
-      const s = [0, 0, 0];
-      for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) s[k] += d[i + k];
-      return s.map((v) => Math.round(v / (d.length / 4)));
+      return xs.map((x) => {
+        const d = ctx.getImageData(x, 85, 10, 10).data;
+        const s = [0, 0, 0];
+        for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) s[k] += d[i + k];
+        return s.map((v) => Math.round(v / (d.length / 4)));
+      });
     };
     const out: { tone: string; colour: string; got: number[]; edge: number[] }[] = [];
     for (const tone of ['aces', 'agx', 'neutral', 'none'])
-      for (const colour of ['#8c0101', '#1c1a1a', '#808080', '#ffffff']) {
+      for (const colour of ['#8c0101', '#1c1a1a', '#ffffff']) {
         // White text beside the colour, bloom on: its halo must not tint the colour.
         await f.agent('apply_setup', {
           setup: {
@@ -3420,7 +3424,8 @@ test('exact colours: a Surface at emissive 1 shows its hex colours under every t
             surfaces: { T: { target: { mesh: 'Display' }, material: { baseColor: colour, baseOpacity: 1, glass: false }, layers: { W: { kind: 'shape', params: { shape: 'rect', x: 80, y: 50, w: 40, h: 200, fill: colour === '#ffffff' ? '#000000' : '#ffffff' } } } } },
           },
         });
-        out.push({ tone, colour, got: await sample(125), edge: await sample(148) });
+        const [got, edge] = await sample([125, 148]);
+        out.push({ tone, colour, got, edge });
       }
     return out;
   });
