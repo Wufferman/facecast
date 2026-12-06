@@ -6,7 +6,8 @@
  */
 import * as THREE from 'three';
 import { ease } from '../core/easing';
-import type { EaseName, Scene } from '../types';
+import type { EaseName, Scene, SceneSettings } from '../types';
+import { blendStage } from '../core/stage';
 import type { CameraPose } from '../core/timeline';
 import type { SurfaceVisual } from './surfaceVisual';
 
@@ -38,6 +39,8 @@ export interface BlendSources {
   /** The pose on screen now (null: the camera is not animated, leave it alone). */
   camera: CameraPose | null;
   visuals: Iterable<SurfaceVisual>;
+  /** The stage values on screen now (exposure, light, background, bloom). */
+  stage?: SceneSettings | null;
 }
 
 const lerp = (a: number, b: number, w: number) => a + (b - a) * w;
@@ -49,6 +52,7 @@ export class SceneBlend {
   private pivot: THREE.Object3D | null = null;
   private camera: CameraPose | null = null;
   private visuals: SurfaceVisual[] = [];
+  private stage: SceneSettings | null = null;
 
   constructor(
     readonly start: number,
@@ -61,6 +65,7 @@ export class SceneBlend {
       this.pivotY = from.pivot.rotation.y;
     }
     this.camera = from.camera ? structuredClone(from.camera) : null;
+    this.stage = from.stage ? structuredClone(from.stage) : null;
     for (const v of from.visuals) {
       v.beginFade();
       this.visuals.push(v);
@@ -99,6 +104,11 @@ export class SceneBlend {
       fov: lerp(c.fov, pose.fov, w),
       roll: lerp(c.roll ?? 0, pose.roll ?? 0, w),
     };
+  }
+
+  /** Blends the scene's stage values with those that were on screen. */
+  blendStage(s: SceneSettings, w: number): SceneSettings {
+    return this.stage ? blendStage(this.stage, s, w) : s;
   }
 
   /** Surfaces show the old content fading out over the scene's. */

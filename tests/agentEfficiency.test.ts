@@ -358,3 +358,16 @@ describe('stage keyframes', () => {
     expect(applyPatch(r.doc, { scene: { keyframes: null } }).doc.scene.tracks).toBeUndefined();
   });
 });
+
+describe('stage in scene transitions', () => {
+  it('mixes exposure, light, background and bloom from what was on screen', async () => {
+    const { blendStage } = await import('../src/core/stage');
+    const a = doc().scene;
+    const b = { ...a, exposure: 0, envIntensity: 2, color: '#ffffff', color2: '#000000', bloom: { ...a.bloom, strength: 3 } };
+    const from = { ...a, exposure: 1, envIntensity: 1, color: '#000000', color2: '#000000', bloom: { ...a.bloom, strength: 1 } };
+    const m = blendStage(from, b, 0.5);
+    expect([m.exposure, m.envIntensity, m.bloom.strength]).toEqual([0.5, 1.5, 2]);
+    expect(m.color).toBe('#808080');
+    expect(blendStage(from, b, 1)).toEqual(b);
+  });
+});

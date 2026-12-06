@@ -2259,3 +2259,34 @@ test('stage keyframes: exposure fades the picture to black, the background colou
     await mcp.stop();
   }
 });
+
+test('stage values blend in scene transitions like the camera does', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+  const r = await page.evaluate(async () => {
+    const f = (window as any).__facecast;
+    f.store.getState().mutate((d: any) => {
+      d.timeline.duration = 4;
+      d.scene.tracks = { exposure: [{ id: 'a', t: 0, v: 1, ease: 'step' }, { id: 'b', t: 2, v: 0.2, ease: 'step' }] };
+      d.scenes = [
+        { id: 's1', name: 'Bright', start: 0, end: 2, loop: true, next: null },
+        { id: 's2', name: 'Dim', start: 2, end: 4, loop: true, next: null, transition: { duration: 1, ease: 'linear' } },
+      ];
+    });
+    await new Promise((res) => setTimeout(res, 100));
+    const doc = f.doc();
+    const exposure = (t: number) => {
+      f.engine.applyTime(f.doc(), t, { playing: false, followCamera: false });
+      return f.engine.gl.toneMappingExposure;
+    };
+    const before = exposure(1);
+    f.engine.beginSceneTransition(doc.scenes[1], false);
+    const mid = exposure(2.5);
+    const end = exposure(3.2);
+    return { before, mid, end };
+  });
+  expect(r.before).toBeCloseTo(1);
+  expect(r.mid).toBeCloseTo(0.6, 2);
+  expect(r.end).toBeCloseTo(0.2);
+  expect(errors).toEqual([]);
+});

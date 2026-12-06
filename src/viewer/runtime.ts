@@ -17,7 +17,7 @@ import { ScreenOverlay, framePoint } from '../three/screenOverlay';
 import { advancePlayback, evaluateCamera, findScene } from '../core/timeline';
 import { setCameraRoll } from '../three/cameraRoll';
 import { SceneBlend, transitionInto } from '../three/transition';
-import type { Scene } from '../types';
+import type { Scene, SceneSettings } from '../types';
 import type { ViewerPayload } from '../export/html';
 import { autoProfile, playerFpsCap } from '../three/qualityProfiles';
 import { ensureFonts } from '../content/fonts';
@@ -247,6 +247,7 @@ export async function mount(canvas: HTMLCanvasElement) {
   }
   let shadowKey = '';
   let stageLive = '';
+  let stageShown: SceneSettings = doc.scene;
   let blend: SceneBlend | null = null;
   const startBlend = (sc: Scene | undefined) => {
     blend?.end();
@@ -258,6 +259,7 @@ export async function mount(canvas: HTMLCanvasElement) {
       pivot,
       camera: follow ? { position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov } : null,
       visuals: visuals.values(),
+      stage: stageShown,
     });
   };
   // Object roots carry their id in glTF extras.
@@ -316,9 +318,10 @@ export async function mount(canvas: HTMLCanvasElement) {
       blend.setFade(w);
       objectKey += `|${w}`;
     }
-    if (pressEntries.length) press.apply(pressEntries, time);
     if (doc.scene.tracks) {
-      const at = stageAt(doc.scene, time);
+      let at = stageAt(doc.scene, time);
+      if (blend && w !== null) at = blend.blendStage(at, w);
+      stageShown = at;
       const k = stageKey(at);
       if (k !== stageLive) {
         stageLive = k;
@@ -326,6 +329,7 @@ export async function mount(canvas: HTMLCanvasElement) {
         postfx.applyLive(at);
       }
     }
+    if (pressEntries.length) press.apply(pressEntries, time);
     const key = `${pivot.rotation.y}|${mixer && clip ? clipPoseKey(root, clip) : 0}|${press.key}|${objectKey}`;
     if (key !== shadowKey) {
       shadowKey = key;

@@ -820,9 +820,12 @@ export class Engine {
   /** The stage as last applied (with any page overrides); keyframes animate it in applyTime. */
   private sceneBase: SceneSettings | null = null;
   private stageLive = '';
+  /** The stage values on screen (for scene transitions to blend from). */
+  private stageShown: SceneSettings | null = null;
 
   applyScene(s: SceneSettings) {
     this.sceneBase = s;
+    this.stageShown = s;
     this.stageLive = '';
     this.stage?.apply(s);
     this.postfx?.apply(s);
@@ -831,10 +834,12 @@ export class Engine {
   }
 
   /** Keyframed stage values (exposure, light, background, bloom) at time t; nothing when unchanged. */
-  private applyStage(doc: Doc, t: number) {
+  private applyStage(doc: Doc, t: number, w: number | null) {
     const base = this.sceneBase ?? doc.scene;
     const tracks = doc.scene.tracks;
-    const at = tracks && Object.keys(tracks).length ? stageAt({ ...base, tracks }, t) : base;
+    let at = tracks && Object.keys(tracks).length ? stageAt({ ...base, tracks }, t) : base;
+    if (this.blend && w !== null) at = this.blend.blendStage(at, w);
+    this.stageShown = at;
     const key = stageKey(at);
     if (key === this.stageLive) return;
     this.stageLive = key;
@@ -899,6 +904,7 @@ export class Engine {
       pivot: this.pivot,
       camera: followCamera && this.camera ? this.currentPose() : null,
       visuals: [...this.surfaces.values()].map((e) => e.visual),
+      stage: this.stageShown,
     });
   }
 
@@ -920,7 +926,7 @@ export class Engine {
     const tt = doc.animation.turntable;
     this.pivot.rotation.y = tt.enabled ? (Math.PI * 2 * tt.revolutions * t) / Math.max(0.01, duration) : 0;
     // Objects move relative to each other (keyframed transforms, parenting).
-    this.applyStage(doc, t);
+    this.applyStage(doc, t, w);
     let objectKey = this.applyObjectTransforms(doc, t);
     if (blend && w !== null) {
       blend.applyObjects(w);

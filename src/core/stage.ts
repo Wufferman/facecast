@@ -1,6 +1,7 @@
 import type { ParamDef } from '../content/types';
 import type { SceneSettings } from '../types';
 import { evaluateTrack } from './timeline';
+import { lerpColor } from './color';
 
 /** Stage values that can be keyframed: name → how a key is read. */
 export const STAGE_TRACKS: Record<string, ParamDef> = {
@@ -36,4 +37,17 @@ export function stageAt(s: SceneSettings, t: number): SceneSettings {
 /** A short signature of the animated values, to apply them only when they change. */
 export function stageKey(s: SceneSettings): string {
   return `${s.exposure.toFixed(4)}|${s.envIntensity.toFixed(4)}|${s.color}|${s.color2}|${s.bloom.strength.toFixed(4)}`;
+}
+
+/** The keyed stage values mixed from `from` (w = 0) to `to` (w = 1): a scene transition. */
+export function blendStage(from: SceneSettings, to: SceneSettings, w: number): SceneSettings {
+  const mix = (a: number, b: number) => a + (b - a) * w;
+  return {
+    ...to,
+    exposure: mix(from.exposure, to.exposure),
+    envIntensity: mix(from.envIntensity, to.envIntensity),
+    color: lerpColor(from.color, to.color, w),
+    color2: lerpColor(from.color2, to.color2, w),
+    bloom: { ...to.bloom, strength: mix(from.bloom.strength, to.bloom.strength) },
+  };
 }
