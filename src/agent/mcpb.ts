@@ -26,6 +26,7 @@ export const BUNDLE_TOOLS: { name: string; description: string }[] = [
   { name: 'read_project', description: 'Read another .facecast file (setup, objects, assets) without opening it' },
   { name: 'copy_surface', description: 'Copy layers from a surface in another .facecast file, with their media, shifted or clipped in time' },
   { name: 'transform_layers', description: 'Move, scale and time-shift many layers at once' },
+  { name: 'place_on_mesh', description: 'Find where a scene point lands on a Surface canvas, and its rotation' },
   { name: 'save_project', description: 'Save the project as a .facecast file' },
   { name: 'export_html', description: 'Export a single-file HTML player' },
   { name: 'export_video', description: 'Render an MP4, WebM or GIF file' },

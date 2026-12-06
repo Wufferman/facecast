@@ -1994,6 +1994,71 @@ const DEFAULT_TOOLS = [
     }
   },
   {
+    "name": "place_on_mesh",
+    "description": "Where a point lands on a Surface's canvas: canvas x/y (%) and the layer rotation that makes a scene direction read as up there, so a logo on a turned or curved part comes out right the first time. Give point [x, y, z] (scene units, e.g. from get_scene boxes) or frame [x, y] (% of the frame from the top-left, as in render_frame and inspect: \"click to place\"). up: the scene direction that should read as up in the content (default world up; on faces looking up or down, away from the default camera). Also returns the canvas short side in scene units there (to size the layer) and warns when the point is off the canvas, the canvas is mirrored or stretched. layer: also sets that layer's x, y and rotation (a key at time if they are animated).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "surface": {
+          "type": "string",
+          "description": "Surface name (on a model, not a screen Surface)."
+        },
+        "point": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "A point in the scene (scene units); the nearest point on the Surface is used."
+        },
+        "frame": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Instead of point: a spot in the frame, % from the top-left."
+        },
+        "up": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Scene direction that should read as up in the content (default [0, 1, 0])."
+        },
+        "time": {
+          "type": "number",
+          "description": "Seconds (default: the playhead); objects may move."
+        },
+        "aspect": {
+          "type": "number",
+          "description": "With frame: frame aspect width/height (default 16/9), as in inspect."
+        },
+        "layer": {
+          "type": "string",
+          "description": "A layer on the Surface to move there (sets x, y and rotation)."
+        }
+      },
+      "required": [
+        "surface"
+      ]
+    },
+    "annotations": {
+      "title": "Place on a Surface",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "relay": {
+      "command": "place_on_mesh"
+    }
+  },
+  {
     "name": "save_project",
     "description": "Saves the project as a .facecast file at a local path. for_viewer makes the copy for <facecast-viewer> pages (soundtrack delivery and compression). view_only (with for_viewer) locks it: it plays in viewers, but facecast will not open it for editing; domains optionally limits the sites it plays on. Without view_only, the project's own setting (Export → Visitors get) applies. Keep an editable save too. with_history saves a .facecast-history file instead: the project plus its history (who changed what), which opens with that history; plain .facecast files never include it.",
     "inputSchema": {

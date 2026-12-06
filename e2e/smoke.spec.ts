@@ -2617,6 +2617,73 @@ test('screen states: designed once, played on a Surface over time with a push, e
   expect(errors).toEqual([]);
 });
 
+test('place_on_mesh: a spot in the frame becomes canvas x/y and rotation, whichever way the canvas is turned', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+  const r = await page.evaluate(async () => {
+    const api = (window as any).__facecast;
+    const agent = async (m: string, p: Record<string, unknown> = {}) => api.agent(m, p);
+    // Green pixels (the bar) of a frame render: centre and spread, in % of the frame.
+    const bright = async () => {
+      const res = (await agent('render_frame', { time: 1, width: 640, height: 360, format: 'png' })).result;
+      const img = new Image();
+      img.src = URL.createObjectURL(new Blob([res.image], { type: res.mime }));
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.width;
+      c.height = img.height;
+      const ctx = c.getContext('2d')!;
+      ctx.drawImage(img, 0, 0);
+      const d = ctx.getImageData(0, 0, img.width, img.height).data;
+      const xs: number[] = [];
+      const ys: number[] = [];
+      for (let y = 0; y < img.height; y++)
+        for (let x = 0; x < img.width; x++) {
+          const i = (y * img.width + x) * 4;
+          if (d[i + 1] > 150 && d[i] < 110 && d[i + 2] < 110) {
+            xs.push((x / img.width) * 100);
+            ys.push((y / img.height) * 100);
+          }
+        }
+      const mean = (a: number[]) => a.reduce((s, v) => s + v, 0) / Math.max(1, a.length);
+      const sd = (a: number[]) => Math.sqrt(mean(a.map((v) => (v - mean(a)) ** 2)));
+      // Spread in pixels (the frame is wider than tall).
+      return { n: xs.length, x: mean(xs), y: mean(ys), wide: (sd(xs) * img.width) / 100, tall: (sd(ys) * img.height) / 100 };
+    };
+    const out: Record<string, unknown> = {};
+    for (const rot of [0, 90]) {
+      await agent('apply_setup', {
+        setup: { surfaces: { 'Main display': { uv: { rotation: rot }, layers: [{ name: 'Bg', kind: 'solid', params: { color: '#000000' } }, { name: 'Bar', kind: 'shape', params: { fill: '#00ff00', w: 4, h: 24, x: 10, y: 10 } }] } } },
+      });
+      await agent('set_playhead', { time: 1 });
+      const placed = (await agent('place_on_mesh', { surface: 'Main display', frame: [50, 40], time: 1, layer: 'Bar' })).result;
+      out[rot] = { placed, seen: await bright() };
+    }
+    out.errors = [
+      (await agent('place_on_mesh', { surface: 'Main display' }).catch((e: Error) => ({ error: e.message }))) as unknown,
+      (await agent('place_on_mesh', { surface: 'Main display', frame: [2, 2] }).catch((e: Error) => ({ error: e.message }))) as unknown,
+    ];
+    return out;
+  });
+  for (const rot of ['0', '90']) {
+    const { placed, seen } = r[rot] as { placed: any; seen: any };
+    expect(placed.inside).toBe(true);
+    expect(placed.message).toContain('Set on "Bar": x');
+    // The bar lands where it was asked, standing upright in the frame.
+    expect(seen.n).toBeGreaterThan(20);
+    expect(Math.abs(seen.x - 50)).toBeLessThan(3);
+    expect(Math.abs(seen.y - 40)).toBeLessThan(4);
+    expect(seen.tall).toBeGreaterThan(seen.wide * 2);
+  }
+  // Turning the canvas turns the answer.
+  const rot0 = (r['0'] as any).placed.rotation;
+  const rot90 = (r['90'] as any).placed.rotation;
+  expect(Math.abs(Math.abs(rot90 - rot0) - 90)).toBeLessThan(5);
+  expect(JSON.stringify(r.errors)).toContain('Give either point');
+  expect(JSON.stringify(r.errors)).toContain('is not on');
+  expect(errors).toEqual([]);
+});
+
 test('groups (precomps): a group layer plays a state on its own clock, placed and scaled as a whole', async ({ page }) => {
   const errors = await openApp(page);
   await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);

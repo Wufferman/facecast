@@ -1143,6 +1143,102 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     return { result: { changed: picked.size, of: surface.layers.length, surface: surface.name, did: what }, note: `${picked.size} layers: ${what}` };
   },
 
+  /**
+   * Where a point in the scene (or in the frame) lands on a Surface's canvas, and the rotation
+   * that makes a scene direction read as up there; optionally moves a layer to it.
+   */
+  async place_on_mesh(p) {
+    const { placeOnOverlays } = await import('../three/placeOnMesh');
+    const { renderFrames } = await import('../export/render');
+    const doc = useDoc.getState().doc;
+    const name = String(p.surface ?? '');
+    const surface = doc.surfaces.find((s) => s.name.toLowerCase() === name.toLowerCase());
+    if (!surface) throw new Error(`No surface named "${name}". Surfaces: ${doc.surfaces.map((s) => s.name).join(', ')}`);
+    if (surface.screen || surface.state) throw new Error(`"${surface.name}" is ${surface.screen ? 'a screen Surface: its canvas is the frame, so frame % are canvas %' : 'a screen state: it is drawn on the Surfaces that play it; place on one of those'}.`);
+    const vec = (v: unknown, k: number) => (Array.isArray(v) && v.length === k && v.every((x) => Number.isFinite(Number(x))) ? v.map(Number) : null);
+    const point = vec(p.point, 3);
+    const frame = vec(p.frame, 2);
+    if (!point === !frame) throw new Error('Give either point: [x, y, z] (scene units) or frame: [x, y] (% of the frame from the top-left, as in render_frame and inspect).');
+    const upGiven = p.up === undefined || p.up === null ? null : vec(p.up, 3);
+    if (p.up != null && !upGiven) throw new Error('up must be [x, y, z]: the scene direction that should read as up in the content.');
+    const t = Math.min(doc.timeline.duration, Math.max(0, n(p.time, usePlayhead.getState().time)));
+    const aspect = Math.min(4, Math.max(0.25, n(p.aspect, 16 / 9)));
+    await settle(t);
+    let placed: ReturnType<typeof placeOnOverlays> = null;
+    let missed = false;
+    await renderFrames({ width: Math.round(180 * aspect), height: 180, transparent: false, fps: doc.timeline.fps, start: t, frames: 1, times: [t], followCamera: true }, () => {
+      const overlays = engine.surfaceOverlays(surface.id);
+      const vis = engine.surfaceVisual(surface.id);
+      if (!overlays.length || !vis) return;
+      const W = vis.compositor.canvas.width || 1024;
+      const H = vis.compositor.canvas.height || 1024;
+      let target: THREE.Vector3;
+      if (frame) {
+        const cam = engine.camera!;
+        cam.updateMatrixWorld();
+        const ray = new THREE.Raycaster();
+        ray.setFromCamera(new THREE.Vector2((frame[0] / 100) * 2 - 1, 1 - (frame[1] / 100) * 2), cam);
+        const sides = overlays.map((o) => {
+          const m = o.material as THREE.Material;
+          const prev = m.side;
+          m.side = THREE.DoubleSide;
+          return () => void (m.side = prev);
+        });
+        // Overlays opt out of picking in the editor: test them directly.
+        const hits: THREE.Intersection[] = [];
+        for (const o of overlays) THREE.Mesh.prototype.raycast.call(o, ray, hits);
+        hits.sort((x, y) => x.distance - y.distance);
+        const hit = hits[0];
+        sides.forEach((r) => r());
+        if (!hit) {
+          missed = true;
+          return;
+        }
+        target = hit.point;
+      } else target = new THREE.Vector3(...(point as [number, number, number]));
+      placed = placeOnOverlays(overlays, W, H, target, upGiven ? new THREE.Vector3(...(upGiven as [number, number, number])) : null);
+    });
+    if (missed) throw new Error(`Frame point ${frame!.join(', ')}% is not on "${surface.name}" at ${t.toFixed(2)} s (seen at ${aspect.toFixed(2)}:1). Check with render_frame or inspect where the Surface is in the frame.`);
+    const pl = placed as ReturnType<typeof placeOnOverlays>;
+    if (!pl) throw new Error(`"${surface.name}" has no faces to place on.`);
+    const notes: string[] = [];
+    // Further than 5% of the canvas: the agent probably gave a point on another part.
+    if (pl.distance > pl.shortSide * 0.05) notes.push(`The point is ${pl.distance} scene units from the Surface; the nearest point on it (${pl.point.join(', ')}) was used.`);
+    if (!pl.inside) notes.push(`That point is outside the canvas (x ${pl.x}%, y ${pl.y}%): a layer there would not show. The canvas covers only part of these faces (uv.window, facing), or the point is on faces of the mesh the Surface leaves out.`);
+    if (pl.mirrored) notes.push('The canvas is mirrored here: text and logos read backwards. Set uv.flipU (or flipV) on the Surface.');
+    if (Math.abs(pl.stretch - 1) > 0.1) notes.push(`The canvas is stretched ${pl.stretch}× sideways here: round things come out oval.`);
+    let applied: string[] = [];
+    if (typeof p.layer === 'string' && p.layer) {
+      const layer = surface.layers.find((l) => l.name.toLowerCase() === String(p.layer).toLowerCase());
+      if (!layer) throw new Error(`No layer "${p.layer}" on "${surface.name}". Layers: ${surface.layers.map((l) => l.name).slice(0, 40).join(', ')}`);
+      const { upsertKey } = await import('../state/store');
+      const fps = doc.timeline.fps;
+      const values: Record<string, number> = { x: pl.x, y: pl.y, rotation: pl.rotation };
+      const has = (k: string) => typeof layer.params[k] === 'number';
+      if (!has('x') || !has('y')) throw new Error(`Layer "${layer.name}" (${layer.kind}) has no x/y position to set.`);
+      useDoc.getState().mutate((d) => {
+        const l = d.surfaces.find((x) => x.id === surface.id)!.layers.find((x) => x.id === layer.id)!;
+        for (const [k, v] of Object.entries(values)) {
+          if (!has(k)) continue;
+          // Animated values get a key at this time; others are set.
+          if (l.tracks[`p.${k}`]?.length) l.tracks[`p.${k}`] = upsertKey(l.tracks[`p.${k}`], t, v, fps);
+          else l.params[k] = v;
+          applied.push(k);
+        }
+      });
+      if (!has('rotation') && Math.abs(pl.rotation) > 0.5) notes.push(`"${layer.name}" can't rotate (${layer.kind}); it shows turned by ${-pl.rotation}° from the up you asked for.`);
+      applied = applied.map((k) => `${k} ${values[k]}`);
+    }
+    const message =
+      `On "${surface.name}"${pl.part ? ` (part "${pl.part}")` : ''}: canvas x ${pl.x}%, y ${pl.y}%, rotation ${pl.rotation}° makes (${pl.up.join(', ')}) read as up. ` +
+      `The canvas short side is ${pl.shortSide} scene units there (a size of 10% ≈ ${Number((pl.shortSide * 0.1).toPrecision(3))} units).` +
+      (applied.length ? ` Set on "${p.layer}": ${applied.join(', ')}.` : '');
+    return {
+      result: { x: pl.x, y: pl.y, rotation: pl.rotation, short_side: pl.shortSide, point: pl.point, normal: pl.normal, distance: pl.distance, inside: pl.inside, ...(pl.mirrored ? { mirrored: true } : {}), message, ...(notes.length ? { warnings: notes } : {}) },
+      note: `x ${pl.x}% y ${pl.y}% ${pl.rotation}°`,
+    };
+  },
+
   async save_project(p) {
     if (Array.isArray(p.domains)) {
       const { normalizeDomains } = await import('../core/locked');
@@ -1306,7 +1402,7 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
 let exporting: { abort: AbortController; label: string } | null = null;
 const BUSY_DURING_EXPORT = new Set(['render_frame', 'inspect', 'export_stills', 'export_media', 'set_playhead']);
 
-const MUTATING = new Set(['apply_setup', 'set_object', 'add_sample', 'animate_insertion', 'animate_explode', 'camera_move', 'import_file', 'copy_surface', 'transform_layers', 'undo', 'revert_change']);
+const MUTATING = new Set(['apply_setup', 'set_object', 'add_sample', 'animate_insertion', 'animate_explode', 'camera_move', 'import_file', 'copy_surface', 'transform_layers', 'place_on_mesh', 'undo', 'revert_change']);
 
 export async function runAgentCommand(method: string, params: Params, progress?: Progress): Promise<Out> {
   const h = handlers[method];
