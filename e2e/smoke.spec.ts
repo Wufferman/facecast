@@ -2366,6 +2366,59 @@ test('render_frame zoom: a region at full detail, an object or Surface followed 
   expect(errors).toEqual([]);
 });
 
+test('exports over MCP: every clip as its own file, and a background job with progress, waiting and cancel', async ({ page, baseURL }) => {
+  const errors = await openApp(page);
+  const mcp = startMcp(baseURL!, undefined, undefined, 47639);
+  const text = (r: any) => r.content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n');
+  try {
+    await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    const link = /(http\S+#agent=\d+:\S+)/.exec((await mcp.tool('open_editor', { launch: false, wait_seconds: 0.2 })).content[0].text)![1];
+    await page.goto(link);
+    await expect(page.getByTestId('agent-open')).toContainText('Agent connected');
+    await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+    const applied = JSON.parse(text(await mcp.tool('apply_setup', { setup: { scenes: [{ name: 'Intro', start: 0, end: 0.6 }, { name: 'Spin up', start: 0.6, end: 1.2 }] } })));
+    expect(applied.adjusted ?? []).toEqual([]);
+    const dir = mkdtempSync(join(tmpdir(), 'facecast-clips-'));
+    const gif = { width: 96, height: 54, fps: 10 };
+
+    // Every clip, each its own file next to the path.
+    const all = await mcp.tool('export_video', { path: join(dir, 'teaser.gif'), clips: true, ...gif });
+    expect(all.isError).toBeFalsy();
+    expect(text(all)).toMatch(/Wrote 2 files/);
+    expect(readdirSync(dir).sort()).toEqual(['teaser-Intro.gif', 'teaser-Spin_up.gif']);
+    for (const f of readdirSync(dir)) expect(readFileSync(join(dir, f)).subarray(0, 3).toString()).toBe('GIF');
+    // One clip by name.
+    const one = await mcp.tool('export_video', { path: join(dir, 'intro.gif'), clip: 'spin UP', ...gif });
+    expect(text(one)).toContain('"Spin up" 0.60–1.20 s');
+    const bad = await mcp.tool('export_video', { path: join(dir, 'x.gif'), clip: 'Outro', ...gif });
+    expect(bad.isError).toBe(true);
+    expect(text(bad)).toContain('No clip (scene) named "Outro". Clips: Intro, Spin up');
+
+    // In the background: the call returns at once; edits wait, reading works; status reports progress.
+    const long = { path: join(dir, 'long.gif'), width: 320, height: 180, fps: 30, start: 0, end: 4, background: true };
+    const started = text(await mcp.tool('export_video', long));
+    expect(started).toMatch(/Started export_video as job1 in the background/);
+    const edit = await mcp.tool('apply_setup', { setup: { scene: { color: '#ff0000' } } });
+    expect(edit.isError).toBe(true);
+    expect(text(edit)).toMatch(/An export is running .*export_status/);
+    expect((await mcp.tool('get_scene', { detail: 'summary' })).isError).toBeFalsy();
+    await expect.poll(async () => text(await mcp.tool('export_status', {})), { timeout: 30_000 }).toMatch(/job1 \(export_video\): running, \d+ of 120 frames \(\d+%\)/);
+    const finished = text(await mcp.tool('export_status', { job: 'job1', wait_seconds: 50 }));
+    expect(finished).toMatch(/job1 \(export_video\): done after \d+ s\. Wrote .*long\.gif/);
+    expect(readFileSync(join(dir, 'long.gif')).subarray(0, 3).toString()).toBe('GIF');
+    // Edits work again, and a running job can be cancelled.
+    expect((await mcp.tool('apply_setup', { setup: { scene: { color: '#202020' } } })).isError).toBeFalsy();
+    text(await mcp.tool('export_video', { ...long, path: join(dir, 'stopped.gif'), end: 8 }));
+    await expect.poll(async () => text(await mcp.tool('export_status', {})), { timeout: 30_000 }).toMatch(/job2 .*running, \d+ of/);
+    expect(text(await mcp.tool('export_status', { cancel: true }))).toMatch(/job2 \(export_video\): cancelled/);
+    expect(existsSync(join(dir, 'stopped.gif'))).toBe(false);
+    expect((await mcp.tool('apply_setup', { setup: { scene: { color: '#303030' } } })).isError).toBeFalsy();
+    expect(errors).toEqual([]);
+  } finally {
+    await mcp.stop();
+  }
+});
+
 test('camera paths: a linear push stays on its line in the engine, and the key editor sets the path', async ({ page }) => {
   const errors = await openApp(page);
   await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);

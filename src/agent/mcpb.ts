@@ -34,6 +34,7 @@ export const BUNDLE_TOOLS: { name: string; description: string }[] = [
   { name: 'get_history', description: 'Read the history: who changed what, when' },
   { name: 'revert_change', description: 'Take back one change (keeping later work) or go back to a version' },
   { name: 'batch', description: 'Run several tools in one call' },
+  { name: 'export_status', description: 'Follow, wait for or cancel a background export' },
 ];
 
 export function bundleManifest(editorUrl: string, version: string) {

@@ -717,32 +717,102 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
 
   async export_media(p, progress) {
     const doc = useDoc.getState().doc;
-    // Servers from 0.4.0 send the file name instead of guessing the format from it.
     const fromName = /\.(mp4|webm|gif)$/i.exec(String(p.file_name ?? ''))?.[1].toLowerCase();
     const format = String(p.format ?? fromName ?? 'mp4') as 'mp4' | 'webm' | 'gif';
+    if (!['mp4', 'webm', 'gif'].includes(format)) throw new Error(`Unknown format "${format}" (mp4, webm or gif).`);
     const width = Math.round(Math.min(3840, Math.max(64, n(p.width, 1280))));
     const height = Math.round(Math.min(3840, Math.max(64, n(p.height, 720))));
     const fps = Math.round(Math.min(60, Math.max(1, n(p.fps, format === 'gif' ? 15 : doc.timeline.fps))));
-    const start = Math.min(doc.timeline.duration, Math.max(0, n(p.start, 0)));
-    const end = Math.min(doc.timeline.duration, Math.max(start + 1 / fps, n(p.end, doc.timeline.duration)));
-    const frames = Math.max(1, Math.round((end - start) * fps));
     const transparent = !!p.transparent;
-    await settle(start);
-    const job = { width, height, fps, start, frames, transparent, onProgress: (d: number, total: number) => progress?.(d, total, `frame ${d} of ${total}`) };
-    let blob: Blob;
-    if (format === 'gif') {
-      const { renderGif } = await import('../export/images');
-      blob = await renderGif(job);
-    } else if (format === 'mp4' || format === 'webm') {
-      const [{ encodeVideo }, { getAssetBlob }] = await Promise.all([import('../export/video'), import('../state/assets')]);
-      const a = doc.audio;
-      const audioBlob = a?.assetId ? getAssetBlob(a.assetId) : null;
-      const quality = (['standard', 'high', 'max'] as const).find((q) => q === p.quality) ?? 'high';
-      blob = (await encodeVideo(format, job, a && audioBlob ? { blob: audioBlob, offset: a.offset, volume: a.volume } : null, quality)).blob;
-    } else throw new Error(`Unknown format "${format}" (mp4, webm or gif).`);
-    progress?.(frames, frames, 'encoding finished');
-    const message = `${format}, ${width}×${height}, ${fps} fps, ${start.toFixed(2)}–${end.toFixed(2)} s`;
-    return { result: { data: new Uint8Array(await blob.arrayBuffer()), format, width, height, fps, start, end, frames, message }, note: `${format} ${(blob.size / 1048576).toFixed(1)} MB` };
+    // What to render: one range, one clip (a named scene) or every clip as its own file.
+    const byName = (name: string) => {
+      const sc = doc.scenes.find((x) => x.name.toLowerCase() === name.toLowerCase());
+      if (!sc) throw new Error(`No clip (scene) named "${name}". Clips: ${doc.scenes.map((x) => x.name).join(', ') || 'none — make one with camera_move clip or a setup scene'}`);
+      return sc;
+    };
+    let ranges: { name: string | null; start: number; end: number }[];
+    const many = p.clips === true || p.clips === 'all' || Array.isArray(p.clips);
+    if (many) {
+      const list = Array.isArray(p.clips) ? p.clips.map((x) => byName(String(x))) : doc.scenes;
+      if (!list.length) throw new Error('This project has no clips (named scenes). Export a range with start and end, or make clips first.');
+      ranges = list.map((sc) => ({ name: sc.name, start: sc.start, end: sc.end }));
+    } else if (typeof p.clip === 'string' && p.clip) {
+      const sc = byName(p.clip);
+      ranges = [{ name: sc.name, start: sc.start, end: sc.end }];
+    } else {
+      const start = Math.min(doc.timeline.duration, Math.max(0, n(p.start, 0)));
+      ranges = [{ name: null, start, end: Math.min(doc.timeline.duration, Math.max(start + 1 / fps, n(p.end, doc.timeline.duration))) }];
+    }
+    const spans = ranges.map((r) => {
+      const start = Math.min(doc.timeline.duration, Math.max(0, r.start));
+      const end = Math.min(doc.timeline.duration, Math.max(start + 1 / fps, r.end));
+      return { ...r, start, end, frames: Math.max(1, Math.round((end - start) * fps)) };
+    });
+    const total = spans.reduce((a, r) => a + r.frames, 0);
+    const abort = new AbortController();
+    const label = `${format} ${width}×${height}${many ? `, ${spans.length} clips` : spans[0].name ? `, clip "${spans[0].name}"` : ''}`;
+    exporting = { abort, label };
+    const stem = String(p.file_name ?? `export.${format}`).replace(/\.[^.]+$/, '');
+    const slug = (x: string) => x.replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'clip';
+    const files: { name: string; data: string }[] = [];
+    let data: Uint8Array | null = null;
+    let bytesOut = 0;
+    try {
+      let done = 0;
+      for (const [i, r] of spans.entries()) {
+        await settle(r.start);
+        const job = {
+          width,
+          height,
+          fps,
+          start: r.start,
+          frames: r.frames,
+          transparent,
+          signal: abort.signal,
+          onProgress: (d: number) => progress?.(done + d, total, `${many ? `clip ${i + 1} of ${spans.length} ("${r.name}"), ` : ''}frame ${done + d} of ${total}`),
+        };
+        let blob: Blob;
+        if (format === 'gif') {
+          const { renderGif } = await import('../export/images');
+          blob = await renderGif(job);
+        } else {
+          const [{ encodeVideo }, { getAssetBlob }] = await Promise.all([import('../export/video'), import('../state/assets')]);
+          const a = doc.audio;
+          const audioBlob = a?.assetId ? getAssetBlob(a.assetId) : null;
+          const quality = (['standard', 'high', 'max'] as const).find((q) => q === p.quality) ?? 'high';
+          // The soundtrack from the clip's start, so each clip has its own part of it.
+          blob = (await encodeVideo(format, job, a && audioBlob ? { blob: audioBlob, offset: a.offset, volume: a.volume } : null, quality)).blob;
+        }
+        if (abort.signal.aborted) throw new Error('Export cancelled');
+        done += r.frames;
+        bytesOut += blob.size;
+        const buf = new Uint8Array(await blob.arrayBuffer());
+        if (!many) data = buf;
+        else {
+          // Nested binary doesn't travel as raw bytes: base64, which the server decodes.
+          let bin = '';
+          for (let k = 0; k < buf.length; k += 0x8000) bin += String.fromCharCode(...buf.subarray(k, k + 0x8000));
+          files.push({ name: `${stem}-${slug(r.name!)}.${format}`, data: btoa(bin) });
+        }
+      }
+    } finally {
+      exporting = null;
+    }
+    progress?.(total, total, 'encoding finished');
+    const range = (r: (typeof spans)[number]) => `${r.name ? `"${r.name}" ` : ''}${r.start.toFixed(2)}–${r.end.toFixed(2)} s`;
+    const message = `${format}, ${width}×${height}, ${fps} fps, ${spans.map(range).join('; ')}`;
+    const note = `${format}${many ? ` ×${files.length}` : ''} ${(bytesOut / 1048576).toFixed(1)} MB`;
+    if (many) return { result: { files, format, width, height, fps, frames: total, message }, note };
+    const r = spans[0];
+    return { result: { data: data!, format, width, height, fps, start: r.start, end: r.end, frames: total, message }, note };
+  },
+
+  /** Stops the export that is running (a background export_video job). */
+  async cancel_export() {
+    if (!exporting) return { result: { cancelled: false, message: 'No export is running.' } };
+    const label = exporting.label;
+    exporting.abort.abort();
+    return { result: { cancelled: true, message: `Cancelling the export (${label}).` } };
   },
 
   async set_playhead(p) {
@@ -1167,11 +1237,17 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
 };
 
 /** Commands that change the project or the view: the viewport holds still while they work. */
+/** The export running now; renders and edits wait for it (they would show up in the video). */
+let exporting: { abort: AbortController; label: string } | null = null;
+const BUSY_DURING_EXPORT = new Set(['render_frame', 'inspect', 'export_stills', 'export_media', 'set_playhead']);
+
 const MUTATING = new Set(['apply_setup', 'set_object', 'add_sample', 'animate_insertion', 'animate_explode', 'camera_move', 'import_file', 'copy_surface', 'transform_layers', 'undo', 'revert_change']);
 
 export async function runAgentCommand(method: string, params: Params, progress?: Progress): Promise<Out> {
   const h = handlers[method];
   if (!h) throw new Error(`Unknown command "${method}" — update facecast-mcp to match this editor.`);
+  if (exporting && (MUTATING.has(method) || BUSY_DURING_EXPORT.has(method)))
+    throw new Error(`An export is running (${exporting.label}); "${method}" would change or interrupt it. Wait for it with export_status (wait_seconds), or stop it with export_status cancel: true.`);
   beginCommand(commandLabel(method, params));
   const before = useDoc.getState().doc;
   let changed = false;

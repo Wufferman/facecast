@@ -1083,7 +1083,7 @@
     },
     {
       "name": "export_video",
-      "description": "Renders the timeline (or start–end) to a video or GIF file at a local path: mp4 (H.264), webm (VP9, full colour) or gif. Frame by frame, so it takes a while for long or large videos. The soundtrack is included in mp4/webm when the browser can encode it.",
+      "description": "Renders the timeline (or start–end, or a clip) to a video or GIF file at a local path: mp4 (H.264), webm (VP9, full colour) or gif. clip: one clip (named scene) by name; clips: true (every clip) or a list of names renders each as its own file next to path, named <path>-<clip>.<ext>. Frame by frame, so long or large videos take a while: background: true returns at once and export_status reports progress, waits for it or cancels it. The soundtrack is included in mp4/webm when the browser can encode it.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1124,6 +1124,28 @@
           "transparent": {
             "type": "boolean",
             "description": "webm and gif only"
+          },
+          "clip": {
+            "type": "string",
+            "description": "A clip (named scene) to render instead of start–end"
+          },
+          "clips": {
+            "description": "true: every clip, or a list of clip names — each its own file",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "background": {
+            "type": "boolean",
+            "description": "Return at once; follow with export_status"
           }
         },
         "required": [
@@ -1139,6 +1161,7 @@
       },
       "relay": {
         "command": "export_media",
+        "background": true,
         "timeout": 120000,
         "writeFile": {
           "arg": "path",

@@ -25,7 +25,7 @@ describe('facecast-mcp tools', () => {
       expect(t.inputSchema.type).toBe('object');
       expect(typeof t.annotations.title).toBe('string');
     }
-    expect(BUNDLE_TOOLS.map((t) => t.name)).toEqual(['open_editor', ...catalog.tools.map((t) => t.name), 'batch']);
+    expect(BUNDLE_TOOLS.map((t) => t.name)).toEqual(['open_editor', ...catalog.tools.map((t) => t.name), 'batch', 'export_status']);
   });
 
   it('compares versions', () => {

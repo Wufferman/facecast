@@ -47,6 +47,7 @@ const LABELS: Record<string, string> = {
   inspect: 'Measuring the layout',
   export_media: 'Exporting',
   export_stills: 'Exporting stills',
+  cancel_export: 'Stopping the export',
   set_playhead: 'Moving the playhead',
   set_object: 'Moving an object',
   add_sample: 'Adding a sample',

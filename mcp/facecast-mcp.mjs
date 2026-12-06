@@ -2072,7 +2072,7 @@ const DEFAULT_TOOLS = [
   },
   {
     "name": "export_video",
-    "description": "Renders the timeline (or start–end) to a video or GIF file at a local path: mp4 (H.264), webm (VP9, full colour) or gif. Frame by frame, so it takes a while for long or large videos. The soundtrack is included in mp4/webm when the browser can encode it.",
+    "description": "Renders the timeline (or start–end, or a clip) to a video or GIF file at a local path: mp4 (H.264), webm (VP9, full colour) or gif. clip: one clip (named scene) by name; clips: true (every clip) or a list of names renders each as its own file next to path, named <path>-<clip>.<ext>. Frame by frame, so long or large videos take a while: background: true returns at once and export_status reports progress, waits for it or cancels it. The soundtrack is included in mp4/webm when the browser can encode it.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2113,6 +2113,28 @@ const DEFAULT_TOOLS = [
         "transparent": {
           "type": "boolean",
           "description": "webm and gif only"
+        },
+        "clip": {
+          "type": "string",
+          "description": "A clip (named scene) to render instead of start–end"
+        },
+        "clips": {
+          "description": "true: every clip, or a list of clip names — each its own file",
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "background": {
+          "type": "boolean",
+          "description": "Return at once; follow with export_status"
         }
       },
       "required": [
@@ -2128,6 +2150,7 @@ const DEFAULT_TOOLS = [
     },
     "relay": {
       "command": "export_media",
+      "background": true,
       "timeout": 120000,
       "writeFile": {
         "arg": "path",
@@ -2302,7 +2325,7 @@ const DEFAULT_TOOLS = [
  * the editor without updating this server; the list above is used until one connects.
  */
 const NAME_RE = /^[a-z][a-z0-9_]{1,40}$/;
-const OWN = new Set(['open_editor', 'batch']);
+const OWN = new Set(['open_editor', 'batch', 'export_status']);
 
 function relayTool(def) {
   const r = def.relay ?? {};
@@ -2320,66 +2343,87 @@ function relayTool(def) {
     inputSchema: def.inputSchema && typeof def.inputSchema === 'object' ? def.inputSchema : { type: 'object', properties: {} },
     annotations: { ...(def.annotations ?? {}), title: String(def.annotations?.title ?? def.name), openWorldHint: false },
     run: async (args = {}) => {
-      const params = { ...args };
-      let out = null;
-      if (read) {
-        const p = absPath(args[read.arg]);
-        if (statSync(p).size > read.max) throw new Error(`Files over ${read.max / 1048576} MB are not supported.`);
-        delete params[read.arg];
-        params.name = basename(p);
-        params.data = readFileSync(p);
+      // Long exports can run as a job: the call returns at once, export_status follows it.
+      if (r.background === true && args.background === true) {
+        const { background: _, ...rest } = args;
+        return startJob(def.name, () => runNow(rest));
       }
-      if (write) {
-        out = absPath(args[write.arg]);
-        delete params[write.arg];
-        // A new version next to the file instead of overwriting it: Teaser.facecast → Teaser_v2.facecast.
-        if (params.new_version) out = nextVersion(out);
-        delete params.new_version;
-        params.file_name = basename(out);
-      }
-      let dir = null;
-      if (writeMany) {
-        dir = absPath(args[writeMany.arg]);
-        delete params[writeMany.arg];
-      }
-      const res = await call(r.command, params, timeout);
-      const obj = res && typeof res === 'object' && !Array.isArray(res) && !Buffer.isBuffer(res) ? { ...res } : null;
-      let message = null;
-      if (obj && typeof obj.message === 'string') {
-        message = obj.message;
-        delete obj.message;
-      }
-      const note = outdatedNote();
-      if (out && obj) {
-        const data = obj[write.field];
-        delete obj[write.field];
-        mkdirSync(dirname(out), { recursive: true });
-        writeFileSync(out, typeof data === 'string' ? data : bytes(data));
-        const kb = statSync(out).size / 1024;
-        const size = kb > 2048 ? `${(kb / 1024).toFixed(1)} MB` : `${kb.toFixed(0)} kB`;
-        return text(`Wrote ${out}${message ? `: ${message}` : ''} (${size}).${note}`);
-      }
-      if (dir && obj && Array.isArray(obj[writeMany.field])) {
-        mkdirSync(dir, { recursive: true });
-        const names = [];
-        for (const f of obj[writeMany.field]) {
-          const name = basename(String(f.name));
-          writeFileSync(join(dir, name), bytes(f.data));
-          names.push(name);
-        }
-        return text(`Wrote ${names.length} file${names.length === 1 ? '' : 's'} to ${dir}: ${names.join(', ')}${message ? `. ${message}` : ''}.${note}`);
-      }
-      if (image && obj?.[image.field] !== undefined) {
-        const img = { type: 'image', data: bytes(obj[image.field]).toString('base64'), mimeType: String(obj[image.mime] ?? 'image/png') };
-        delete obj[image.field];
-        delete obj[image.mime];
-        return { content: [img, { type: 'text', text: (message ?? JSON.stringify(obj)) + note }] };
-      }
-      if (message !== null) return text(message + note);
-      if (note && obj) obj.note = note.trim();
-      return text(obj ?? res);
+      const { background: _, ...rest } = args;
+      return runNow(rest);
     },
   };
+  async function runNow(args) {
+    const params = { ...args };
+    let out = null;
+    if (read) {
+      const p = absPath(args[read.arg]);
+      if (statSync(p).size > read.max) throw new Error(`Files over ${read.max / 1048576} MB are not supported.`);
+      delete params[read.arg];
+      params.name = basename(p);
+      params.data = readFileSync(p);
+    }
+    if (write) {
+      out = absPath(args[write.arg]);
+      delete params[write.arg];
+      // A new version next to the file instead of overwriting it: Teaser.facecast → Teaser_v2.facecast.
+      if (params.new_version) out = nextVersion(out);
+      delete params.new_version;
+      params.file_name = basename(out);
+    }
+    let dir = null;
+    if (writeMany) {
+      dir = absPath(args[writeMany.arg]);
+      delete params[writeMany.arg];
+    }
+    const res = await call(r.command, params, timeout);
+    const obj = res && typeof res === 'object' && !Array.isArray(res) && !Buffer.isBuffer(res) ? { ...res } : null;
+    let message = null;
+    if (obj && typeof obj.message === 'string') {
+      message = obj.message;
+      delete obj.message;
+    }
+    const note = outdatedNote();
+    if (out && obj && Array.isArray(obj.files)) {
+      // One file per part (each clip of an export): next to the given path, named after it.
+      const dir = dirname(out);
+      mkdirSync(dir, { recursive: true });
+      const names = [];
+      for (const f of obj.files) {
+        const name = basename(String(f.name));
+        writeFileSync(join(dir, name), bytes(f.data));
+        names.push(`${name} (${(statSync(join(dir, name)).size / 1048576).toFixed(1)} MB)`);
+      }
+      return text(`Wrote ${names.length} files to ${dir}: ${names.join(', ')}${message ? `. ${message}` : ''}.${note}`);
+    }
+    if (out && obj) {
+      const data = obj[write.field];
+      delete obj[write.field];
+      mkdirSync(dirname(out), { recursive: true });
+      writeFileSync(out, typeof data === 'string' ? data : bytes(data));
+      const kb = statSync(out).size / 1024;
+      const size = kb > 2048 ? `${(kb / 1024).toFixed(1)} MB` : `${kb.toFixed(0)} kB`;
+      return text(`Wrote ${out}${message ? `: ${message}` : ''} (${size}).${note}`);
+    }
+    if (dir && obj && Array.isArray(obj[writeMany.field])) {
+      mkdirSync(dir, { recursive: true });
+      const names = [];
+      for (const f of obj[writeMany.field]) {
+        const name = basename(String(f.name));
+        writeFileSync(join(dir, name), bytes(f.data));
+        names.push(name);
+      }
+      return text(`Wrote ${names.length} file${names.length === 1 ? '' : 's'} to ${dir}: ${names.join(', ')}${message ? `. ${message}` : ''}.${note}`);
+    }
+    if (image && obj?.[image.field] !== undefined) {
+      const img = { type: 'image', data: bytes(obj[image.field]).toString('base64'), mimeType: String(obj[image.mime] ?? 'image/png') };
+      delete obj[image.field];
+      delete obj[image.mime];
+      return { content: [img, { type: 'text', text: (message ?? JSON.stringify(obj)) + note }] };
+    }
+    if (message !== null) return text(message + note);
+    if (note && obj) obj.note = note.trim();
+    return text(obj ?? res);
+  }
 }
 
 let relayed = DEFAULT_TOOLS.map(relayTool);
@@ -2484,7 +2528,87 @@ const BATCH = {
   },
 };
 
-const allTools = () => [OPEN_EDITOR, ...relayed, BATCH];
+// ---------------------------------------------------------------- background jobs
+/** Exports started with background: true, newest last. */
+const jobs = new Map();
+let jobSeq = 0;
+const resultText = (r) => (r?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+
+function startJob(tool, run) {
+  const id = `job${++jobSeq}`;
+  const job = { id, tool, started: Date.now(), ended: 0, done: 0, total: 0, message: '', state: 'running', result: '', waiters: new Set() };
+  jobs.set(id, job);
+  const progress = (done, total, message) => {
+    job.done = done;
+    if (total) job.total = total;
+    if (message) job.message = message;
+  };
+  requestContext
+    .run({ progress }, run)
+    .then(
+      (r) => {
+        job.state = r?.isError ? 'failed' : 'done';
+        job.result = resultText(r);
+      },
+      (e) => {
+        const msg = e instanceof Error ? e.message : String(e);
+        job.state = /cancel/i.test(msg) ? 'cancelled' : 'failed';
+        job.result = msg;
+      },
+    )
+    .finally(() => {
+      job.ended = Date.now();
+      for (const w of [...job.waiters]) w();
+    });
+  return text(`Started ${tool} as ${id} in the background. Follow it with export_status (wait_seconds waits for it to finish). Edits and renders are refused until it is done; reading the scene still works.`);
+}
+
+function jobText(j) {
+  const secs = ((j.ended || Date.now()) - j.started) / 1000;
+  if (j.state === 'running') {
+    if (!j.total) return `${j.id} (${j.tool}): starting, ${secs.toFixed(0)} s so far.`;
+    const share = j.done / j.total;
+    const left = share > 0.02 ? ` about ${Math.round((secs / share) * (1 - share))} s left;` : '';
+    return `${j.id} (${j.tool}): running, ${j.done} of ${j.total} frames (${Math.round(share * 100)}%), ${secs.toFixed(0)} s so far,${left} ${j.message}`.replace(/[,;] *$/, '.');
+  }
+  return `${j.id} (${j.tool}): ${j.state} after ${secs.toFixed(0)} s. ${j.result}`;
+}
+
+const EXPORT_STATUS = {
+  name: 'export_status',
+  description:
+    'Follows background exports (export_video with background: true): frames done, time so far and left, then the files written or the error. job: which one (default the latest); wait_seconds (up to 50): wait for it to finish before answering; cancel: true stops it.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      job: { type: 'string' },
+      wait_seconds: { type: 'number' },
+      cancel: { type: 'boolean' },
+    },
+  },
+  annotations: { title: 'Export status', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  run: async ({ job, wait_seconds = 0, cancel = false } = {}) => {
+    if (!jobs.size) return text('No background exports in this session. Start one with export_video and background: true.');
+    const j = job ? jobs.get(String(job)) : [...jobs.values()].at(-1);
+    if (!j) throw new Error(`No job "${job}". Jobs: ${[...jobs.keys()].join(', ')}`);
+    if (cancel && j.state === 'running') await call('cancel_export', {}, 10_000);
+    const wait = (cancel ? 10 : Math.min(50, Math.max(0, Number(wait_seconds) || 0))) * 1000;
+    if (j.state === 'running' && wait)
+      await new Promise((ok) => {
+        const done = () => {
+          clearTimeout(timer);
+          j.waiters.delete(done);
+          ok();
+        };
+        const timer = setTimeout(done, wait);
+        j.waiters.add(done);
+      });
+    const others = [...jobs.values()].filter((x) => x !== j && x.state === 'running');
+    return text([jobText(j), ...others.map(jobText)].join('\n'));
+  },
+};
+
+const allTools = () => [OPEN_EDITOR, ...relayed, BATCH, EXPORT_STATUS];
 
 // Hints for clients (the relayed tools bring their own).
 OPEN_EDITOR.annotations = { title: 'Open the editor', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
@@ -2516,7 +2640,7 @@ function outdatedNote() {
 }
 
 const INSTRUCTIONS = `facecast puts live visuals on the faces of 3D models (screens, LEDs, light rings) and animates objects and the camera.
-Workflow: open_editor (if not connected) → get_scene → get_setup_reference (with topics: the layer kinds you will use, and "composing" for screens) → apply_setup / set_object / animate_insertion / camera_move → inspect to check → save_project, export_html or export_video.
+Workflow: open_editor (if not connected) → get_scene → get_setup_reference (with topics: the layer kinds you will use, and "composing" for screens) → apply_setup / set_object / animate_insertion / camera_move → inspect to check → save_project, export_html or export_video (clips: true renders each clip as its own file; background: true plus export_status for long renders).
 Work fast and lean: read the whole project once, then call get_scene with since: <the version it returned> to get only what changed. Edit with apply_setup patches (only the changes, lists keyed by name), never by resending the whole setup. apply_setup reports problems on the Surfaces you changed (check); read its adjusted and errors: they say what was misspelled or changed and how to fix it. Check placement and motion with inspect (text: where everything is in the frame and on its Surface, what is cut off, hidden, covered, too small or low in contrast; with times it reads as a log of what moves) instead of screenshots; use render_frame only to judge looks: with surface for one screen's design flat (cheapest), with times for a contact sheet. Chain steps with batch.
 Every change is one undo step in the editor, and the user sees it live. The user can edit in the editor between your calls: results then list user_edits_since_last_command — build on those edits, never undo them unless asked. Keep existing surfaces unless asked; target mesh names from the parts table in get_scene.`;
 
