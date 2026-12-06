@@ -6,6 +6,7 @@ import { EASES, ease } from '../src/core/easing';
 import { evaluateCamera, evaluateTrack, interpolatePose } from '../src/core/timeline';
 import type { Doc } from '../src/types';
 import { blendStage, stageAt } from '../src/core/stage';
+import { spinAt } from '../src/three/sceneObject';
 
 const ctx: ApplyContext = {
   resolveTarget: (t) => (t.mesh === 'Logo' ? [{ meshKey: 4, triangles: [0, 1] }] : `no mesh named "${t.mesh}"`),
@@ -431,6 +432,24 @@ describe('lights', () => {
     const from = { ...r.doc.scene, lights: [] };
     const half = blendStage(from, r.doc.scene, 0.5);
     expect(half.lights![0].intensity).toBeCloseTo(2.5);
+  });
+});
+
+describe('object spin', () => {
+  it('turns one object between start and end, holds after, round-trips and stops with null', () => {
+    const d = doc();
+    d.timeline.duration = 8;
+    let r = applyPatch(d, { objects: { Phone: { spin: { revolutions: 2, start: 2 } } } });
+    const o = r.doc.objects[0];
+    expect(o.spin).toEqual({ revolutions: 2, start: 2, end: 8 });
+    expect(r.summary.join(' ')).toContain('spinning 2 turns 2–8s');
+    expect(spinAt(o, 1)).toBe(0);
+    expect(spinAt(o, 5)).toBeCloseTo(360);
+    expect(spinAt(o, 9)).toBeCloseTo(720);
+    expect(docToSetup(r.doc).objects![0].spin).toEqual({ revolutions: 2, start: 2, end: 8 });
+    expect(applyPatch(r.doc, { objects: { Phone: { spin: { start: 5, end: 3 } } } }).warnings.join(' ')).toContain('spin needs end after start');
+    r = applyPatch(r.doc, { objects: { Phone: { spin: null } } });
+    expect(r.doc.objects[0].spin).toBeUndefined();
   });
 });
 

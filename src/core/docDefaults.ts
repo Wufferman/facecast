@@ -116,6 +116,7 @@ export function makeObject(source: ModelSource, init: Partial<SceneObject> = {})
     tracks: init.tracks ?? {},
     ...(init.ground ? { ground: true } : {}),
     ...(init.materials && Object.keys(init.materials).length ? { materials: init.materials } : {}),
+    ...(init.spin ? { spin: init.spin } : {}),
   };
 }
 

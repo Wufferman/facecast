@@ -2477,6 +2477,57 @@ test('lights: presets, extra coloured lights, a movable key light and keyed ligh
   }
 });
 
+test('object spin: one object turns on its own while the other stays still', async ({ page, baseURL }) => {
+  const errors = await openApp(page);
+  const mcp = startMcp(baseURL!, undefined, undefined, 47637);
+  const text = (r: any) => r.content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n');
+  try {
+    await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    const link = /(http\S+#agent=\d+:\S+)/.exec((await mcp.tool('open_editor', { launch: false, wait_seconds: 0.2 })).content[0].text)![1];
+    await page.goto(link);
+    await expect(page.getByTestId('agent-open')).toContainText('Agent connected');
+    await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+    await mcp.tool('add_sample', { sample: 'dock' });
+    await page.waitForFunction(() => (window as any).__facecast.doc().objects.length === 2);
+    const names: string[] = await page.evaluate(() => (window as any).__facecast.doc().objects.map((o: any) => o.name));
+    const r = JSON.parse(
+      text(
+        await mcp.tool('apply_setup', {
+          setup: { timeline: { duration: 4 }, objects: { [names[1]]: { position: [2, 0, 0], spin: { revolutions: 1, start: 1, end: 3 } } } },
+        }),
+      ),
+    );
+    expect(r.adjusted ?? []).toEqual([]);
+    expect(r.summary.join(' ')).toContain('spinning 1 turn 1–3s');
+    // Each root's turn about y at a time, from the engine itself.
+    const turns = (t: number) =>
+      page.evaluate((t) => {
+        const f = (window as any).__facecast;
+        f.engine.applyTime(f.doc(), t, { playing: false, followCamera: false });
+        return f.doc().objects.map((o: any) => {
+          const root = f.engine.objects.get(o.id).root;
+          const q = root.quaternion;
+          return { deg: (2 * Math.atan2(q.y, q.w) * 180) / Math.PI, x: root.position.x };
+        });
+      }, t);
+    const [a0, b0] = await turns(0.5);
+    const [a1, b1] = await turns(1.5);
+    const [a2, b2] = await turns(2);
+    expect(Math.abs(b0.deg)).toBeLessThan(0.01);
+    expect(b1.deg).toBeCloseTo(90, 0);
+    expect(Math.abs(b2.deg)).toBeCloseTo(180, 0);
+    for (const a of [a0, a1, a2]) expect(Math.abs(a.deg)).toBeLessThan(0.01);
+    expect(b1.x).toBeCloseTo(2);
+    // It survives saving and loading the project.
+    const bytes = await page.evaluate(async () => Array.from(await (window as any).__facecast.saveBytes()));
+    await page.evaluate(async (b: number[]) => (window as any).__facecast.loadBytes(new Uint8Array(b)), bytes as number[]);
+    expect(await page.evaluate(() => (window as any).__facecast.doc().objects[1].spin)).toEqual({ revolutions: 1, start: 1, end: 3 });
+    expect(errors).toEqual([]);
+  } finally {
+    await mcp.stop();
+  }
+});
+
 test('stage values blend in scene transitions like the camera does', async ({ page }) => {
   const errors = await openApp(page);
   await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);

@@ -149,6 +149,8 @@ export interface SetupObject {
   materials?: Record<string, MaterialOverride | null> | null;
   /** Makes this a group of these objects (created when the name is new): they keep their place and move with it. */
   group?: string[];
+  /** Its own turntable; null stops it. */
+  spin?: { revolutions?: number; start?: number; end?: number; ease?: EaseName } | null;
 }
 
 export interface SetupCamera {
@@ -251,6 +253,7 @@ export function docToSetup(doc: Doc): Setup {
       keyframes: keysOut(o.tracks ?? {}),
       ...(o.ground ? { ground: true } : {}),
       ...(o.materials && Object.keys(o.materials).length ? { materials: structuredClone(o.materials) } : {}),
+      ...(o.spin ? { spin: { ...o.spin } } : {}),
       ...(o.source.kind === 'group' ? { group: (doc.objects ?? []).filter((m) => m.parent === o.id).map((m) => m.name) } : {}),
     })),
     surfaces: doc.surfaces.map((s) => ({
@@ -419,8 +422,8 @@ Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "sc
 - **animation**: \`turntable\`: { \`enabled\`, \`revolutions\` (per timeline, may be negative) }, \`clip\` (glTF clip name or null), \`clipSpeed\`.
 
 **Objects** — the 3D files in the scene (you can move and animate them, not add new ones). Each is scaled to fit a sphere of radius 1 and stands on the floor at its position:
-- \`name\` (existing object), \`position\` [x, y, z] in scene units (1 ≈ the object's radius; y is up, 0 = floor), \`rotation\` [x, y, z] in degrees, \`scale\` (1 = as loaded), \`visible\`, \`parent\` (name of an object to attach to: it then moves, turns and scales with the parent, and its position is relative to the parent), \`keyframes\`: tracks \`px\`, \`py\`, \`pz\`, \`rx\`, \`ry\`, \`rz\`, \`scale\`, \`visible\`. \`visible_range\` [start, end]: shown only then. \`ground\`: true for a floor or backdrop (checks ignore it). \`materials\`: { "<mesh or material name>": { \`color\`, \`roughness\`, \`metalness\`, \`opacity\`, \`emissive\` (hex), \`emissiveIntensity\` } } restyles parts of the file (null restores one). \`group\`: [object names] makes this object a group of them (a new name creates it at their middle): they keep their place and move, turn and scale with it; their positions become relative to it.
-- Animate objects together: e.g. a phone sliding onto a charger (\`px\` keys), a lid opening (\`rx\`), a device dropping in (\`py\` from 2 to 0, ease "easeOut"), earbuds attached to their case (\`parent\`). The turntable spins everything.
+- \`name\` (existing object), \`position\` [x, y, z] in scene units (1 ≈ the object's radius; y is up, 0 = floor), \`rotation\` [x, y, z] in degrees, \`scale\` (1 = as loaded), \`visible\`, \`parent\` (name of an object to attach to: it then moves, turns and scales with the parent, and its position is relative to the parent), \`keyframes\`: tracks \`px\`, \`py\`, \`pz\`, \`rx\`, \`ry\`, \`rz\`, \`scale\`, \`visible\`. \`visible_range\` [start, end]: shown only then. \`ground\`: true for a floor or backdrop (checks ignore it). \`materials\`: { "<mesh or material name>": { \`color\`, \`roughness\`, \`metalness\`, \`opacity\`, \`emissive\` (hex), \`emissiveIntensity\` } } restyles parts of the file (null restores one). \`spin\`: { \`revolutions\` (−: clockwise), \`start\`, \`end\` (s; default the whole timeline), \`ease\` (linear) } turns just this object (or group) about its vertical axis; null stops it. \`group\`: [object names] makes this object a group of them (a new name creates it at their middle): they keep their place and move, turn and scale with it; their positions become relative to it.
+- Animate objects together: e.g. a phone sliding onto a charger (\`px\` keys), a lid opening (\`rx\`), a device dropping in (\`py\` from 2 to 0, ease "easeOut"), earbuds attached to their case (\`parent\`). The turntable spins everything; \`spin\` turns one object or group.
 - Inserting one object into another (a card into a slot, a plug into a socket, a watch onto a dock): give the inserted object its final, seated \`position\`/\`rotation\` as the last keys, and start it outside along the insertion axis (e.g. 1–1.5 × its size above for a top slot). For a natural move, add a key where it is lined up just outside the opening (same rotation as seated), hold it ~0.1 s, then push straight in with "easeInOut"; the first key may come from the side, tilted 15–25°. Attaching it to the receiving object (\`parent\`) makes the axes follow that object.
 
 **Surface** — an area of the model showing content:
@@ -1002,7 +1005,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       const v3 = (v: unknown, fb: [number, number, number], lo: number, hi: number): [number, number, number] =>
         Array.isArray(v) && v.length === 3 ? [clamp(v[0], lo, hi, fb[0]), clamp(v[1], lo, hi, fb[1]), clamp(v[2], lo, hi, fb[2])] : fb;
       // Keys get new ids on every apply: compare what they do, so only real changes are reported.
-      const state = () => JSON.stringify([o.position, o.rotation, o.scale, o.visible, o.parent, !!o.ground, o.materials ?? null, Object.entries(o.tracks).map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])])]);
+      const state = () => JSON.stringify([o.position, o.rotation, o.scale, o.visible, o.parent, !!o.ground, o.materials ?? null, o.spin ?? null, Object.entries(o.tracks).map(([k, v]) => [k, v.map((kf) => [kf.t, kf.v, kf.ease])])]);
       const before = state();
       o.position = v3(so.position, o.position, -100, 100);
       o.rotation = v3(so.rotation, o.rotation, -3600, 3600);
@@ -1042,6 +1045,18 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
         if (so.ground) o.ground = true;
         else delete o.ground;
       }
+      if (so.spin === null) delete o.spin;
+      else if (so.spin && typeof so.spin === 'object') {
+        const sp = so.spin;
+        const start = sp.start !== undefined ? clampT(sp.start) : o.spin?.start ?? 0;
+        const end = sp.end !== undefined ? clampT(sp.end) : o.spin?.end ?? duration;
+        if (end <= start) warnings.push(`Object "${so.name}": spin needs end after start; skipped.`);
+        else {
+          const ease = sp.ease !== undefined && EASES.includes(sp.ease) ? sp.ease : sp.ease === undefined ? o.spin?.ease : undefined;
+          if (sp.ease !== undefined && !EASES.includes(sp.ease)) warnings.push(`Object "${so.name}": spin ease ${JSON.stringify(sp.ease)} is unknown; linear.`);
+          o.spin = { revolutions: clamp(sp.revolutions, -50, 50, o.spin?.revolutions ?? 1), start, end, ...(ease && ease !== 'linear' ? { ease } : {}) };
+        }
+      }
       const looks = o.materials;
       if (so.materials !== undefined) {
         const m = materialsIn(`Object "${so.name}"`, so.materials, warnings);
@@ -1050,7 +1065,8 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       }
       if (state() !== before) {
         const recoloured = JSON.stringify(looks ?? null) !== JSON.stringify(o.materials ?? null);
-        const what = Object.keys(o.tracks).length ? `animated (${Object.keys(o.tracks).join(', ')})` : 'moved';
+        const spin = o.spin ? `, spinning ${o.spin.revolutions} turn${Math.abs(o.spin.revolutions) === 1 ? '' : 's'} ${o.spin.start}–${o.spin.end}s` : '';
+        const what = (Object.keys(o.tracks).length ? `animated (${Object.keys(o.tracks).join(', ')})` : 'moved') + spin;
         summary.push(`Object "${o.name}": ${recoloured ? `materials ${o.materials ? Object.keys(o.materials).join(', ') : 'as in the file'}` : what}`);
       }
     }

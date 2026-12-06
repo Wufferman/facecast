@@ -44,6 +44,17 @@ export interface SceneObject {
   ground?: boolean;
   /** Look changes by mesh or material name (mesh names win). */
   materials?: Record<string, MaterialOverride>;
+  /** Its own turntable: turns about its vertical axis (its parent's up), on top of its rotation. */
+  spin?: ObjectSpin;
+}
+
+/** `revolutions` turns (negative = clockwise from above) between `start` and `end` (seconds), then holds. */
+export interface ObjectSpin {
+  revolutions: number;
+  start: number;
+  end: number;
+  /** Missing = 'linear' (an even turntable speed). */
+  ease?: EaseName;
 }
 
 /** Replaces parts of a model material; what is left out stays as the file has it. */

@@ -3,6 +3,7 @@ import { MaterialLooks } from './materialLooks';
 import type { SceneObject } from '../types';
 import { buildTriangleGraph, type TriangleGraph } from '../core/meshGraph';
 import { trackOr } from '../core/timeline';
+import { ease } from '../core/easing';
 import { collectMeshes } from './meshes';
 
 /** Transform tracks of a scene object. */
@@ -36,15 +37,28 @@ export function objectTransformAt(o: SceneObject, t: number) {
 }
 
 const D2R = Math.PI / 180;
+const UP = new THREE.Vector3(0, 1, 0);
+const spinQ = new THREE.Quaternion();
+
+/** An object's own turntable angle at time t, in degrees (0 without a spin). */
+export function spinAt(o: SceneObject, t: number): number {
+  const s = o.spin;
+  if (!s || !s.revolutions) return 0;
+  const span = s.end - s.start;
+  const k = span <= 0 ? (t >= s.end ? 1 : 0) : Math.min(1, Math.max(0, (t - s.start) / span));
+  return 360 * s.revolutions * ease(s.ease ?? 'linear', k);
+}
 
 /** Applies an object's transform at time t to its root node; returns a short key of the result. */
 export function applyObjectTransform(root: THREE.Object3D, o: SceneObject, t: number): string {
   const x = objectTransformAt(o, t);
   root.position.set(...x.position);
   root.rotation.set(x.rotation[0] * D2R, x.rotation[1] * D2R, x.rotation[2] * D2R);
+  const spin = spinAt(o, t);
+  if (spin) root.quaternion.premultiply(spinQ.setFromAxisAngle(UP, spin * D2R));
   root.scale.setScalar(x.scale);
   root.visible = x.visible;
-  return `${x.position.join(',')}|${x.rotation.join(',')}|${x.scale}|${x.visible}`;
+  return `${x.position.join(',')}|${x.rotation.join(',')}|${spin}|${x.scale}|${x.visible}`;
 }
 
 /**

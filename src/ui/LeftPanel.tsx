@@ -150,6 +150,7 @@ function InsertionPanel({ obj }: { obj: SceneObject }) {
 function ObjectsSection() {
   const objects = useDoc((s) => s.doc.objects);
   const animation = useDoc((s) => s.doc.animation);
+  const duration = useDoc((s) => s.doc.timeline.duration);
   const mutate = useDoc((s) => s.mutate);
   const selectedId = useUI((s) => s.selectedObjectId);
   const set = useUI((s) => s.set);
@@ -265,6 +266,25 @@ function ObjectsSection() {
               ]}
             />
           </Field>
+          {objects.length > 1 && (
+            <>
+              <Field label="Spin" title="Its own turntable: turns this object (or group) about its vertical axis while the rest stays still">
+                <Toggle
+                  value={!!selected.spin}
+                  onChange={(v) => editSel((o) => (v ? void (o.spin = { revolutions: 1, start: 0, end: duration }) : void delete o.spin))}
+                />
+              </Field>
+              {selected.spin && (
+                <Field label="Turns · from · to (s)" title="Revolutions (negative = clockwise from above), between these times">
+                  <div className="row">
+                    <NumberInput value={selected.spin.revolutions} min={-10} max={10} step={0.25} onChange={(v) => editSel((o) => void (o.spin!.revolutions = v))} />
+                    <NumberInput value={selected.spin.start} min={0} max={duration} step={0.1} onChange={(v) => editSel((o) => void (o.spin!.start = Math.min(v, o.spin!.end - 0.05)))} />
+                    <NumberInput value={selected.spin.end} min={0} max={duration} step={0.1} onChange={(v) => editSel((o) => void (o.spin!.end = Math.max(v, o.spin!.start + 0.05)))} />
+                  </div>
+                </Field>
+              )}
+            </>
+          )}
           {objects.length > 1 && <InsertionPanel obj={selected} />}
           {objects.length > 1 && (
             <button className="btn wide" onClick={() => removeObject(selected.id)} title="Removes the object and the Surfaces on it">
@@ -285,7 +305,7 @@ function ObjectsSection() {
           />
         </Field>
       )}
-      <Field label="Turntable" title="Spins everything together">
+      <Field label="Turntable" title="Spins everything together (Spin on an object turns just that one)">
         <Toggle value={animation.turntable.enabled} onChange={(v) => mutate((d) => void (d.animation.turntable.enabled = v))} />
       </Field>
       {animation.turntable.enabled && (
