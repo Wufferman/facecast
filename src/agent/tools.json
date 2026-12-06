@@ -696,6 +696,196 @@
       }
     },
     {
+      "name": "read_project",
+      "description": "Reads another .facecast file without opening it: its setup (compact, like get_scene), objects and assets. The open project is not touched.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Local path of the .facecast file."
+          },
+          "surfaces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Only these surfaces (others are listed by name)."
+          },
+          "layers": {
+            "type": "boolean",
+            "description": "false: layer names only."
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "annotations": {
+        "title": "Read another project",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "relay": {
+        "command": "read_project",
+        "timeout": 120000,
+        "readFile": {
+          "arg": "path",
+          "maxMB": 500
+        }
+      }
+    },
+    {
+      "name": "copy_surface",
+      "description": "Copies layers of a surface in another .facecast file into a surface here (new ids, one undo step), bringing their media and fonts. time_offset moves them in time; clip keeps only [start, end] of the source (seconds, before the offset); layers picks some by name (\"*\" wildcards or /regex/). A screen surface is created if missing; other targets must exist.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Local path of the source .facecast file."
+          },
+          "surface": {
+            "type": "string",
+            "description": "Surface name in the source file."
+          },
+          "to_surface": {
+            "type": "string",
+            "description": "Surface here (default: the same name)."
+          },
+          "layers": {
+            "description": "Layer names, patterns or /regex/ (default: all).",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "time_offset": {
+            "type": "number",
+            "description": "Seconds added to every time."
+          },
+          "clip": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "[start, end] of the source timeline to keep."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "append",
+              "replace"
+            ],
+            "description": "append (default, on top) or replace the target's layers."
+          }
+        },
+        "required": [
+          "path",
+          "surface"
+        ]
+      },
+      "annotations": {
+        "title": "Copy layers from another project",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "relay": {
+        "command": "copy_surface",
+        "timeout": 120000,
+        "readFile": {
+          "arg": "path",
+          "maxMB": 500
+        }
+      }
+    },
+    {
+      "name": "transform_layers",
+      "description": "Moves, scales and time-shifts many layers of a surface at once, keyframes and motion pivots included (one undo step). Positions are % of the canvas; scale [sx, sy] is about origin (default [50, 50]) and also scales w/h; size multiplies size and stroke width.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "surface": {
+            "type": "string"
+          },
+          "layers": {
+            "description": "Layer names, patterns (\"*[quick]*\") or /regex/ (default: all).",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "move": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "[dx, dy] in % of the canvas."
+          },
+          "scale": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "[sx, sy] for positions (and w, h)."
+          },
+          "origin": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "size": {
+            "type": "number",
+            "description": "Multiplies size and stroke width."
+          },
+          "time_shift": {
+            "type": "number",
+            "description": "Seconds added to spans, keyframes and media starts."
+          }
+        },
+        "required": [
+          "surface"
+        ]
+      },
+      "annotations": {
+        "title": "Transform many layers",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "relay": {
+        "command": "transform_layers"
+      }
+    },
+    {
       "name": "save_project",
       "description": "Saves the project as a .facecast file at a local path. for_viewer makes the copy for <facecast-viewer> pages (soundtrack delivery and compression). view_only (with for_viewer) locks it: it plays in viewers, but facecast will not open it for editing; domains optionally limits the sites it plays on. Without view_only, the project's own setting (Export → Visitors get) applies. Keep an editable save too. with_history saves a .facecast-history file instead: the project plus its history (who changed what), which opens with that history; plain .facecast files never include it.",
       "inputSchema": {

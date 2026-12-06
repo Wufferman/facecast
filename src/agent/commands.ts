@@ -13,7 +13,7 @@ import { MaterialLooks } from '../three/materialLooks';
 import * as THREE from 'three';
 import type { CameraPose } from '../core/timeline';
 import { uid } from '../core/ids';
-import type { SampleId } from '../types';
+import type { AssetMeta, SampleId } from '../types';
 import type { CameraMoveKind } from '../core/cameraMoves';
 import type { InsertDirection, InsertStyle } from '../core/insertion';
 import { changedPaths, diffSetup, mergeNamed, preparePatch, rebaseSetup, summarizePaths } from '../core/setupMerge';
@@ -195,6 +195,15 @@ function narrowSetup(setup: Record<string, unknown>, p: Params): Record<string, 
   }
   if (p.layers === false) surfaces = surfaces.map((s) => ({ ...s, layers: ((s.layers ?? []) as Record<string, unknown>[]).map((l) => `${String(l.name)} (${String(l.kind)})`) }));
   out.surfaces = surfaces;
+  return out;
+}
+
+/** File bytes from the server: raw from current servers, base64 from older ones. */
+function bytesOf(data: unknown): Uint8Array {
+  if (data instanceof Uint8Array) return data;
+  const bin = atob(String(data ?? ''));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }
 
@@ -832,6 +841,109 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     const doc = useDoc.getState().doc;
     if (typeof extra.font === 'string') extra.use = `"font": ${JSON.stringify(extra.font)} on text, label or UI mock layers`;
     return { result: { opened: name, ...extra, objects: doc.objects.map((o) => o.name), soundtrack: doc.audio?.name ?? null, surfaces: doc.surfaces.map((s) => s.name) }, note: name };
+  },
+
+  async read_project(p) {
+    const { deserializeProject } = await import('../core/project');
+    const { compactSetup, docToSetup } = await import('../core/setup');
+    const { doc } = deserializeProject(bytesOf(p.data));
+    const setup = narrowSetup(compactSetup(docToSetup(doc)) as unknown as Record<string, unknown>, p);
+    const files = doc.objects.map((o) => (o.source.kind === 'sample' ? `${o.name} (sample ${o.source.id})` : `${o.name} (${o.source.name})`));
+    const assets = doc.assets.filter((a) => !doc.objects.some((o) => o.source.kind === 'file' && o.source.assetId === a.id)).map((a) => `${a.name} (${a.mime}, ${Math.round(a.size / 1024)} kB)`);
+    return { result: { file: String(p.name ?? ''), objects: files, assets, setup }, note: `${doc.surfaces.length} surfaces` };
+  },
+
+  async copy_surface(p) {
+    const { deserializeProject } = await import('../core/project');
+    const { clipLayer, cloneLayer, matchLayers, shiftLayer, uniqueName } = await import('../core/layerOps');
+    const { putAsset } = await import('../state/assets');
+    const src = deserializeProject(bytesOf(p.data));
+    const fromName = String(p.surface ?? '');
+    const from = src.doc.surfaces.find((s) => s.name.toLowerCase() === fromName.toLowerCase());
+    if (!from) throw new Error(`No surface named "${fromName}" in ${String(p.name ?? 'that file')}. Surfaces: ${src.doc.surfaces.map((s) => s.name).join(', ')}`);
+    const doc = useDoc.getState().doc;
+    const toName = String(p.to_surface ?? from.name);
+    const target = doc.surfaces.find((s) => s.name.toLowerCase() === toName.toLowerCase());
+    if (!target && !from.screen) throw new Error(`No surface named "${toName}" here. Create it first (apply_setup with a target on a mesh), or name one of: ${doc.surfaces.map((s) => s.name).join(', ')}`);
+    let layers = p.layers === undefined ? from.layers : matchLayers(from.layers, p.layers);
+    if (!layers.length) throw new Error(`No layers of "${from.name}" match ${JSON.stringify(p.layers)}. Layers: ${from.layers.map((l) => l.name).slice(0, 40).join(', ')}`);
+    const clip = Array.isArray(p.clip) && p.clip.length === 2 ? [Number(p.clip[0]), Number(p.clip[1])] : null;
+    if (clip && !(clip[1] > clip[0])) throw new Error('clip needs [start, end] with end after start.');
+    if (clip) layers = layers.map((l) => clipLayer(l, clip[0], clip[1])).filter((l): l is NonNullable<typeof l> => !!l);
+    const dt = n(p.time_offset, 0);
+    // Media and fonts come along: reuse an asset with the same name and size, else copy the bytes.
+    const ids = new Map<string, string>();
+    const added: string[] = [];
+    const metas: AssetMeta[] = [];
+    const bring = (id: string) => {
+      if (ids.has(id)) return ids.get(id)!;
+      const meta = src.doc.assets.find((a) => a.id === id);
+      const bytes = src.assets.find((a) => a.id === id)?.data;
+      const same = meta && doc.assets.find((a) => a.name === meta.name && a.size === meta.size);
+      let to = id;
+      if (same) to = same.id;
+      else if (meta && bytes) {
+        to = uid('a');
+        putAsset(to, new Blob([bytes as BlobPart], { type: meta.mime }));
+        added.push(meta.name);
+        metas.push({ ...meta, id: to });
+      }
+      ids.set(id, to);
+      return to;
+    };
+    const fontRef = /fc-font-([\w-]+)/g;
+    const copies = layers.map((l) => {
+      const c = shiftLayer(cloneLayer(l), dt);
+      if (c.assetId) c.assetId = bring(c.assetId);
+      for (const [k, v] of Object.entries(c.params)) if (typeof v === 'string' && v.includes('fc-font-')) c.params[k] = v.replace(fontRef, (_, id: string) => `fc-font-${bring(id)}`);
+      return c;
+    });
+    const replace = p.mode === 'replace';
+    let into = target?.name ?? toName;
+    useDoc.getState().mutate((d) => {
+      for (const m of metas) if (!d.assets.some((a) => a.id === m.id)) d.assets.push(m);
+      let s = d.surfaces.find((x) => x.id === target?.id);
+      if (!s) {
+        s = { ...structuredClone(from), id: uid('s'), name: toName, layers: [], tracks: {} };
+        d.surfaces.push(s);
+        into = s.name;
+      }
+      const taken = new Set(replace ? [] : s.layers.map((l) => l.name.toLowerCase()));
+      for (const c of copies) c.name = uniqueName(c.name, taken);
+      s.layers = replace ? copies : [...s.layers, ...copies];
+    });
+    const span = copies.reduce((r, l) => (l.span ? [Math.min(r[0], l.span.start), Math.max(r[1], l.span.end)] : r), [Infinity, -Infinity]);
+    return {
+      result: {
+        copied: copies.length,
+        into,
+        ...(replace ? { replaced: true } : {}),
+        ...(span[1] >= span[0] ? { time: `${span[0]}–${span[1]} s` } : {}),
+        ...(added.length ? { assets_added: added } : {}),
+        layers: copies.length <= 30 ? copies.map((l) => l.name) : `${copies.slice(0, 30).map((l) => l.name).join(', ')}… (${copies.length})`,
+      },
+      note: `${copies.length} layers into ${into}`,
+    };
+  },
+
+  async transform_layers(p) {
+    const { matchLayers, shiftLayer, transformLayer } = await import('../core/layerOps');
+    const doc = useDoc.getState().doc;
+    const name = String(p.surface ?? '');
+    const surface = doc.surfaces.find((s) => s.name.toLowerCase() === name.toLowerCase());
+    if (!surface) throw new Error(`No surface named "${name}". Surfaces: ${doc.surfaces.map((s) => s.name).join(', ')}`);
+    const picked = new Set(matchLayers(surface.layers, p.layers).map((l) => l.id));
+    if (!picked.size) throw new Error(`No layers match ${JSON.stringify(p.layers)}. Layers: ${surface.layers.map((l) => l.name).slice(0, 40).join(', ')}`);
+    const pair = (v: unknown): [number, number] | undefined => (Array.isArray(v) && v.length === 2 ? [Number(v[0]) || 0, Number(v[1]) || 0] : typeof v === 'number' ? [v, v] : undefined);
+    const tr = { move: pair(p.move), scale: pair(p.scale), origin: pair(p.origin), size: typeof p.size === 'number' ? p.size : undefined };
+    const dt = n(p.time_shift, 0);
+    if (!tr.move && !tr.scale && tr.size === undefined && !dt) throw new Error('Give move, scale, size or time_shift.');
+    useDoc.getState().mutate((d) => {
+      const s = d.surfaces.find((x) => x.id === surface.id)!;
+      s.layers = s.layers.map((l) => (picked.has(l.id) ? shiftLayer(transformLayer(l, tr), dt) : l));
+    });
+    const what = [tr.move && `moved ${tr.move.join(', ')}`, tr.scale && `scaled ${tr.scale.join(' × ')} about ${(tr.origin ?? [50, 50]).join(', ')}`, tr.size !== undefined && `size × ${tr.size}`, dt && `shifted ${dt > 0 ? '+' : ''}${dt} s`].filter(Boolean).join(', ');
+    return { result: { changed: picked.size, of: surface.layers.length, surface: surface.name, did: what }, note: `${picked.size} layers: ${what}` };
   },
 
   async save_project(p) {

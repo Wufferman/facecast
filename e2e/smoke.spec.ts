@@ -2065,3 +2065,68 @@ test('covered canvas: inspect says which part of a canvas lies under another par
   expect(r.after).not.toContain('under');
   expect(errors).toEqual([]);
 });
+
+test('layers across projects: read another project, copy a surface with its media, transform many layers', async ({ page, baseURL }) => {
+  const errors = await openApp(page);
+  const mcp = startMcp(baseURL!, undefined, undefined, 47631);
+  const text = (r: any) => r.content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n');
+  try {
+    await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    const link = /(http\S+#agent=\d+:\S+)/.exec((await mcp.tool('open_editor', { launch: false, wait_seconds: 0.2 })).content[0].text)![1];
+    await page.goto(link);
+    await expect(page.getByTestId('agent-open')).toContainText('Agent connected');
+    await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+    const dir = mkdtempSync(join(tmpdir(), 'facecast-copy-'));
+    const source = join(dir, 'Movie1.facecast');
+
+    // The source: three rows and a picture on the display, saved to a file.
+    const rows = Object.fromEntries([1, 2, 3].map((i) => [`Row ${i} [quick]`, { kind: 'label', params: { text: `Row ${i}`, x: 50, y: 20 * i }, span: { start: i - 1, end: i + 1 } }]));
+    await mcp.tool('apply_setup', { setup: { surfaces: { 'Main display': { layers: { ...rows, Title: { kind: 'label', params: { text: 'Title', y: 90 } } } } } } });
+    const picture = fileURLToPath(new URL('../docs/hero.png', import.meta.url));
+    await mcp.tool('import_file', { path: picture, surface: 'Main display', layer: 'Logo' });
+    await mcp.tool('save_project', { path: source });
+
+    // Here: the layers and the picture are gone.
+    await page.evaluate(() =>
+      (window as any).__facecast.store.getState().mutate((d: any) => {
+        d.surfaces[0].layers = [];
+        d.assets = d.assets.filter((a: any) => a.name !== 'hero.png');
+      }),
+    );
+
+    const read = JSON.parse(text(await mcp.tool('read_project', { path: source, surfaces: ['Main display'], layers: false })));
+    expect(read.file).toBe('Movie1.facecast');
+    expect(read.assets.join()).toContain('hero.png');
+    expect(read.setup.surfaces[0].layers).toContain('Row 2 [quick] (label)');
+    expect(read.setup.other_surfaces).toContain('Home button');
+    expect(await page.evaluate(() => (window as any).__facecast.doc().surfaces[0].layers.length)).toBe(0);
+
+    // The quick rows of the first 2 s, 5 s later; then the picture.
+    const copied = JSON.parse(text(await mcp.tool('copy_surface', { path: source, surface: 'Main display', layers: '*[quick]', clip: [0, 2], time_offset: 5 })));
+    expect(copied).toMatchObject({ copied: 2, into: 'Main display', time: '5–7 s' });
+    const logo = JSON.parse(text(await mcp.tool('copy_surface', { path: source, surface: 'Main display', layers: 'Logo' })));
+    expect(logo.assets_added).toEqual(['hero.png']);
+
+    // Squeeze the rows into the top half.
+    const moved = JSON.parse(text(await mcp.tool('transform_layers', { surface: 'Main display', layers: '/^row/', scale: [1, 0.5], origin: [50, 0] })));
+    expect(moved).toMatchObject({ changed: 2, of: 3 });
+    const state = await page.evaluate(() => {
+      const f = (window as any).__facecast;
+      const s = f.doc().surfaces[0];
+      const asset = f.doc().assets.find((a: any) => a.name === 'hero.png');
+      return { layers: s.layers.map((l: any) => [l.name, l.params.y ?? null, l.span?.start ?? null, l.span?.end ?? null]), logoAsset: s.layers.find((l: any) => l.name === 'Logo')?.assetId === asset?.id };
+    });
+    expect(state.layers).toEqual([
+      ['Row 1 [quick]', 10, 5, 7],
+      ['Row 2 [quick]', 20, 6, 7],
+      ['Logo', null, null, null],
+    ]);
+    expect(state.logoAsset).toBe(true);
+    // One undo takes the transform back.
+    await mcp.tool('undo');
+    expect(await page.evaluate(() => (window as any).__facecast.doc().surfaces[0].layers[0].params.y)).toBe(20);
+    expect(errors).toEqual([]);
+  } finally {
+    await mcp.stop();
+  }
+});
