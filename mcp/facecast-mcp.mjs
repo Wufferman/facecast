@@ -1262,7 +1262,7 @@ const DEFAULT_TOOLS = [
   },
   {
     "name": "render_frame",
-    "description": "Renders the scene exactly as an export would (after waiting for models, fonts and media) and returns the image, so you can judge how it looks. For positions, sizes, overlaps, cut-off or hidden content and motion, inspect is cheaper and more exact. Default 960×540 JPEG at the playhead. times: up to 16 times rendered into one labelled contact sheet (cells default 480×270) — the fastest way to check an animation. camera: \"view\" for the editor's view, a pose, or {frame: [names]} to fit them, without touching the timeline. format \"png\" for lossless; transparent implies png.",
+    "description": "Renders the scene exactly as an export would (after waiting for models, fonts and media) and returns the image, so you can judge how it looks. For positions, sizes, overlaps, cut-off or hidden content and motion, inspect is cheaper and more exact. Default 960×540 JPEG at the playhead. times: up to 16 times rendered into one labelled contact sheet (cells default 480×270) — the fastest way to check an animation. zoom: an object or Surface name (followed at every time) or [x, y, w, h] in % of the frame: renders that region at full detail (up to 4×) in each image — for judging text, colour and fine detail in small cells. camera: \"view\" for the editor's view, a pose, or {frame: [names]} to fit them, without touching the timeline. format \"png\" for lossless; transparent implies png.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1312,6 +1312,22 @@ const DEFAULT_TOOLS = [
         "surface": {
           "type": "string",
           "description": "A Surface's name: its content flat and head-on (default 512 px long side) instead of the 3D view — the cheapest way to judge how a screen's design looks"
+        },
+        "zoom": {
+          "description": "Close-up of part of the frame: an object or Surface name, or [x, y, w, h] in % of the frame",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 4,
+              "maxItems": 4
+            }
+          ]
         },
         "compare": {
           "type": "array",

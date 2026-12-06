@@ -714,3 +714,30 @@ export function inspectMoment(doc: Doc, t: number, opts: InspectOptions): Moment
   }
   return { t, lines, warnings };
 }
+
+/**
+ * Where an object or Surface (by name, case-insensitive) sits in the frame at the engine's
+ * current pose, as frame fractions (top-left origin); the whole frame for a screen Surface.
+ * Null when nothing has that name or it is out of view.
+ */
+export function regionOf(doc: Doc, name: string, aspect: number): { x0: number; y0: number; x1: number; y1: number } | null {
+  const cam = engine.camera;
+  if (!cam) return null;
+  cam.updateMatrixWorld();
+  engine.pivot.updateMatrixWorld(true);
+  const key = name.toLowerCase();
+  const s = doc.surfaces.find((x) => x.name.toLowerCase() === key);
+  let rect: Rect | null = null;
+  if (s?.screen) return { x0: 0, y0: 0, x1: 1, y1: 1 };
+  if (s) {
+    const view = surfaceView(s, cam, aspect);
+    if (view.inView) rect = view.rect;
+  } else {
+    const o = doc.objects.find((x) => x.name.toLowerCase() === key);
+    const e = o && engine.objects.get(o.id);
+    if (e?.model) rect = objectExtent(o!.source.kind === 'group' ? e.root : e.model, cam, engine.hiddenMeshes).rect;
+  }
+  if (!rect || rect.empty || !rect.visibleArea()) return null;
+  const c = (v: number) => Math.max(0, Math.min(1, v));
+  return { x0: c(rect.x0), y0: c(rect.y0), x1: c(rect.x1), y1: c(rect.y1) };
+}

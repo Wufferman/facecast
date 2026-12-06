@@ -558,6 +558,7 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
 
   async render_frame(p, progress) {
     const { renderFrames, snapshot } = await import('../export/render');
+    const { regionOf } = await import('./inspect');
     const doc = useDoc.getState().doc;
     if (typeof p.surface === 'string') return renderSurface(p);
     if (Array.isArray(p.compare)) return compareFrames(p);
@@ -571,6 +572,24 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     const png = transparent || p.format === 'png';
     await settle(times[0]);
     const pose = lookPose(p.camera, times[0], width / height);
+    // zoom: a close look at part of the frame, rendered larger and cropped (not upscaled).
+    let zoomName: string | null = null;
+    let zoomBox: { x0: number; y0: number; x1: number; y1: number } | null = null;
+    if (typeof p.zoom === 'string' && p.zoom.trim()) {
+      zoomName = p.zoom.trim();
+      const key = zoomName.toLowerCase();
+      if (!doc.surfaces.some((x) => x.name.toLowerCase() === key) && !doc.objects.some((x) => x.name.toLowerCase() === key))
+        throw new Error(`zoom: no object or Surface named "${zoomName}". Objects: ${doc.objects.map((o) => o.name).join(', ')}; Surfaces: ${doc.surfaces.map((x) => x.name).join(', ')}`);
+    } else if (Array.isArray(p.zoom)) {
+      const [x, y, w, h] = p.zoom.map((v) => n(v, NaN) / 100);
+      if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) throw new Error('zoom: [x, y, w, h] in % of the frame, or an object or Surface name');
+      zoomBox = { x0: Math.max(0, x), y0: Math.max(0, y), x1: Math.min(1, x + w), y1: Math.min(1, y + h) };
+    }
+    const zoomed = !!(zoomName || zoomBox);
+    // Render scale: enough for the region at full detail, at most 4× and 3840 px.
+    const most = Math.max(1, Math.min(4, 3840 / Math.max(width, height)));
+    const scale = !zoomed ? 1 : zoomBox ? Math.max(1, Math.min(most, 1 / Math.max(zoomBox.x1 - zoomBox.x0, zoomBox.y1 - zoomBox.y0))) : most;
+    const regions: string[] = [];
     const cols = sheet ? Math.min(4, Math.ceil(Math.sqrt(times.length))) : 1;
     const rows = Math.ceil(times.length / cols);
     const out = document.createElement('canvas');
@@ -583,8 +602,8 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
     }
     await renderFrames(
       {
-        width,
-        height,
+        width: Math.round(width * scale),
+        height: Math.round(height * scale),
         fps: doc.timeline.fps,
         start: times[0],
         frames: times.length,
@@ -597,7 +616,26 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
       (canvas, i, t) => {
         const x = (i % cols) * width;
         const y = Math.floor(i / cols) * height;
-        ctx.drawImage(snapshot(canvas), x, y);
+        if (!zoomed) ctx.drawImage(snapshot(canvas), x, y);
+        else {
+          let box = zoomBox;
+          if (zoomName) {
+            box = regionOf(useDoc.getState().doc, zoomName, width / height);
+            // A margin around the named thing.
+            if (box) {
+              const m = Math.max(box.x1 - box.x0, box.y1 - box.y0) * 0.08;
+              box = { x0: box.x0 - m, y0: box.y0 - m, x1: box.x1 + m, y1: box.y1 + m };
+            }
+          }
+          // Same aspect as the cell: the larger side decides, centred on the region, kept in frame.
+          const f = box ? Math.min(1, Math.max(1 / scale, box.x1 - box.x0, box.y1 - box.y0)) : 1;
+          const cx = box ? Math.min(1 - f / 2, Math.max(f / 2, (box.x0 + box.x1) / 2)) : 0.5;
+          const cy = box ? Math.min(1 - f / 2, Math.max(f / 2, (box.y0 + box.y1) / 2)) : 0.5;
+          const snap = snapshot(canvas);
+          ctx.drawImage(snap, (cx - f / 2) * snap.width, (cy - f / 2) * snap.height, f * snap.width, f * snap.height, x, y, width, height);
+          const r = (v: number) => Math.round(v * 100);
+          regions.push(box ? `x ${r(cx - f / 2)}–${r(cx + f / 2)}% y ${r(cy - f / 2)}–${r(cy + f / 2)}%` : 'not in view (whole frame)');
+        }
         if (sheet) {
           const label = `${t.toFixed(2)} s`;
           ctx.font = '600 13px system-ui, sans-serif';
@@ -623,6 +661,7 @@ const handlers: Record<string, (p: Params, progress?: Progress) => Promise<Out>>
           (sheet
             ? `${times.length} frames (${cols}×${rows} grid, left to right): ${times.map((t) => `${t.toFixed(2)} s`).join(', ')}`
             : `t = ${times[0].toFixed(2)} s, ${width}×${height}`) +
+          (zoomed ? `; zoomed on ${zoomName ? `"${zoomName}"` : 'the region'}: ${regions.length > 1 && new Set(regions).size === 1 ? regions[0] : regions.join(', ')} of the frame` : '') +
           // The pose it looked from, ready to keep as a camera shot.
           (pose ? `; camera ${JSON.stringify(pose)}` : ''),
       },

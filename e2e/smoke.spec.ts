@@ -2318,6 +2318,54 @@ test('inspect reports the horizon band, the cyclorama edge and ground-object edg
   expect(errors).toEqual([]);
 });
 
+test('render_frame zoom: a region at full detail, an object or Surface followed through a contact sheet', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+  const r = await page.evaluate(async () => {
+    const api = (window as any).__facecast;
+    const agent = async (p: Record<string, unknown>) => (await api.agent('render_frame', { time: 1, format: 'png', ...p })).result;
+    const pixels = async (res: any) => {
+      const img = new Image();
+      img.src = URL.createObjectURL(new Blob([res.image], { type: res.mime }));
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.width;
+      c.height = img.height;
+      const ctx = c.getContext('2d')!;
+      ctx.drawImage(img, 0, 0);
+      return { w: img.width, h: img.height, at: (x: number, y: number) => [...ctx.getImageData(x, y, 1, 1).data.slice(0, 3)] };
+    };
+    // The top-left quarter at 320×180 is the same picture as the top-left of a 640×360 render.
+    const full = await pixels(await agent({ width: 640, height: 360 }));
+    const quarterRes = await agent({ width: 320, height: 180, zoom: [0, 0, 50, 50] });
+    const quarter = await pixels(quarterRes);
+    let diff = 0;
+    let count = 0;
+    for (let y = 5; y < 180; y += 12)
+      for (let x = 5; x < 320; x += 12) {
+        const a = full.at(x, y);
+        const b = quarter.at(x, y);
+        diff += Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+        count++;
+      }
+    const surface = api.doc().surfaces[0].name;
+    const named = await agent({ width: 320, height: 180, zoom: surface });
+    const sheet = await agent({ times: [0, 1, 2, 3], width: 160, height: 90, zoom: surface });
+    const sheetPx = await pixels(sheet);
+    let bad = '';
+    await api.agent('render_frame', { zoom: 'Nope' }).catch((e: Error) => (bad = e.message));
+    return { size: [quarter.w, quarter.h], diff: diff / count / 3, quarterMsg: quarterRes.message, namedMsg: named.message, sheetMsg: sheet.message, sheetSize: [sheetPx.w, sheetPx.h], surface, bad };
+  });
+  expect(r.size).toEqual([320, 180]);
+  expect(r.diff).toBeLessThan(4);
+  expect(r.quarterMsg).toContain('zoomed on the region: x 0–50% y 0–50% of the frame');
+  expect(r.namedMsg).toMatch(new RegExp(`zoomed on "${r.surface}": x \\d+–\\d+% y \\d+–\\d+% of the frame`));
+  expect(r.sheetMsg).toContain(`zoomed on "${r.surface}"`);
+  expect(r.sheetSize).toEqual([320, 180]);
+  expect(r.bad).toMatch(/zoom: no object or Surface named "Nope"/);
+  expect(errors).toEqual([]);
+});
+
 test('camera paths: a linear push stays on its line in the engine, and the key editor sets the path', async ({ page }) => {
   const errors = await openApp(page);
   await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
