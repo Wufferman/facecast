@@ -483,6 +483,98 @@ function surfaceLayers(surface: Surface, doc: Doc, t: number, aspect: number, sh
 
 // ------------------------------------------------------------------ one moment
 
+/**
+ * What the frame shows behind the models: a grid of rays finds the floor, where it fades
+ * into the background (the horizon band), the cyclorama's edge and the edges of ground
+ * objects (plates, backdrops) that end inside the frame.
+ */
+function backgroundReport(doc: Doc, cam: THREE.PerspectiveCamera, aspect: number, hidden: Set<THREE.Mesh>): { line: Line | null; warnings: string[] } {
+  const s = engine.stageShown ?? doc.scene;
+  const floor = s.floor?.type ?? 'shadow';
+  const stage = engine.stage;
+  const owner = new Map<THREE.Object3D, { name: string; ground: boolean }>();
+  const meshes: THREE.Mesh[] = [];
+  for (const o of doc.objects) {
+    const e = engine.objects.get(o.id);
+    if (!e?.model || o.source.kind === 'group' || !isShown(e.root)) continue;
+    e.model.traverseVisible((m) => {
+      if (!(m as THREE.Mesh).isMesh || hidden.has(m as THREE.Mesh)) return;
+      meshes.push(m as THREE.Mesh);
+      owner.set(m, { name: o.name, ground: !!o.ground });
+    });
+  }
+  const grounds = doc.objects.some((o) => o.ground);
+  if (floor === 'shadow' && !grounds) return { line: null, warnings: [] };
+  const cols = 32;
+  const rows = Math.max(8, Math.min(32, Math.round(cols / aspect)));
+  // Per cell: 'm' model, 'g:<name>' ground object, 'f' floor, 'h' fading floor, 'b' background.
+  const grid: string[][] = [];
+  const ray = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  for (let r = 0; r < rows; r++) {
+    const row: string[] = [];
+    for (let c = 0; c < cols; c++) {
+      ndc.set(((c + 0.5) / cols) * 2 - 1, 1 - ((r + 0.5) / rows) * 2);
+      ray.setFromCamera(ndc, cam);
+      const hit = ray.intersectObjects(meshes, false)[0];
+      const f = stage?.floorHit(ray) ?? null;
+      const fd = f ? f.point.distanceTo(ray.ray.origin) : Infinity;
+      if (hit && hit.distance < fd) {
+        const who = owner.get(hit.object);
+        row.push(who?.ground ? `g:${who.name}` : 'm');
+      } else row.push(!f || f.alpha < 0.1 ? 'b' : f.alpha > 0.9 ? 'f' : 'h');
+    }
+    grid.push(row);
+  }
+  const at = (r: number) => Math.round(((r + 0.5) / rows) * 100);
+  const fields: [string, string][] = [];
+  const warnings: string[] = [];
+  const rowsWith = (test: (k: string) => boolean) => grid.map((row, r) => (row.some(test) ? r : -1)).filter((r) => r >= 0);
+  const span = (rs: number[]) => `${at(rs[0])}–${at(rs[rs.length - 1])}%`;
+  const fade = rowsWith((k) => k === 'h');
+  const back = rowsWith((k) => k === 'b');
+  const solid = rowsWith((k) => k === 'f');
+  if (floor !== 'shadow') {
+    if (solid.length) fields.push(['floor', `${floor} floor from ${at(solid[0])}% down`]);
+    if (fade.length && floor === 'infinite') fields.push(['horizon', `fades into the background ${span(fade)} from the top`]);
+    if (back.length) fields.push(['backdrop', `background shows ${span(back)} from the top`]);
+    // A floor that differs from the background where it fades out shows as a band.
+    if (floor === 'infinite' && fade.length && back.length && s.background !== 'transparent') {
+      const fc = new THREE.Color(s.floor?.color ?? (s.background === 'gradient' ? s.color2 : s.color));
+      const y = fade[0] / rows;
+      const bc = s.background === 'gradient' ? new THREE.Color(s.color2).lerp(new THREE.Color(s.color), 1 - y) : new THREE.Color(s.color);
+      const d = Math.max(...(['r', 'g', 'b'] as const).map((k) => Math.abs(fc[k] - bc[k])));
+      if (d > 0.04) warnings.push(`the infinite floor (#${fc.getHexString()}) meets a different background colour (#${bc.getHexString()}) ${span(fade)} from the top, which shows as a horizon band. Leave floor.color unset to match the background, set it to the background colour there, or frame tighter`);
+    }
+    if (floor === 'cyclorama') {
+      // The wall's edge: solid floor right next to background.
+      const edge = grid.some((row, r) => row.some((k, c) => k === 'f' && [grid[r - 1]?.[c], row[c - 1], row[c + 1]].includes('b')));
+      if (edge) {
+        fields.push(['edge', 'cyclorama edge in frame']);
+        warnings.push(`the cyclorama's edge is in frame (${span(back)} from the top shows the background past it); frame tighter, raise the camera target or use the infinite floor`);
+      }
+    }
+  }
+  // Ground objects (plates, backdrops) whose edge lies inside the frame.
+  const edges = new Map<string, number[]>();
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < cols; c++) {
+      const k = grid[r][c];
+      if (!k.startsWith('g:')) continue;
+      const near = [grid[r - 1]?.[c], grid[r + 1]?.[c], grid[r][c - 1], grid[r][c + 1]];
+      if (!near.some((n) => n === 'b' || n === 'f' || n === 'h')) continue;
+      const box = edges.get(k) ?? [c, r, c, r];
+      edges.set(k, [Math.min(box[0], c), Math.min(box[1], r), Math.max(box[2], c), Math.max(box[3], r)]);
+    }
+  for (const [k, [c0, r0, c1, r1]] of edges) {
+    const name = k.slice(2);
+    const where = `x ${Math.round((c0 / cols) * 100)}–${Math.round(((c1 + 1) / cols) * 100)}% y ${Math.round((r0 / rows) * 100)}–${Math.round(((r1 + 1) / rows) * 100)}%`;
+    fields.push([`g:${name}`, `edge of ${q(name)} at ${where}`]);
+    warnings.push(`the edge of ground object ${q(name)} shows in frame (${where}); scale it up, frame tighter, or use an infinite floor or cyclorama instead`);
+  }
+  if (!fields.length) return { line: null, warnings };
+  return { line: { key: 'bg', head: 'background', fields }, warnings };
+}
 /** Everything measurable at the engine's current pose (time t). */
 export function inspectMoment(doc: Doc, t: number, opts: InspectOptions): Moment {
   const cam = engine.camera;
@@ -547,6 +639,10 @@ export function inspectMoment(doc: Doc, t: number, opts: InspectOptions): Moment
       if (share < 0.01) continue;
       lines.push({ key: `X:${boxes[i].name}:${boxes[j].name}`, head: `boxes of ${q(boxes[i].name)} and ${q(boxes[j].name)} overlap`, fields: [['share', `${pct(share)}% of the smaller`]] });
     }
+
+  const bg = backgroundReport(doc, cam, opts.aspect, hidden);
+  if (bg.line) lines.push(bg.line);
+  warnings.push(...bg.warnings);
 
   // Surfaces: placement on screen, facing, obstruction, then their layers.
   const only = (opts.surfaces ?? []).map((s) => s.toLowerCase());

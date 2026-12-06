@@ -419,6 +419,27 @@ else {
     u.bottom.value = srgb(s.background === 'solid' ? s.color : s.color2);
   }
 
+  /**
+   * Where a ray meets a coloured floor (infinite or cyclorama): the point and how much of the
+   * floor shows there (1 = solid floor, 0 = faded into the background). Null for a shadow-only
+   * floor or a miss.
+   */
+  floorHit(ray: THREE.Raycaster): { point: THREE.Vector3; alpha: number; wall: boolean } | null {
+    if (this.floor.type === 'shadow' || !this.ground.visible) return null;
+    const hits: THREE.Intersection[] = [];
+    this.ground.updateMatrixWorld();
+    THREE.Mesh.prototype.raycast.call(this.ground, ray, hits);
+    const h = hits.sort((a, b) => a.distance - b.distance)[0];
+    if (!h) return null;
+    const u = this.floorUniforms;
+    const dx = h.point.x - u.fadeCenter.value.x;
+    const dz = h.point.z - u.fadeCenter.value.y;
+    const dist = this.floor.type === 'infinite' ? Math.hypot(dx, dz) : Math.max(Math.abs(dx), dz);
+    const [a, b] = [u.fadeRange.value.x, u.fadeRange.value.y];
+    const s = Math.min(1, Math.max(0, (dist - a) / (b - a)));
+    return { point: h.point, alpha: 1 - s * s * (3 - 2 * s), wall: h.point.y > 0.05 };
+  }
+
   private applyLights(list: StageLight[]) {
     const seen = new Set<string>();
     for (const l of list) {

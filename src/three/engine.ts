@@ -827,7 +827,7 @@ export class Engine {
   private sceneBase: SceneSettings | null = null;
   private stageLive = '';
   /** The stage values on screen (for scene transitions to blend from). */
-  private stageShown: SceneSettings | null = null;
+  stageShown: SceneSettings | null = null;
 
   applyScene(s: SceneSettings) {
     this.sceneBase = s;

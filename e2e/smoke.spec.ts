@@ -2289,6 +2289,35 @@ test('floors: an infinite floor in its own colour, a seamless cyclorama, and a c
   }
 });
 
+test('inspect reports the horizon band, the cyclorama edge and ground-object edges', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+  const look = (setup: object) =>
+    page.evaluate(async (setup) => {
+      const api = (window as any).__facecast;
+      const agent = async (m: string, p: Record<string, unknown> = {}) => (await api.agent(m, p)).result;
+      await agent('apply_setup', { setup });
+      return (await agent('inspect', { time: 0 })).message as string;
+    }, setup);
+  // A grey floor fading into a white-to-blue gradient: a band where they meet.
+  const band = await look({ scene: { background: 'gradient', color: '#ffffff', color2: '#3060c0', floor: { type: 'infinite', color: '#808080' } } });
+  expect(band).toMatch(/background: .*infinite floor from \d+% down/);
+  expect(band).toMatch(/horizon band/);
+  // The default floor colour on a solid background is seamless: no warning.
+  const seamless = await look({ scene: { background: 'solid', color: '#e0e0e0', floor: { type: 'infinite', color: null } } });
+  expect(seamless).toMatch(/background: /);
+  expect(seamless).not.toMatch(/horizon band|cyclorama edge/);
+  // A model marked as ground (a plate) whose edges are in frame.
+  const plate = await look({ scene: { floor: { type: 'shadow' } }, objects: [{ name: 'Handheld', ground: true }] });
+  expect(plate).toMatch(/edge of ground object "Handheld" shows in frame \(x \d+–\d+% y \d+–\d+%\)/);
+  const none = await look({ objects: [{ name: 'Handheld', ground: false }] });
+  expect(none).not.toMatch(/background: /);
+  // Seen from far away, the cyclorama ends inside the frame.
+  const cyc = await look({ scene: { floor: { type: 'cyclorama' } }, camera: { shots: [{ name: 'Wide', position: [0, 4, 40], target: [0, 3, 0], fov: 70 }], keys: [{ t: 0, shot: 'Wide' }] } });
+  expect(cyc).toMatch(/cyclorama's edge is in frame/);
+  expect(errors).toEqual([]);
+});
+
 test('camera paths: a linear push stays on its line in the engine, and the key editor sets the path', async ({ page }) => {
   const errors = await openApp(page);
   await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
