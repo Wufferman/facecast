@@ -10,11 +10,11 @@ import { KeyButton } from './KeyButton';
 import { usePlayhead } from '../state/playhead';
 import { upsertKey } from '../state/store';
 import { evaluateTrack } from '../core/timeline';
-import { SHADOW_OPACITY, STAGE_TRACKS, stageAt } from '../core/stage';
+import { LIGHTING_PRESETS, SHADOW_OPACITY, stageAt } from '../core/stage';
 import { SAMPLES } from '../three/samples';
 import { engine } from '../three/engine';
 import { useEffect, useRef, useState } from 'react';
-import type { BackgroundMode, FloorSettings, SampleId, SceneObject } from '../types';
+import type { BackgroundMode, FloorSettings, SampleId, SceneObject, StageLight } from '../types';
 import { detectLowEnd, useQuality, type QualityMode } from '../three/quality';
 
 function useModelVersion() {
@@ -392,12 +392,12 @@ function SceneSection() {
   const animated = !!scene.tracks && Object.keys(scene.tracks).length > 0;
   const time = usePlayhead((s) => (animated ? s.time : 0));
   const live = stageAt(scene, time);
-  const setStage = (track: keyof typeof STAGE_TRACKS, v: number | string, base: (s: typeof scene) => void) =>
+  const setStage = (track: string, v: number | string, base: (s: typeof scene) => void) =>
     m((s) => {
       if (s.tracks?.[track]?.length) s.tracks[track] = upsertKey(s.tracks[track], usePlayhead.getState().time, v, fps);
       else base(s);
     });
-  const keys = (track: keyof typeof STAGE_TRACKS, now: number | string) => (
+  const keys = (track: string, now: number | string) => (
     <KeyButton
       keys={scene.tracks?.[track]}
       onAdd={(t) =>
@@ -496,6 +496,70 @@ function SceneSection() {
       </Field>
       <Field label="Performance stats" title="Live overlay with renders/s, CPU time per frame, texture uploads and draw calls. Also via ?perf in the URL.">
         <Toggle value={perfHud} onChange={(v) => useUI.getState().set({ perfHud: v })} />
+      </Field>
+      <Field label="Lighting preset" title="Sets background, environment, key and extra lights at once (undo to go back).">
+        <Select<string>
+          value=""
+          onChange={(v) =>
+            v &&
+            m((s) => {
+              const p = structuredClone(LIGHTING_PRESETS[v]);
+              Object.assign(s, { ...p, bloom: { ...s.bloom, ...p.bloom } });
+              if (!p.lights?.length) delete s.lights;
+            })
+          }
+          options={[{ value: '', label: 'Choose…' }, ...Object.keys(LIGHTING_PRESETS).map((k) => ({ value: k, label: k[0].toUpperCase() + k.slice(1) }))]}
+        />
+      </Field>
+      <Field label="Key light" extra={keys('key', live.key?.intensity ?? 1)} title="The light that casts the ground shadow.">
+        <div className="row">
+          <ColorInput value={live.key?.color ?? '#ffffff'} onChange={(v) => setStage('keyColor', v, (s) => void (s.key = { ...s.key, color: v }))} />
+          <NumberInput value={live.key?.intensity ?? 1} min={0} max={10} step={0.05} onChange={(v) => setStage('key', v, (s) => void (s.key = { ...s.key, intensity: v }))} />
+        </div>
+      </Field>
+      {(live.lights ?? []).map((l, i) => (
+        <div key={i} className="light-row" data-testid="stage-light">
+          <Field label={l.name} extra={keys(`light.${l.name}.intensity`, l.intensity)}>
+            <div className="row">
+              <Select<StageLight['type']>
+                value={l.type}
+                onChange={(v) => m((s) => void (s.lights![i].type = v))}
+                options={[
+                  { value: 'spot', label: 'Spot' },
+                  { value: 'point', label: 'Point' },
+                  { value: 'directional', label: 'Directional' },
+                  { value: 'area', label: 'Area' },
+                ]}
+              />
+              <ColorInput value={l.color} onChange={(v) => setStage(`light.${l.name}.color`, v, (s) => void (s.lights![i].color = v))} />
+              <NumberInput value={l.intensity} min={0} max={50} step={0.1} onChange={(v) => setStage(`light.${l.name}.intensity`, v, (s) => void (s.lights![i].intensity = v))} />
+              <IconButton icon="trash" title="Remove light" onClick={() => m((s) => void (s.lights = s.lights!.filter((_, j) => j !== i)))} />
+            </div>
+          </Field>
+          <Field label="Position" title="Scene units; the model has radius 1 and stands on y = 0. It points at the scene centre unless a target is set.">
+            <div className="row">
+              {[0, 1, 2].map((a) => (
+                <NumberInput key={a} value={l.position[a]} min={-50} max={50} step={0.1} onChange={(v) => m((s) => void (s.lights![i].position[a] = v))} />
+              ))}
+            </div>
+          </Field>
+        </div>
+      ))}
+      <Field label="">
+        <button
+          className="mini-btn"
+          data-testid="add-light"
+          onClick={() =>
+            m((s) => {
+              const taken = new Set((s.lights ?? []).map((l) => l.name.toLowerCase()));
+              let name = 'Rim';
+              for (let n = 2; taken.has(name.toLowerCase()); n++) name = `Light ${n}`;
+              s.lights = [...(s.lights ?? []), { name, type: 'spot', color: '#ffffff', intensity: 2, position: [-2.5, 2.5, -3], angle: 35 }];
+            })
+          }
+        >
+          Add light
+        </button>
       </Field>
       <Field label="Floor" title="Shadow only: the shadow over the background. Infinite: a floor that fades into the background. Cyclorama: the floor curves up into a wall behind the model.">
         <Select<FloorSettings['type']>

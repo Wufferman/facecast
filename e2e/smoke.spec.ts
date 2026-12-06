@@ -2406,6 +2406,77 @@ test('depth of field: sharp at the focus point, blurred away from it', async ({ 
   }
 });
 
+test('lights: presets, extra coloured lights, a movable key light and keyed light intensity', async ({ page, baseURL }) => {
+  const errors = await openApp(page);
+  const mcp = startMcp(baseURL!, undefined, undefined, 47636);
+  const text = (r: any) => r.content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n');
+  try {
+    await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    const link = /(http\S+#agent=\d+:\S+)/.exec((await mcp.tool('open_editor', { launch: false, wait_seconds: 0.2 })).content[0].text)![1];
+    await page.goto(link);
+    await expect(page.getByTestId('agent-open')).toContainText('Agent connected');
+    await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);
+    const apply = async (setup: object) => JSON.parse(text(await mcp.tool('apply_setup', { setup })));
+    // Mean colour of the model's middle in stills at the given times.
+    const shoot = async (times: number[]) => {
+      const dir = mkdtempSync(join(tmpdir(), 'facecast-light-'));
+      await mcp.tool('export_stills', { dir, times, width: 320, height: 180 });
+      return page.evaluate(async (pngs) => {
+        const out: number[][] = [];
+        for (const b64 of pngs) {
+          const img = new Image();
+          img.src = `data:image/png;base64,${b64}`;
+          await img.decode();
+          const c = document.createElement('canvas');
+          c.width = img.width;
+          c.height = img.height;
+          const ctx = c.getContext('2d')!;
+          ctx.drawImage(img, 0, 0);
+          const d = ctx.getImageData(Math.round(img.width * 0.35), Math.round(img.height * 0.2), Math.round(img.width * 0.3), Math.round(img.height * 0.6)).data;
+          const m = [0, 0, 0];
+          for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) m[k] += d[i + k] / (d.length / 4);
+          out.push(m);
+        }
+        return out;
+      }, readdirSync(dir).sort().map((f) => readFileSync(join(dir, f)).toString('base64')));
+    };
+    const preset = await apply({ scene: { preset: 'studio dark' } });
+    expect(preset.adjusted ?? []).toEqual([]);
+    const scene = await page.evaluate(() => (window as any).__facecast.doc().scene);
+    expect(scene.lights.map((l: any) => l.name)).toEqual(['Rim', 'Fill']);
+    expect(scene.background).toBe('gradient');
+    await expect(page.getByTestId('stage-light')).toHaveCount(0); // the Stage section is closed
+    // A strong red light in front, faded in by keyframes from 0 (t = 0) to 6 (t = 1).
+    const red = await apply({
+      scene: {
+        lights: { Red: { type: 'point', color: '#ff0000', intensity: 6, position: [0, 1, 2.5] } },
+        keyframes: { 'light.Red.intensity': [{ t: 0, v: 0, ease: 'linear' }, { t: 1, v: 6 }] },
+      },
+    });
+    expect(red.adjusted ?? []).toEqual([]);
+    const [dark, lit] = await shoot([0, 1]);
+    expect(lit[0] - dark[0]).toBeGreaterThan(15);
+    expect(lit[0] - lit[2]).toBeGreaterThan(dark[0] - dark[2] + 10);
+    // The key light's colour and direction.
+    await apply({ scene: { lights: { Red: null }, key: { color: '#0000ff', intensity: 3, direction: [-3, 4, 2] } } });
+    expect(await page.evaluate(() => (window as any).__facecast.doc().scene.tracks?.['light.Red.intensity'])).toBeUndefined();
+    const key = await page.evaluate(() => {
+      const k = (window as any).__facecast.engine.stage.key;
+      return { x: k.position.x, b: k.color.b, r: k.color.r };
+    });
+    expect(key.x).toBeLessThan(0);
+    expect(key.b).toBeGreaterThan(0.9);
+    expect(key.r).toBeLessThan(0.05);
+    // Bad values are reported.
+    const bad = await apply({ scene: { preset: 'disco', lights: { X: { type: 'laser' } } } });
+    expect(bad.adjusted.join(' ')).toContain('scene.preset "disco"');
+    expect(bad.adjusted.join(' ')).toContain('Light "X" needs a name and a position');
+    expect(errors).toEqual([]);
+  } finally {
+    await mcp.stop();
+  }
+});
+
 test('stage values blend in scene transitions like the camera does', async ({ page }) => {
   const errors = await openApp(page);
   await page.waitForFunction(() => (window as any).__facecast?.engine.meshes.length > 0);

@@ -1058,7 +1058,7 @@ const DEFAULT_TOOLS = [
           "items": {
             "type": "string"
           },
-          "description": "Generator kinds whose parameters you need (e.g. \"label\", \"shape\", \"icon\"), \"composing\" (layout units, motion presets, recipes), \"touch\", \"screen\" (captions and HUD over the frame), \"tips\", or \"all\". Without: the format and a one-line index of generators."
+          "description": "Generator kinds whose parameters you need (e.g. \"label\", \"shape\", \"icon\"), \"composing\" (layout units, motion presets, recipes), \"touch\", \"screen\" (captions and HUD over the frame), \"lighting\" (presets, key and extra lights), \"tips\", or \"all\". Without: the format and a one-line index of generators."
         }
       }
     },

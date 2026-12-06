@@ -3,7 +3,8 @@ import { createStudioScene, disposeScene } from './studioEnv';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { HorizontalBlurShader } from 'three/examples/jsm/shaders/HorizontalBlurShader.js';
 import { VerticalBlurShader } from 'three/examples/jsm/shaders/VerticalBlurShader.js';
-import type { FloorSettings, SceneSettings } from '../types';
+import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
+import type { FloorSettings, SceneSettings, StageLight, Vec3 } from '../types';
 import { SHADOW_OPACITY } from '../core/stage';
 
 /** How far above the floor an object still darkens it with a contact shadow (models have radius 1). */
@@ -68,6 +69,11 @@ export class Stage {
   private contact: { cam: THREE.OrthographicCamera; a: THREE.WebGLRenderTarget; b: THREE.WebGLRenderTarget; depth: THREE.MeshDepthMaterial; h: FullScreenQuad; v: FullScreenQuad } | null = null;
   private contactDirty = true;
   private center = new THREE.Vector3();
+  /** Key light direction from the scene centre (scene.key.direction). */
+  private keyDir: Vec3 = [1.5, 6, 2.5];
+  /** Extra lights by name, rebuilt when a light's name or type changes. */
+  private lights = new Map<string, { type: StageLight['type']; light: THREE.Light & { target?: THREE.Object3D } }>();
+  private static areaReady = false;
   private radius = 1;
   envTexture: THREE.Texture | null = null;
   /**
@@ -285,7 +291,10 @@ else {
     cam.near = 0.5;
     cam.far = 6 + r * 6;
     cam.updateProjectionMatrix();
-    this.key.position.set(center.x + 1.5 * (r / 1.35), 6 * Math.max(1, r / 1.35), center.z + 2.5 * (r / 1.35));
+    // Same direction, far enough out for the scene (the default [1.5, 6, 2.5] keeps its old place).
+    const [dx, dy, dz] = this.keyDir;
+    const k = Math.max(1, r / 1.35) * (Math.hypot(1.5, 6, 2.5) / (Math.hypot(dx, dy, dz) || 1));
+    this.key.position.set(center.x + dx * k, Math.max(0.5, dy * k), center.z + dz * k);
     this.key.target.position.set(center.x, 0, center.z);
     this.key.target.updateMatrixWorld();
     this.center.copy(center);
@@ -384,7 +393,14 @@ else {
   apply(s: SceneSettings) {
     this.setHdri(s.hdri ?? null);
     this.scene.environmentIntensity = s.envIntensity;
-    this.key.intensity = 1.0 * s.envIntensity;
+    this.key.intensity = (s.key?.intensity ?? 1) * s.envIntensity;
+    this.key.color.set(s.key?.color ?? '#ffffff');
+    const dir = s.key?.direction ?? [1.5, 6, 2.5];
+    if (dir.join() !== this.keyDir.join()) {
+      this.keyDir = [...dir];
+      this.setBounds(this.center.clone(), this.radius);
+    }
+    this.applyLights(s.lights ?? []);
     this.key.castShadow = s.shadow;
     this.applyFloor(s);
     this.renderer.toneMappingExposure = s.exposure;
@@ -401,6 +417,64 @@ else {
     const u = this.backdrop.material.uniforms;
     u.top.value = srgb(s.color);
     u.bottom.value = srgb(s.background === 'solid' ? s.color : s.color2);
+  }
+
+  private applyLights(list: StageLight[]) {
+    const seen = new Set<string>();
+    for (const l of list) {
+      seen.add(l.name);
+      let e = this.lights.get(l.name);
+      if (e && e.type !== l.type) {
+        this.group.remove(e.light, ...(e.light.target ? [e.light.target] : []));
+        e.light.dispose();
+        e = undefined;
+      }
+      if (!e) {
+        let light: THREE.Light & { target?: THREE.Object3D };
+        if (l.type === 'spot') light = new THREE.SpotLight(0xffffff, 1, 0, 0.5, 0.35, 0);
+        else if (l.type === 'point') light = new THREE.PointLight(0xffffff, 1, 0, 0);
+        else if (l.type === 'directional') light = new THREE.DirectionalLight();
+        else {
+          if (!Stage.areaReady) {
+            RectAreaLightUniformsLib.init();
+            Stage.areaReady = true;
+          }
+          light = new THREE.RectAreaLight();
+        }
+        light.name = `facecast-light-${l.name}`;
+        this.group.add(light);
+        if (light.target) this.group.add(light.target);
+        e = { type: l.type, light };
+        this.lights.set(l.name, e);
+      }
+      const light = e.light;
+      light.color.set(l.color);
+      light.position.set(...l.position);
+      const target = l.target ?? [this.center.x, 0.5, this.center.z];
+      if (l.type === 'spot') {
+        const spot = light as THREE.SpotLight;
+        spot.angle = THREE.MathUtils.degToRad(Math.min(89, Math.max(1, l.angle ?? 30)) / 2);
+        // Spot intensity is per steradian: scaled so 1 lights about like the key does.
+        spot.intensity = l.intensity * Math.PI;
+      } else if (l.type === 'point') light.intensity = l.intensity * Math.PI;
+      else if (l.type === 'area') {
+        const a = light as THREE.RectAreaLight;
+        [a.width, a.height] = l.size ?? [1, 1];
+        // Luminance: a 1 × 1 panel at 1 lights about like the key; bigger panels are brighter.
+        a.intensity = l.intensity * 4;
+        a.lookAt(...target);
+      } else light.intensity = l.intensity;
+      if (light.target) {
+        light.target.position.set(...target);
+        light.target.updateMatrixWorld();
+      }
+    }
+    for (const [name, e] of this.lights)
+      if (!seen.has(name)) {
+        this.group.remove(e.light, ...(e.light.target ? [e.light.target] : []));
+        e.light.dispose();
+        this.lights.delete(name);
+      }
   }
 
   private applyFloor(s: SceneSettings) {

@@ -6,6 +6,8 @@
  */
 import { CAMERA_PATHS } from '../types';
 import type {
+  KeyLight,
+  StageLight,
   CameraPath,
   FloorSettings,
   AudioBand,
@@ -35,7 +37,7 @@ import { GENERATORS, GENERATOR_LIST, defaultParams, isGenerator } from '../conte
 import type { ParamDef } from '../content/types';
 import { isAnimatable } from '../content/types';
 import { DEFAULT_MATERIAL } from './docDefaults';
-import { SHADOW_OPACITY, STAGE_TRACKS } from './stage';
+import { LIGHTING_PRESETS, SHADOW_OPACITY, stageTrack, stageTrackNames } from './stage';
 import { DEFAULT_UV } from './uv';
 import { EASES } from './easing';
 import { cssToHex } from './color';
@@ -159,7 +161,10 @@ export interface Setup {
   version: 1;
   name?: string;
   timeline?: Partial<Doc['timeline']>;
-  scene?: Partial<Omit<Doc['scene'], 'hdri' | 'bloom' | 'tracks' | 'floor' | 'dof'>> & {
+  scene?: Partial<Omit<Doc['scene'], 'hdri' | 'bloom' | 'tracks' | 'floor' | 'dof' | 'key' | 'lights'>> & {
+    preset?: string;
+    key?: Partial<KeyLight> | null;
+    lights?: Partial<StageLight>[] | Record<string, Partial<StageLight> | null> | null;
     bloom?: Partial<Doc['scene']['bloom']>;
     dof?: Partial<NonNullable<Doc['scene']['dof']>> | null;
     floor?: (Partial<Omit<FloorSettings, 'color'>> & { color?: string | null }) | null;
@@ -410,7 +415,7 @@ function referenceParts() {
 Top level: \`{ "format": "facecast-setup", "version": 1, "name", "timeline", "scene", "animation", "surfaces": [...], "scenes": [...], "camera" }\`.
 
 - **timeline**: \`duration\` (seconds), \`fps\` (24/25/30/50/60), \`loop\` (bool).
-- **scene**: \`background\` ("gradient" | "solid" | "transparent"), \`color\`, \`color2\` (hex), \`envIntensity\` (0–3), \`exposure\` (0.2–3), \`toneMapping\` ("aces" default, dims whites and shifts strong colours | "agx" | "neutral" | "none": exact colours, white stays white), \`shadow\` (bool), \`floor\`: { \`type\` ("shadow": only the shadow, default | "infinite": a floor fading into the background | "cyclorama": floor curving up into a wall behind, at −z), \`color\` (default: the background's bottom colour, seamless), \`shadow\` 0–1 (0.32), \`contact\` 0–1 (dark shadow where objects touch; 0) }, \`upAxis\` ("y" | "z"), \`bloom\`: { \`enabled\`, \`strength\` 0–4, \`threshold\` 0–2 (only pixels brighter than this glow), \`radius\` 0–1 }. \`dof\` (depth of field): { \`enabled\`, \`strength\` 0–10, \`range\` (depth kept sharp) }, sharp at each shot's \`focus\` [x,y,z] (default its target; keys blend it: rack focus). \`keyframes\`: tracks \`exposure\`, \`envIntensity\`, \`color\`, \`color2\`, \`bloom\` (strength) animate the stage.
+- **scene**: \`background\` ("gradient" | "solid" | "transparent"), \`color\`, \`color2\` (hex), \`envIntensity\` (0–3), \`exposure\` (0.2–3), \`toneMapping\` ("aces" default, dims whites and shifts strong colours | "agx" | "neutral" | "none": exact colours, white stays white), \`shadow\` (bool), \`floor\`: { \`type\` ("shadow": only the shadow, default | "infinite": a floor fading into the background | "cyclorama": floor curving up into a wall behind, at −z), \`color\` (default: the background's bottom colour, seamless), \`shadow\` 0–1 (0.32), \`contact\` 0–1 (dark shadow where objects touch; 0) }, \`upAxis\` ("y" | "z"), \`bloom\`: { \`enabled\`, \`strength\` 0–4, \`threshold\` 0–2 (only pixels brighter than this glow), \`radius\` 0–1 }. \`dof\` (depth of field): { \`enabled\`, \`strength\` 0–10, \`range\` (depth kept sharp) }, sharp at each shot's \`focus\` [x,y,z] (default its target; keys blend it: rack focus). \`preset\`, \`key\`, \`lights\` (topic "lighting"). \`keyframes\`: tracks \`exposure\`, \`envIntensity\`, \`color\`, \`color2\`, \`bloom\` (strength) animate the stage.
 - **animation**: \`turntable\`: { \`enabled\`, \`revolutions\` (per timeline, may be negative) }, \`clip\` (glTF clip name or null), \`clipSpeed\`.
 
 **Objects** — the 3D files in the scene (you can move and animate them, not add new ones). Each is scaled to fit a sphere of radius 1 and stands on the floor at its position:
@@ -498,17 +503,26 @@ ${MOTION_TYPES.map((t) => `  - \`${t}\` (${MOTION_INFO[t].group.toLowerCase()}):
 - A dip to black or white between scenes: a full-frame rect keyed in \`opacity\`.
 
 `;
-  return { gen, head, tail, composing, touch, tips, screen };
+  const lighting = `### Lighting
+- \`scene.preset\`: "product white" (white, soft, light shadow), "studio dark" (dark gradient, cool rim), "dramatic" (black, side key, two rims), "soft" (bright, low contrast). Expands into scene values; fields next to it win.
+- \`scene.key\`: the built-in key light that casts the shadow: { \`color\`, \`intensity\` (×, default 1), \`direction\` [x, y, z] from the scene centre, y > 0 (default [1.5, 6, 2.5]) }.
+- \`scene.lights\`: extra lights [{ \`name\`, \`type\` "spot" | "point" | "directional" | "area", \`color\`, \`intensity\` (about 1 matches the key), \`position\` [x, y, z], \`target\` (default the centre), \`angle\` (spot cone °, 30), \`size\` [w, h] (area) }]. No falloff, no shadows. A rim light: a spot behind and above the model, aimed at it. In a patch: \`"lights": { "Rim": { "intensity": 2 }, "Fill": null }\`.
+- Keyframes (\`scene.keyframes\`): \`key\` (intensity), \`keyColor\`, \`light.<name>.intensity\`, \`light.<name>.color\`. Scene transitions blend lights by name.
+
+`;
+  return { gen, head, tail, composing, touch, tips, screen, lighting };
 }
+
+const vec3Of = (v: unknown): [number, number, number] | null => (Array.isArray(v) && v.length === 3 && v.every((n) => Number.isFinite(n)) ? ([...v] as [number, number, number]) : null);
 
 /** Markdown reference of everything a setup can contain. */
 export function setupReference(): string {
   const r = referenceParts();
-  return `${r.head}${GENERATOR_LIST.map(r.gen).join('\n')}\n${r.tail}${r.composing}${r.touch}${r.screen}${r.tips}`;
+  return `${r.head}${GENERATOR_LIST.map(r.gen).join('\n')}\n${r.tail}${r.composing}${r.touch}${r.screen}${r.lighting}${r.tips}`;
 }
 
 /** Topics of the reference besides the generator kinds. */
-export const REFERENCE_TOPICS = ['composing', 'touch', 'screen', 'tips', 'all'] as const;
+export const REFERENCE_TOPICS = ['composing', 'touch', 'screen', 'lighting', 'tips', 'all'] as const;
 
 /**
  * The reference for an agent: without topics the format and a one-line index of the generators
@@ -531,6 +545,7 @@ export function setupReferenceFor(topics: string[] = []): { text: string; unknow
     want.has('composing') ? r.composing : '',
     want.has('touch') ? r.touch : '',
     want.has('screen') ? r.screen : '',
+    want.has('lighting') ? r.lighting : '',
     want.has('tips') ? r.tips : '',
   ];
   const missing = [...(REFERENCE_TOPICS as readonly string[])].filter((t) => t !== 'all' && !want.has(t));
@@ -812,8 +827,19 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
   const clampT = (t: unknown) => clamp(t, 0, duration, 0);
 
   if (setup.scene) {
-    const s = setup.scene;
+    let s = setup.scene;
     const sc = out.scene;
+    if (s.preset !== undefined) {
+      const name = String(s.preset).toLowerCase().replace(/[-_]/g, ' ');
+      const preset = LIGHTING_PRESETS[name];
+      if (!preset) warnings.push(`scene.preset ${JSON.stringify(s.preset)} is not one of ${Object.keys(LIGHTING_PRESETS).map((p) => `"${p}"`).join(', ')}; skipped.`);
+      else {
+        // The preset's values first; anything else in this scene block overrides them.
+        const { preset: _p, ...rest } = s;
+        s = { ...structuredClone(preset), ...rest, bloom: { ...preset.bloom, ...rest.bloom } };
+        summary.push(`Lighting preset "${name}"`);
+      }
+    }
     if (s.background && ['gradient', 'solid', 'transparent'].includes(s.background)) sc.background = s.background;
     for (const k of ['color', 'color2'] as const) {
       if (s[k] === undefined) continue;
@@ -848,6 +874,56 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
       if (!sc.shadow && f.shadow !== undefined) warnings.push('scene.floor.shadow has no effect while scene.shadow is false.');
     }
     if (s.upAxis === 'y' || s.upAxis === 'z') sc.upAxis = s.upAxis;
+    if (s.key === null) delete sc.key;
+    else if (s.key && typeof s.key === 'object') {
+      const k: KeyLight = { ...sc.key };
+      if (s.key.color !== undefined) {
+        const hex = cssToHex(s.key.color);
+        if (hex) k.color = hex;
+        else warnings.push(`scene.key.color ${JSON.stringify(s.key.color)} is not a colour; kept.`);
+      }
+      if (s.key.intensity !== undefined) k.intensity = clamp(s.key.intensity, 0, 10, 1);
+      if (s.key.direction !== undefined) {
+        const d = vec3Of(s.key.direction);
+        if (d && d[1] > 0) k.direction = d;
+        else warnings.push('scene.key.direction must be [x, y, z] with y > 0 (from above); kept.');
+      }
+      sc.key = k;
+    }
+    if (s.lights === null) delete sc.lights;
+    else if (s.lights && typeof s.lights === 'object') {
+      const entries: Partial<StageLight>[] = Array.isArray(s.lights)
+        ? s.lights
+        : Object.entries(s.lights).flatMap(([name, l]) => (l ? [{ ...l, name }] : []));
+      const lights: StageLight[] = [];
+      for (const l of entries) {
+        const name = typeof l?.name === 'string' ? l.name.trim() : '';
+        const position = vec3Of(l?.position);
+        if (!name || !position) {
+          warnings.push(`Light ${JSON.stringify(l?.name)} needs a name and a position [x, y, z]; skipped.`);
+          continue;
+        }
+        const type = (['spot', 'point', 'directional', 'area'] as const).find((t) => t === l.type);
+        if (!type) warnings.push(`Light "${name}": type ${JSON.stringify(l.type)} is not one of spot, point, directional, area; it is a spot.`);
+        const color = l.color === undefined ? '#ffffff' : cssToHex(l.color);
+        if (!color) warnings.push(`Light "${name}": color ${JSON.stringify(l.color)} is not a colour; white.`);
+        const target = l.target === undefined ? null : vec3Of(l.target);
+        const size = Array.isArray(l.size) && l.size.length === 2 ? ([clamp(l.size[0], 0.01, 50, 1), clamp(l.size[1], 0.01, 50, 1)] as [number, number]) : null;
+        lights.push({
+          name,
+          type: type ?? 'spot',
+          color: color ?? '#ffffff',
+          intensity: clamp(l.intensity, 0, 50, 1),
+          position,
+          ...(target ? { target } : {}),
+          ...(l.angle !== undefined ? { angle: clamp(l.angle, 1, 179, 30) } : {}),
+          ...(size ? { size } : {}),
+        });
+      }
+      if (lights.length) sc.lights = lights;
+      else delete sc.lights;
+      if (sc.tracks) for (const track of Object.keys(sc.tracks)) if (track.startsWith('light.') && !stageTrack(track, sc)) delete sc.tracks[track];
+    }
     if (s.dof === null) delete sc.dof;
     else if (s.dof && typeof s.dof === 'object') {
       const d = { ...(sc.dof ?? { enabled: true, strength: 3, range: 0.4 }) };
@@ -908,7 +984,7 @@ export function applySetup(doc: Doc, setup: Setup, ctx: ApplyContext): ApplyResu
 
   if (setup.scene && setup.scene.keyframes !== undefined) {
     const before = JSON.stringify(out.scene.tracks ?? {});
-    const tracks = keysIn('Stage', setup.scene.keyframes ?? undefined, (track) => STAGE_TRACKS[track] ?? null, Object.keys(STAGE_TRACKS));
+    const tracks = keysIn('Stage', setup.scene.keyframes ?? undefined, (track) => stageTrack(track, out.scene), stageTrackNames(out.scene));
     if (Object.keys(tracks).length) out.scene.tracks = tracks;
     else delete out.scene.tracks;
     const strip = (t: Tracks | undefined) => JSON.stringify(Object.entries(t ?? {}).map(([k, v]) => [k, v.map((x) => [x.t, x.v, x.ease])]));

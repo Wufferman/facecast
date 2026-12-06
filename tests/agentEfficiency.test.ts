@@ -5,6 +5,7 @@ import { emptyDoc } from '../src/core/docDefaults';
 import { EASES, ease } from '../src/core/easing';
 import { evaluateCamera, evaluateTrack, interpolatePose } from '../src/core/timeline';
 import type { Doc } from '../src/types';
+import { blendStage, stageAt } from '../src/core/stage';
 
 const ctx: ApplyContext = {
   resolveTarget: (t) => (t.mesh === 'Logo' ? [{ meshKey: 4, triangles: [0, 1] }] : `no mesh named "${t.mesh}"`),
@@ -415,3 +416,21 @@ describe('stage in scene transitions', () => {
     expect(blendStage(from, b, 1)).toEqual(b);
   });
 });
+
+describe('lights', () => {
+  it('presets expand, given values win, lights patch by name, keys animate them, transitions fade them', () => {
+    let r = applyPatch(doc(), { scene: { preset: 'Studio-Dark', exposure: 1.4 } });
+    expect(r.summary).toContain('Lighting preset "studio dark"');
+    expect(r.doc.scene.exposure).toBe(1.4);
+    expect(r.doc.scene.lights!.map((l) => l.name)).toEqual(['Rim', 'Fill']);
+    r = applyPatch(r.doc, { scene: { lights: { Rim: { intensity: 5 }, Fill: null }, keyframes: { 'light.Rim.intensity': [{ t: 0, v: 0 }, { t: 1, v: 4 }], key: [{ t: 0, v: 2 }] } } });
+    expect(r.doc.scene.lights!.map((l) => [l.name, l.intensity])).toEqual([['Rim', 5]]);
+    expect(stageAt(r.doc.scene, 1).lights![0].intensity).toBe(4);
+    expect(stageAt(r.doc.scene, 0).key!.intensity).toBe(2);
+    expect(applyPatch(r.doc, { scene: { keyframes: { 'light.Nope.intensity': [{ t: 0, v: 1 }] } } }).warnings.join(' ')).toContain('light.Nope.intensity');
+    const from = { ...r.doc.scene, lights: [] };
+    const half = blendStage(from, r.doc.scene, 0.5);
+    expect(half.lights![0].intensity).toBeCloseTo(2.5);
+  });
+});
+

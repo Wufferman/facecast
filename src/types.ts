@@ -322,6 +322,35 @@ export interface CameraKey {
 export type BackgroundMode = 'solid' | 'gradient' | 'transparent';
 
 /**
+ * An extra light. Positions are in scene units (models have radius 1, standing on y = 0).
+ * Intensity doesn't fall off with distance (like the key light); about 1 matches the key.
+ */
+export interface StageLight {
+  name: string;
+  /** spot: a cone at `target`; point: all round; directional: parallel rays from `position` towards `target`; area: a soft rectangular panel facing `target` (lights only lit materials, no shadows). */
+  type: 'spot' | 'point' | 'directional' | 'area';
+  color: string;
+  intensity: number;
+  position: Vec3;
+  /** What it points at (spot, directional, area; default the scene centre). */
+  target?: Vec3;
+  /** Spot cone, degrees (default 30). */
+  angle?: number;
+  /** Area panel width and height (default 1 × 1). */
+  size?: [number, number];
+}
+
+/** The built-in key light (it casts the ground shadow). */
+export interface KeyLight {
+  /** Missing = white. */
+  color?: string;
+  /** Multiplies the light (default 1; it also follows envIntensity). */
+  intensity?: number;
+  /** Where it shines from, relative to the scene centre (default [1.5, 6, 2.5]: high, front right). */
+  direction?: Vec3;
+}
+
+/**
  * What the model stands on. 'shadow': only its shadow, over whatever is behind (the default).
  * 'infinite': a coloured floor that fades into the background towards the horizon.
  * 'cyclorama': a floor that curves up into a wall behind the model (at −z), with no visible seam.
@@ -360,7 +389,9 @@ export interface SceneSettings {
    * (scene units; models have radius 1).
    */
   dof?: { enabled: boolean; strength: number; range: number };
-  /** Animated stage: exposure, envIntensity, color, color2, bloom (strength). */
+  key?: KeyLight;
+  lights?: StageLight[];
+  /** Animated stage: exposure, envIntensity, color, color2, bloom (strength), key, light.<name>.intensity / .color. */
   tracks?: Tracks;
 }
 
