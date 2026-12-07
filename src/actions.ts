@@ -586,7 +586,7 @@ export const EXAMPLE_PROJECTS = [
   { file: 'dock.facecast', label: 'Phone docking (moves, camera clips, sound)' },
   { file: 'timed.facecast', label: 'Phone with scenes (call, charging)' },
   { file: 'speaker.facecast', label: 'Speaker with light ring' },
-  { file: 'teaser.facecast', label: 'Product teaser: a phone comes apart, fly-through' },
+  { file: 'teaser.facecast', label: 'Product launch film: a satellite phone comes apart, orbit shot' },
   // Built from open-licensed CAD by other authors: see public/samples/CREDITS.md.
   { file: 'laptop.facecast', label: 'Laptop: lid opens, expansion cards slide in' },
   { file: 'macropad.facecast', label: 'MacroPad: assembles, OLED and RGB keys' },

@@ -609,12 +609,17 @@ test('the teaser example opens from a link and its launch page plays scenes whil
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('./?fresh&example=teaser.facecast');
-  await page.waitForFunction(() => (window as any).__facecast?.doc().name === 'Aster One teaser', null, { timeout: 60_000 });
+  await page.waitForFunction(() => (window as any).__facecast?.doc().name === 'Aster One film', null, { timeout: 60_000 });
   const doc = await page.evaluate(() => (window as any).__facecast.doc());
-  expect(doc.objects).toHaveLength(8);
+  // The phone's frame and seven parts, then the satellite, its beam, the Earth and the stars.
+  expect(doc.objects.map((o: any) => o.name)).toEqual([
+    'Aster One', 'Cover glass', 'Display', 'Logic board', 'Battery', 'Charging coil', 'Back glass', 'Camera',
+    'Satellite', 'Beam', 'Earth', 'Stars',
+  ]);
   // Every part hangs on the frame and comes apart and back (insertion keys).
-  expect(doc.objects.slice(1).every((o: any) => o.parent === doc.objects[0].id && o.tracks.pz?.length === 4)).toBe(true);
-  expect(doc.scenes.map((s: any) => s.name)).toEqual(['Awaken', 'Inside', 'Display', 'Camera', 'Finale']);
+  expect(doc.objects.slice(1, 8).every((o: any) => o.parent === doc.objects[0].id && o.tracks.pz?.length === 4)).toBe(true);
+  expect(doc.scenes.map((s: any) => s.name)).toEqual(['Awaken', 'Inside', 'Display', 'Camera', 'Everywhere', 'Finale']);
+  expect(doc.edits.map((e: any) => e.name)).toEqual(['30s', '15s', '6s', 'Vertical 15s']);
   expect(doc.cameraKeys.length).toBeGreaterThan(40); // camera moves plus the drive-through path
   expect(doc.assets.map((a: any) => a.name)).toEqual(expect.arrayContaining(['InterDisplay-SemiBold.woff2', 'viewfinder.webm', 'unlock.json']));
   // The link is consumed, so a reload doesn't open the example again.
